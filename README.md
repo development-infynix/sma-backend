@@ -25,8 +25,22 @@ The API listens on `http://localhost:4000/api/v1`.
 | `npm test` | Run the Vitest suite |
 | `npm run lint` | Lint with Oxlint (type-aware) |
 | `npm run db:generate` | Generate a migration from schema changes |
-| `npm run db:migrate` | Apply migrations |
+| `npm run db:migrate` | Apply migrations (development, runs the TypeScript source) |
+| `npm run migrate` | Apply migrations from the compiled build (production, after `npm run build`) |
 | `npm run db:seed` | Load or refresh demo data; also updates changed demo passwords and ends those users' sessions |
+
+## Deploying
+
+Requires Node 22 or newer.
+
+| Setting | Value |
+| --- | --- |
+| Build command | `npm run build` |
+| Release / pre-deploy command | `npm run migrate` (applies pending migrations; safe to run on every deploy) |
+| Start command | `npm start` |
+| Health check | `GET /api/v1/health` |
+
+Set the environment variables below in the host's settings; no `.env` file is needed there. Set `NODE_ENV=production`, and add the frontend's production URL to `CORS_ORIGINS`. Do not run `db:seed` against production data: it creates demo accounts with published passwords.
 
 ## Environment
 
@@ -37,7 +51,7 @@ See `.env.example`. Never commit `.env`.
 | `PORT` | HTTP port (default 4000) |
 | `CORS_ORIGINS` | Comma-separated frontend origins allowed to call the API. Requests that change data must come from one of these. |
 | `SESSION_COOKIE_NAME` | Session cookie name (default `sm_session`) |
-| `DATABASE_URL` / `DATABASE_URL_UNPOOLED` | PostgreSQL connection strings (pooled for the app, unpooled for migrations and seeding) |
+| `DATABASE_URL` / `DATABASE_URL_UNPOOLED` | PostgreSQL connection strings: pooled for the app, direct for migrations and seeding. If only `DATABASE_URL` is set, it is used for both. |
 | `AWS_*`, `S3_BUCKET` | Object storage settings |
 | `NODE_ENV` | `production` marks the session cookie `Secure` (HTTPS only) |
 

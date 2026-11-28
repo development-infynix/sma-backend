@@ -1,12 +1,11 @@
 import bcrypt from 'bcryptjs';
 import { Pool } from 'pg';
 import { passwordProblems } from '../../auth/password-policy.js';
+import { loadLocalEnv } from '../load-env.js';
 import { pgConfig } from '../pg-config.js';
 import { demoLists, demoSalons, demoSettings, demoUsers } from './fixture.js';
 
-if (!process.env.DATABASE_URL_UNPOOLED) {
-  process.loadEnvFile();
-}
+loadLocalEnv();
 
 function todayInKolkata(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {

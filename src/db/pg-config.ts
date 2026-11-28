@@ -6,14 +6,16 @@ type PgConfigOptions = {
 };
 
 export function pgConfig({ unpooled = false }: PgConfigOptions = {}): PoolConfig {
+  // Migrations and seeding prefer a direct (unpooled) connection, but a single
+  // DATABASE_URL is enough when the host provides only one.
   const rawUrl = unpooled
-    ? process.env.DATABASE_URL_UNPOOLED
+    ? process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL
     : process.env.DATABASE_URL;
 
   if (!rawUrl) {
     throw new Error(
       unpooled
-        ? 'DATABASE_URL_UNPOOLED is required for this operation'
+        ? 'DATABASE_URL_UNPOOLED or DATABASE_URL is required for this operation'
         : 'DATABASE_URL is required',
     );
   }
