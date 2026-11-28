@@ -3,14 +3,18 @@ import type { PoolConfig } from 'pg';
 
 type PgConfigOptions = {
   unpooled?: boolean;
+  /** Use this connection string instead of the environment (the test harness). */
+  url?: string;
 };
 
-export function pgConfig({ unpooled = false }: PgConfigOptions = {}): PoolConfig {
+export function pgConfig({ unpooled = false, url: explicitUrl }: PgConfigOptions = {}): PoolConfig {
   // Migrations and seeding prefer a direct (unpooled) connection, but a single
   // DATABASE_URL is enough when the host provides only one.
-  const rawUrl = unpooled
-    ? process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL
-    : process.env.DATABASE_URL;
+  const rawUrl =
+    explicitUrl ||
+    (unpooled
+      ? process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL
+      : process.env.DATABASE_URL);
 
   if (!rawUrl) {
     throw new Error(

@@ -1,0 +1,54 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { API, createTestContext, ORIGIN, type TestContext } from './harness.js';
+
+let ctx: TestContext;
+
+beforeAll(async () => {
+  ctx = await createTestContext();
+});
+afterAll(async () => {
+  await ctx?.close();
+});
+
+// Every protected route from scope.md §6.2 that exists so far. Add each new route here.
+const protectedRoutes: Array<['GET' | 'POST', string]> = [
+  ['GET', '/auth/me'],
+  ['GET', '/bootstrap'],
+  ['POST', '/auth/logout'],
+];
+
+function call(method: 'GET' | 'POST', path: string, cookie?: string) {
+  const req = method === 'GET' ? ctx.http().get(API + path) : ctx.http().post(API + path).set('Origin', ORIGIN).send({});
+  return cookie ? req.set('Cookie', cookie) : req;
+}
+
+describe('BR-01 protected routes refuse requests without a valid session', () => {
+  describe.each(protectedRoutes)('%s %s', (method, path) => {
+    it('returns 401 UNAUTHORIZED with no cookie', async () => {
+      const res = await call(method, path).expect(401);
+      expect(res.body.error.code).toBe('UNAUTHORIZED');
+    });
+
+    it('returns 401 with a forged cookie', async () => {
+      await call(method, path, 'sm_session=forged').expect(401);
+    });
+  });
+});
+
+describe('public routes stay reachable without a session', () => {
+  it('GET /health answers 200', async () => {
+    const res = await ctx.http().get(`${API}/health`).expect(200);
+    expect(res.body).toEqual({ data: { ok: true } });
+  });
+
+  it('POST /auth/login is reachable (fails on credentials, not on the session)', async () => {
+    const res = await ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN)
+      .send({ username: 'nobody', password: 'Wrong@0000' }).expect(401);
+    expect(res.body.error.message).toBe('Username or password is incorrect.');
+  });
+});
+
+describe('BR-01 out-of-scope salon ids', () => {
+  // Needs the first route that takes a :salonId (M3 salons / M4 records).
+  it.todo('cluster and manager get 403 OUT_OF_SCOPE (not NOT_FOUND) for a foreign salon id');
+});

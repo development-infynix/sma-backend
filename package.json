@@ -14,12 +14,15 @@
     "start": "node dist/main.js",
     "migrate": "node dist/db/migrate.js",
     "dev": "nest start --watch",
-    "lint": "oxlint --type-aware src/",
+    "lint": "oxlint --type-aware src/ test/",
     "test": "vitest run",
+    "test:int": "vitest run -c vitest.int.config.ts",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:seed": "tsx src/db/seed/index.ts"
+    "db:seed": "tsx src/db/seed/index.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "verify": "npm run lint && npm run typecheck && npm test && npm run test:int && npm run build"
   },
   "dependencies": {
     "@fastify/helmet": "^13.2.0",
@@ -43,10 +46,12 @@
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^26.6.6",
     "@types/pg": "8.23.1",
+    "@types/supertest": "^7.2.1",
     "drizzle-kit": "0.31.11",
     "oxlint": "^1.94.0",
     "oxlint-tsgolint": "7.0.2009",
     "prettier": "^3.4.2",
+    "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^6.0.2",
     "vitest": "^4.1.2"

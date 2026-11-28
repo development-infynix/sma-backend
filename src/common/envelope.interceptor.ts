@@ -1,7 +1,6 @@
 import { Injectable, type CallHandler, type ExecutionContext, type NestInterceptor } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { map } from 'rxjs/operators';
-import { NoEnvelope } from './no-envelope.decorator.js';
 
 /**
  * Wraps every successful response body in { data: ... }.

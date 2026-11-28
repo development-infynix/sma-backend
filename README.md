@@ -22,7 +22,10 @@ The API listens on `http://localhost:4000/api/v1`.
 | --- | --- |
 | `npm run dev` | Start with watch mode |
 | `npm run build` / `npm start` | Build to `dist/` and run it |
-| `npm test` | Run the Vitest suite |
+| `npm test` | Unit tests (`src/**/*.spec.ts`) |
+| `npm run test:int` | Integration tests (`test/*.e2e-spec.ts`): the real app against a throwaway Postgres schema per file, migrated and seeded, then dropped. Uses `TEST_DATABASE_URL`, else `DATABASE_URL_UNPOOLED`/`DATABASE_URL`; dev data is never touched |
+| `npm run typecheck` | Type-check source and tests |
+| `npm run verify` | The definition of green: lint, typecheck, unit, integration, build |
 | `npm run lint` | Lint with Oxlint (type-aware) |
 | `npm run db:generate` | Generate a migration from schema changes |
 | `npm run db:migrate` | Apply migrations (development, runs the TypeScript source) |
