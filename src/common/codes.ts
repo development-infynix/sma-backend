@@ -1,0 +1,28 @@
+/**
+ * Canonical error codes. Every error thrown or returned by the API uses one
+ * of these — never a string literal elsewhere. Add new codes here only.
+ */
+export const ErrorCodes = {
+  UNAUTHORIZED: 'UNAUTHORIZED',
+  ACCOUNT_DISABLED: 'ACCOUNT_DISABLED',
+  FORBIDDEN: 'FORBIDDEN',
+  OUT_OF_SCOPE: 'OUT_OF_SCOPE',
+  VALIDATION: 'VALIDATION',
+  NOT_FOUND: 'NOT_FOUND',
+  COMMENT_REQUIRED: 'COMMENT_REQUIRED',
+  LAST_ITEM: 'LAST_ITEM',
+  FUTURE_DATE: 'FUTURE_DATE',
+  DAY_NOT_ELIGIBLE: 'DAY_NOT_ELIGIBLE',
+  NO_RECIPIENTS: 'NO_RECIPIENTS',
+  INVALID_IMAGE: 'INVALID_IMAGE',
+  FILE_TOO_LARGE: 'FILE_TOO_LARGE',
+  NOT_PUNCHED_IN: 'NOT_PUNCHED_IN',
+  CHECKLIST_INCOMPLETE: 'CHECKLIST_INCOMPLETE',
+  RECORD_LOCKED: 'RECORD_LOCKED',
+  DC_INCOMPLETE: 'DC_INCOMPLETE',
+  CONFLICT: 'CONFLICT',
+  RATE_LIMITED: 'RATE_LIMITED',
+  INTERNAL: 'INTERNAL',
+} as const;
+
+export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

@@ -1,0 +1,24 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { AuthModule } from './auth/auth.module.js';
+import { HealthController } from './health/health.controller.js';
+import { EnvelopeInterceptor } from './common/envelope.interceptor.js';
+import { HttpExceptionFilter } from './common/http-exception.filter.js';
+import { DatabaseModule } from './db/database.module.js';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, cache: true }),
+    DatabaseModule,
+    AuthModule,
+  ],
+  controllers: [HealthController],
+  providers: [
+    // Registered as providers (not useGlobal*) so they also cover Nest's
+    // not-found path and get real dependency injection.
+    { provide: APP_INTERCEPTOR, useClass: EnvelopeInterceptor },
+    { provide: APP_FILTER, useClass: HttpExceptionFilter },
+  ],
+})
+export class AppModule {}

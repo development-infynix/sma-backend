@@ -1,0 +1,294 @@
+# Auth plan — backend
+
+Status: draft, implementation-ready. Implements `scope.md` §2, §6.2, §6.4, §7.1; BR-01, BR-03.
+Target: M2. `backend/src/auth` is currently a stub; nothing below is built yet.
+
+---
+
+## 1. Roles and hierarchy
+
+Four roles. One chain per deployment (no `tenant_id`).
+
+```
+admin            head office — all salons, final approval, all settings
+  └── cluster    cluster manager — salons where salons.cluster_id = me, level-1 approval
+        └── manager   salon manager — the salon where salons.manager_id = me
+              └── staff  staff — the salon allocated to them (read-only, see §10)
+```
+
+`staff` is a **new** role (was absent from `scope.md` v1; see §10 for its provisional permissions and §12 for the doc changes it forces).
+
+```sql
+users.role TEXT NOT NULL CHECK (role IN ('admin','cluster','manager','staff'))
+```
+
+Allocations are not columns on `users`:
+
+| Allocation | Where it lives | Cleared when |
+|---|---|---|
+| manager → salon | `salons.manager_id` | role changes away from `manager`, or account disabled (BR-03) |
+| cluster → salons | `salons.cluster_id` | role changes away from `cluster`, or account disabled (BR-03) |
+| staff → salon | `staff_allocations(user_id, salon_id)` — new, one row per staff user | role changes away from `staff`, or account disabled |
+
+A person with no allocation sees the empty state, not a blank screen: `You are not allocated to a salon yet. Ask your admin.`
+
+## 2. Transport and session
+
+- httpOnly cookie `session`, `SameSite=Lax`, `Secure` in production, `Path=/`.
+- Server-side `sessions` table; no JWT, no token readable by JS.
+- 12 h absolute, 4 h idle, sliding (touch `last_seen_at` per request, throttled to 60 s).
+- Logout deletes the row, not just the cookie.
+- Disabled user: every request `401`, session row deleted immediately (BR-03).
+- CSRF: `SameSite=Lax` + `Origin` check on every non-GET.
+- Passwords: bcryptjs, cost 10. Login rate limit 5 / 10 min per account (`429 RATE_LIMITED`).
+
+```sql
+sessions(
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,   -- sha256 of the cookie value
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  ip TEXT, user_agent TEXT
+)
+```
+
+## 3. Actor
+
+Resolved once per request, cached on the request object, two queries (user, then allocations).
+
+```ts
+type Role = 'admin' | 'cluster' | 'manager' | 'staff'
+
+type Actor = {
+  id: string
+  name: string
+  role: Role
+  salonIds: string[]          // every salon this actor may read/write
+  clusterSalonIds: string[]   // subset reachable as a cluster manager
+}
+```
+
+| Role | `salonIds` |
+|---|---|
+| `admin` | all non-archived salons |
+| `cluster` | `where cluster_id = actor.id` |
+| `manager` | `where manager_id = actor.id` |
+| `staff` | the one salon in `staff_allocations` |
+
+`clusterSalonIds` is `[]` for every role except `cluster`.
+
+## 4. Enforcement — all three layers, every request
+
+1. **Route policy** — `@Roles('admin','cluster')` on the controller method.
+2. **Scope guard** — `assertSalonAccess(actor, salonId)` at the top of the service for any `:salonId` in the path → `403 OUT_OF_SCOPE` (never 404, per BR-01).
+3. **Query narrowing** — every list passes `scopeSalonIds(actor)` into `where salon_id = ANY($1)`.
+
+A route guarded by layer 1 only fails BR-01. Review checklist for M2–M9.
+
+Error codes: `401 UNAUTHENTICATED`, `403 ACCOUNT_DISABLED`, `403 OUT_OF_SCOPE`, `403 FORBIDDEN` (authenticated, wrong role), `429 RATE_LIMITED`.
+
+## 5. Module access matrix
+
+Legend: **W** full write · **A** approve/verify in scope · **w** write within own salon only · **R** read in scope · **–** no access.
+
+| Module | admin | cluster | manager | staff |
+|---|---|---|---|---|
+| Auth / session | W | W | W | W |
+| Bootstrap (shell) | R | R | R | R |
+| Salons (create/edit/archive) | W | R | R | – |
+| Salons (allocation) | W | – | – | – |
+| People (users) | W | R (own managers) | – | – |
+| Settings | W | R | R | R |
+| Checklists (editor) | W | R | R | R |
+| Daily record (punch/tick/notes/submit/close) | – | – | w | – |
+| Daily record (approve / reject) | A | A (level 1) | – | – |
+| Daily record (read) | R | R | R | R (§10) |
+| Sales (view / performance) | R | R | R | – |
+| Sales (manual entry / upload / targets) | W | – | – | – |
+| Targets (read) | R | R | – | – |
+| Contests (create/edit/end) | W | W (own cluster) | – | – |
+| Contest entries (log / delete own) | – | – | w | – |
+| Contest verification | A | A | – | – |
+| Incentives (roll-up + CSV) | R | R | – | – |
+| Tasks (create/edit/delete) | W | W (own cluster) | – | – |
+| Tasks (complete / reopen) | – | – | w (assignee) | w (assignee) |
+| Notices (publish / delete / ack grid) | W | W (own salons) | – | – |
+| Notifications (inbox / ack) | R | R | R | R |
+| Deep cleaning (fill / photos / complete) | – | – | w | – |
+| Deep cleaning (verify / redo) | A | A | – | – |
+| Deep cleaning (schedule controls) | W | – | – | – |
+| Dashboard | R (chain) | R (cluster) | – | – |
+| History / records browser | R (all) | R (cluster) | R (own) | R (own, §10) |
+| Photos | R | R | R | R |
+
+Notes that matter when implementing:
+
+- `admin` cannot punch, tick, submit or close — the manager owns the daily record. Admin approval is allowed "on behalf" (level 1) plus final approval.
+- `cluster` final approval only when the configured chain is `cluster` (`settings.chain = 'cluster'`). Otherwise final approval is admin-only.
+- `manager` and `staff` never create contests, contests never write on their behalf.
+- Nothing is granted by ownership of a row: `PATCH /contests/:id` and `PATCH /tasks/:id` are "creator **or** admin" — the creator check happens in the service, not the guard.
+
+## 6. Menu / navigation access
+
+Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav is filtered by actor role from `/bootstrap`; an unlisted route is not rendered **and** still 403s if typed.
+
+| Route | Screen | admin | cluster | manager | staff |
+|---|---|---|---|---|---|
+| `/login` | Login | ✓ | ✓ | ✓ | ✓ |
+| `/dashboard` | Dashboard | ✓ chain | ✓ cluster | – | – |
+| `/today` | Today (4 gated steps) | – | – | ✓ | – |
+| `/sales` | Sales | ✓ (targets/upload tabs) | ✓ (pace) | ✓ (my sales) | – |
+| `/approvals` | Approvals | ✓ final | ✓ level 1 | – | – |
+| `/records` | Records browser | ✓ all | ✓ cluster | – | ✓ own (§10) |
+| `/history` | Last 30 days | – | – | ✓ | ✓ (§10) |
+| `/tasks` | Tasks & meetings | ✓ all | ✓ own + created | ✓ assigned | ✓ assigned |
+| `/notices` | Notices | ✓ | ✓ | – | – |
+| `/notifications` | Inbox | ✓ | ✓ | ✓ | ✓ |
+| `/deepclean` | Deep cleaning | ✓ queue + schedule | ✓ verification | ✓ fill | – |
+| `/contests` | Contests | ✓ all + create | ✓ verify + cluster | ✓ entries | – |
+| `/incentives` | Incentives + CSV | ✓ | ✓ | – | – |
+| `/salons` | Salons | ✓ + allocation | ✓ my salons | – | – |
+| `/people` | People | ✓ | – | – | – |
+| `/checklists` | Checklist editor | ✓ | – | – | – |
+| `/settings` | Settings | ✓ | – | – | – |
+
+Bottom tabs (mobile): `admin` → Dashboard, Approvals, Sales, Notices, More; `cluster` → Dashboard, Approvals, Sales, Tasks, More; `manager` → Today, Sales, Inbox, Tasks, More; `staff` → Today (read), History, Inbox, More.
+
+Badges (`/bootstrap.unreadCount` plus per-module counts): `manager` — unsubmitted today, unread, open tasks, deepclean due, rejected banner; `cluster` — pending level-1, to-verify cleaning, pending contest entries, unread; `admin` — pending final, to-verify cleaning, pending contest entries, unread; `staff` — unread only.
+
+## 7. Landing route on login
+
+| Role | Redirect |
+|---|---|
+| `admin` | `/dashboard` |
+| `cluster` | `/dashboard` |
+| `manager` | `/today` |
+| `staff` | `/today` (read-only) — provisional, §10 |
+
+## 8. Endpoint guard table
+
+Every endpoint in `scope.md` §6.2, with the guard it must carry. `scoped` = §4 layers 2 + 3 (service must call `assertSalonAccess`).
+
+| Endpoint | Guard |
+|---|---|
+| `GET /health` | public |
+| `POST /auth/login` | public |
+| `POST /auth/logout`, `GET /auth/me` | any session |
+| `GET /bootstrap` | any session |
+| `GET /salons` | any session, narrowed |
+| `POST/PATCH/DELETE /salons*` | `@Roles('admin')` |
+| `PATCH /salons/:id/allocation` | `@Roles('admin')` |
+| `GET /users` | `@Roles('admin','cluster')` + cluster sees own managers only |
+| `POST/PATCH /users*`, `PATCH /users/:id/active`, `/password` | `@Roles('admin')` |
+| `GET /settings` | any session |
+| `PATCH /settings` | `@Roles('admin')` |
+| `GET /checklists` | any session |
+| `POST/PATCH/DELETE /checklists*` | `@Roles('admin')` |
+| `POST /records/:salonId/:date/punch-in` | `@Roles('manager')` + own salon |
+| `PATCH /records/.../items/:id`, `.../items/tick-all`, `.../notes/:listId` | `@Roles('manager')` + own salon |
+| `POST /records/.../submit`, `.../close` | `@Roles('manager')` + own salon |
+| `POST /records/.../approve`, `.../reject` | `@Roles('admin','cluster')` + `approverMay(actor, record, settings)` |
+| `GET /records/:salonId/:date` | scoped (incl. `staff` read) |
+| `GET /records`, `GET /records/history` | scoped / `@Roles('manager','staff')` for history |
+| `GET /records/pending` | `@Roles('admin','cluster')` |
+| `GET /dashboard` | `@Roles('admin','cluster')` |
+| `GET /sales`, `GET /sales/performance` | scoped |
+| `POST /sales/manual`, `/sales/import/preview`, `/sales/import/commit`, `GET /sales/template` | `@Roles('admin')` |
+| `GET /targets` | `@Roles('admin','cluster')` |
+| `PUT /targets`, `POST /targets/copy` | `@Roles('admin')` |
+| `GET /contests` | any session, narrowed |
+| `POST /contests` | `@Roles('admin','cluster')` |
+| `PATCH/DELETE /contests/:id`, `POST /contests/:id/end` | creator or `@Roles('admin')` |
+| `POST /contests/:id/entries`, `DELETE /entries/:id` | `@Roles('manager')` + own salon + entry `pending` |
+| `PATCH /entries/:id/verify`, `POST /contests/:id/verify-all` | `@Roles('admin','cluster')` + in scope |
+| `GET /incentives`, `GET /incentives.csv` | `@Roles('admin','cluster')` |
+| `GET /tasks` | scoped: assignee sees own, creator sees tracking |
+| `POST /tasks` | `@Roles('admin','cluster')` |
+| `PATCH/DELETE /tasks/:id` | creator or `@Roles('admin')` |
+| `POST/DELETE /tasks/:id/done` | assignee only (`manager` or `staff`) |
+| `GET /notices` | `@Roles('admin','cluster')`, publisher-scoped |
+| `POST/DELETE /notices*` | `@Roles('admin','cluster')` |
+| `GET /notifications`, `POST /acks`, `POST /acks/all` | any session |
+| `GET /deepclean` | any session, narrowed; verify queue only `admin`/`cluster` |
+| `GET /deepclean/:salonId/:date` | scoped |
+| `PATCH /deepclean/.../items/:itemId`, `.../notes`, `.../photo`, `.../complete` | `@Roles('manager')` + own salon |
+| `POST /deepclean/.../verify`, `.../redo` | `@Roles('admin','cluster')` + in scope |
+| `GET /photos/:key` | scoped by the owning record's salon |
+
+`approverMay(actor, record, settings)`:
+
+```ts
+if (actor.role === 'admin') return true                       // final + on-behalf level 1
+if (actor.role !== 'cluster') return false
+if (!actor.clusterSalonIds.includes(record.salonId)) return false
+return record.status === 'pending_cluster'                    // cluster never final-approves
+  || (settings.chain === 'cluster' && record.status === 'pending_admin')
+```
+
+## 9. `/auth/me` and `/bootstrap` shape
+
+```ts
+// GET /auth/me
+{ data: { id, name, role, salonIds, clusterSalonIds } }
+
+// GET /bootstrap
+{ data: {
+    user: { id, name, role, salonIds, clusterSalonIds },
+    salons: [{ id, name, code, location, managerName, clusterName }],
+    settings: { chain, closingRule, openTime, dcStart, dcEvery, dcWindow },
+    checklists: { day: [...], closing: {...}, deepclean: {...} },
+    unreadCount: number
+} }
+```
+
+The frontend builds its nav from `user.role` + these arrays and must never trust them for authorisation — every screen re-checks server-side.
+
+## 10. `staff` — provisional, needs sign-off
+
+`staff` did not exist in `scope.md` v1. Until the product owner answers "read-only or can tick/punch", implement **read-only**:
+
+- Sees `/today` and `/history` for their allocated salon, `/records` filtered to it, `/notifications`, and `/tasks` where they are the assignee (can mark done).
+- Cannot punch in, tick items, write notes, submit, close, approve, or edit anything.
+- No access to sales, contests, incentives, salons, people, checklists, settings, dashboard.
+- `GET /records/:salonId/:date` for a staff user is limited to their salon; the response omits nothing but writes are blocked by guards.
+
+Decisions this locks in: `staff_allocations` table (§1), landing route `/today` (§7), mobile tabs (§6), and all `staff` cells in §5. If the answer is "can tick/punch", only §5's record row changes (`–` → `w`) plus `approverMay` is untouched.
+
+## 11. Tests required (M2)
+
+`test/auth.e2e-spec.ts`
+
+- login with bad password → `401`, no cookie set; 6th attempt inside 10 min → `429`.
+- login with disabled account → `403 ACCOUNT_DISABLED`.
+- cookie is `httpOnly`, `SameSite=Lax`, absent from every response body.
+- `/auth/me` without cookie → `401`; with cookie → shape of §9.
+- logout deletes the `sessions` row (assert the row is gone, not just the cookie).
+- idle expiry: backdate `last_seen_at` 5 h → `401`; absolute expiry: backdate `created_at` 13 h → `401`.
+- non-GET without `Origin` → `403`.
+
+`test/scope.e2e-spec.ts` (BR-01, one case per role per resource)
+
+- `cluster` reading another cluster's salon → `403 OUT_OF_SCOPE` (not 404).
+- `manager` reading another salon's record → `403`.
+- `staff` write attempt (tick, submit, close) → `403 FORBIDDEN`.
+- `manager` calling an admin-only endpoint → `403 FORBIDDEN`.
+- every list endpoint returns only rows inside `scopeSalonIds(actor)`.
+- role change away from `manager` clears `salons.manager_id` (BR-03).
+
+## 12. Doc changes this plan forces on `scope.md`
+
+Do these in the same PR so the spec and the code agree:
+
+1. §2 — add the `staff` row to the persona table and a `staff` column to the permission matrix.
+2. §4.1 — add `staff_allocations` and extend `users.role`'s check constraint to four values.
+3. §6.4 — no change (session contract already matches).
+4. §7.1 — add the `staff` rows; §7.3 unchanged.
+5. §17 — changelog entry: "v3: `staff` role added (read-only), four roles".
+
+## 13. Open questions
+
+1. `staff` read-only or may tick/punch? Blocks §5/§10 final wording only.
+2. Does `staff` need their own tasks, or only tasks assigned by a manager? (Plan assumes assignee-only.)
+3. Should staff see payout/incentive figures? (Plan: no.)

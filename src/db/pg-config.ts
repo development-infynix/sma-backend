@@ -1,0 +1,44 @@
+import { readFileSync } from 'node:fs';
+import type { PoolConfig } from 'pg';
+
+type PgConfigOptions = {
+  unpooled?: boolean;
+};
+
+export function pgConfig({ unpooled = false }: PgConfigOptions = {}): PoolConfig {
+  const rawUrl = unpooled
+    ? process.env.DATABASE_URL_UNPOOLED
+    : process.env.DATABASE_URL;
+
+  if (!rawUrl) {
+    throw new Error(
+      unpooled
+        ? 'DATABASE_URL_UNPOOLED is required for this operation'
+        : 'DATABASE_URL is required',
+    );
+  }
+
+  const url = new URL(rawUrl);
+  const sslMode = url.searchParams.get('sslmode');
+  const sslRootCert = url.searchParams.get('sslrootcert');
+  const channelBinding = url.searchParams.get('channel_binding');
+
+  url.searchParams.delete('sslmode');
+  url.searchParams.delete('sslrootcert');
+  url.searchParams.delete('channel_binding');
+
+  const ssl: PoolConfig['ssl'] =
+    sslMode && sslMode !== 'disable'
+      ? {
+          rejectUnauthorized: sslMode === 'verify-ca' || sslMode === 'verify-full',
+          ...(sslRootCert ? { ca: readFileSync(sslRootCert, 'utf8') } : {}),
+        }
+      : false;
+
+  return {
+    connectionString: url.toString(),
+    ssl,
+    max: 10,
+    enableChannelBinding: channelBinding === 'require',
+  };
+}

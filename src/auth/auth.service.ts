@@ -1,0 +1,192 @@
+import { randomBytes } from 'node:crypto';
+import {
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
+import bcrypt from 'bcryptjs';
+import type { Pool } from 'pg';
+import { ErrorCodes } from '../common/codes.js';
+import { PG_POOL } from '../db/tokens.js';
+import type { Actor, Role } from './actor.js';
+import { isRole } from './actor.js';
+import { hashSessionToken } from './cookie.js';
+
+type UserRow = {
+  id: string;
+  name: string;
+  role: string;
+  password_hash: string;
+  active: boolean;
+};
+
+type SalonRow = { id: string };
+type BootstrapRow = {
+  salons: Array<Record<string, unknown>>;
+  settings: Record<string, string>;
+  day_checklists: Array<Record<string, unknown>>;
+  closing_checklist: Record<string, unknown> | null;
+  deepclean_checklist: Record<string, unknown> | null;
+};
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const dummyPasswordHash = bcrypt.hash('not-a-real-account-password', 10);
+
+function codedException(status: HttpStatus, code: string, message: string): HttpException {
+  return new HttpException({ code, message }, status);
+}
+
+@Injectable()
+export class AuthService {
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+
+  async login(
+    username: string,
+    password: string,
+    ip: string | undefined,
+    userAgent: string | undefined,
+  ): Promise<{ token: string; user: Actor }> {
+    const result = await this.pool.query<UserRow>(
+      `select id, name, role, password_hash, active
+       from users
+       where username = $1`,
+      [username],
+    );
+    const user = result.rows[0];
+
+    if (!user) {
+      await bcrypt.compare(password, await dummyPasswordHash);
+      throw codedException(
+        HttpStatus.UNAUTHORIZED,
+        ErrorCodes.UNAUTHORIZED,
+        'Username or password is incorrect.',
+      );
+    }
+
+    if (!user.active) {
+      throw codedException(
+        HttpStatus.FORBIDDEN,
+        ErrorCodes.ACCOUNT_DISABLED,
+        'This account is disabled.',
+      );
+    }
+
+    if (!(await bcrypt.compare(password, user.password_hash))) {
+      throw codedException(
+        HttpStatus.UNAUTHORIZED,
+        ErrorCodes.UNAUTHORIZED,
+        'Username or password is incorrect.',
+      );
+    }
+
+    const role = this.readRole(user.role);
+    const actor = await this.resolveActor(user, role);
+    const token = randomBytes(32).toString('base64url');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+
+    await this.pool.query(
+      `insert into sessions (id, user_id, created_at, last_seen_at, expires_at, user_agent, ip)
+       values ($1, $2, $3, $3, $4, $5, $6)`,
+      [hashSessionToken(token), user.id, now, expiresAt, userAgent ?? null, ip ?? null],
+    );
+
+    return { token, user: actor };
+  }
+
+  async logout(sessionId: string): Promise<{ ok: true }> {
+    await this.pool.query('delete from sessions where id = $1', [sessionId]);
+    return { ok: true };
+  }
+
+  async bootstrap(actor: Actor) {
+    const result = await this.pool.query<BootstrapRow>(
+      `with scoped_salons as (
+         select s.id, s.name, s.code, s.location,
+                manager.name as "managerName", cluster.name as "clusterName"
+         from salons s
+         left join users manager on manager.id = s.manager_id
+         left join users cluster on cluster.id = s.cluster_id
+         where s.archived = false
+           and (
+             $1 = 'admin'
+             or ($1 = 'cluster' and s.cluster_id = $2)
+             or ($1 = 'manager' and s.manager_id = $2)
+           )
+       ), checklist_rows as (
+         select l.id, l.kind, l.name, l.sort,
+                coalesce(
+                  json_agg(json_build_object('id', i.id, 'text', i.text, 'sort', i.sort)
+                           order by i.sort) filter (where i.id is not null),
+                  '[]'::json
+                ) as items
+         from lists l
+         left join list_items i on i.list_id = l.id
+         group by l.id, l.kind, l.name, l.sort
+       )
+       select
+         coalesce((select json_agg(to_jsonb(s) order by s.name) from scoped_salons s), '[]'::json) as salons,
+         coalesce((select json_object_agg(key, value) from settings), '{}'::json) as settings,
+         coalesce((select json_agg(json_build_object('id', id, 'name', name, 'items', items) order by sort)
+                   from checklist_rows where kind = 'day'), '[]'::json) as day_checklists,
+         (select json_build_object('id', id, 'name', name, 'items', items)
+          from checklist_rows where kind = 'closing' order by sort limit 1) as closing_checklist,
+         (select json_build_object('id', id, 'name', name, 'items', items)
+          from checklist_rows where kind = 'deepclean' order by sort limit 1) as deepclean_checklist`,
+      [actor.role, actor.id],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw new Error('Bootstrap query returned no result');
+    }
+
+    return {
+      user: actor,
+      salons: row.salons,
+      settings: {
+        chain: row.settings.chain ?? 'cluster_admin',
+        closingRule: row.settings.closing_rule ?? 'submitted',
+        openTime: row.settings.open_time ?? '09:30',
+        dcStart: row.settings.dc_start ?? '',
+        dcEvery: Number(row.settings.dc_every ?? 14),
+        dcWindow: Number(row.settings.dc_window ?? 2),
+      },
+      checklists: {
+        day: row.day_checklists,
+        closing: row.closing_checklist,
+        deepclean: row.deepclean_checklist,
+      },
+      unreadCount: 0,
+    };
+  }
+
+  private readRole(value: string): Role {
+    if (!isRole(value)) {
+      throw new Error('User has an unsupported role');
+    }
+    return value;
+  }
+
+  private async resolveActor(user: UserRow, role: Role): Promise<Actor> {
+    const query =
+      role === 'admin'
+        ? `select id from salons where archived = false order by id`
+        : role === 'cluster'
+          ? `select id from salons where archived = false and cluster_id = $1 order by id`
+          : `select id from salons where archived = false and manager_id = $1 order by id`;
+    const result = await this.pool.query<SalonRow>(
+      query,
+      role === 'admin' ? [] : [user.id],
+    );
+    const salonIds = result.rows.map((row) => row.id);
+
+    return {
+      id: user.id,
+      name: user.name,
+      role,
+      salonIds,
+      clusterSalonIds: role === 'cluster' ? salonIds : [],
+    };
+  }
+}
