@@ -15,6 +15,7 @@ const protectedRoutes: Array<['GET' | 'POST', string]> = [
   ['GET', '/auth/me'],
   ['GET', '/bootstrap'],
   ['GET', '/users'],
+  ['POST', '/users'],
   ['POST', '/auth/logout'],
 ];
 

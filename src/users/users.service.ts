@@ -1,5 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
+import bcrypt from 'bcryptjs';
 import type { Pool } from 'pg';
+import { ErrorCodes } from '../common/codes.js';
+import type { CreateUserDto } from './create-user.dto.js';
 import type { Actor, Role } from '../auth/actor.js';
 import { PG_POOL } from '../db/tokens.js';
 
@@ -45,5 +49,60 @@ export class UsersService {
       [actor.role, actor.id],
     );
     return result.rows;
+  }
+
+  /**
+   * scope.md §6.2 POST /users (admin only, enforced by the controller). Usernames
+   * and emails are unique; a clash is 409 CONFLICT with `details.field` naming the
+   * field, so the form can show the error in place. Only a bcrypt hash is stored.
+   */
+  async create(input: CreateUserDto): Promise<UserRow> {
+    const clash = await this.pool.query<{ field: 'username' | 'email' }>(
+      `select case when username = $1 then 'username' else 'email' end as field
+       from users
+       where username = $1 or ($2::text is not null and email = $2)
+       limit 1`,
+      [input.username, input.email ?? null],
+    );
+    if (clash.rows[0]) throw this.taken(clash.rows[0].field);
+
+    const id = randomUUID();
+    const passwordHash = await bcrypt.hash(input.password, 10);
+    try {
+      await this.pool.query(
+        `insert into users (id, name, role, username, email, password_hash, phone)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [id, input.name, input.role, input.username, input.email ?? null, passwordHash, input.phone ?? null],
+      );
+    } catch (error) {
+      // Two admins creating the same username at once: the unique index decides.
+      const pgError = error as { code?: string; constraint?: string };
+      if (pgError.code === '23505') {
+        throw this.taken(pgError.constraint?.includes('email') ? 'email' : 'username');
+      }
+      throw error;
+    }
+
+    return {
+      id,
+      name: input.name,
+      role: input.role,
+      username: input.username,
+      email: input.email ?? null,
+      phone: input.phone ?? null,
+      active: true,
+      salons: [],
+    };
+  }
+
+  private taken(field: 'username' | 'email'): HttpException {
+    return new HttpException(
+      {
+        code: ErrorCodes.CONFLICT,
+        message: field === 'username' ? 'That username is taken.' : 'That email is already in use.',
+        details: { field },
+      },
+      HttpStatus.CONFLICT,
+    );
   }
 }
