@@ -1,0 +1,71 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { demoUsers } from '../src/db/seed/fixture.js';
+import { API, createTestContext, login, type TestContext } from './harness.js';
+
+let ctx: TestContext;
+
+beforeAll(async () => {
+  ctx = await createTestContext();
+});
+afterAll(async () => {
+  await ctx?.close();
+});
+
+type UserRow = { id: string; role: string; username: string; email: string | null; salons: Array<{ id: string; name: string }> };
+const listAs = async (persona: 'admin' | 'rahul' | 'anjali') => {
+  const cookie = await login(ctx, persona);
+  return ctx.http().get(`${API}/users`).set('Cookie', cookie);
+};
+
+describe('GET /users', () => {
+  it('admin sees every user, admin first, then cluster, then managers', async () => {
+    const res = await listAs('admin');
+    expect(res.status).toBe(200);
+    const users = res.body.data as UserRow[];
+    expect(users).toHaveLength(demoUsers.length);
+    const rank = { admin: 0, cluster: 1, manager: 2 } as Record<string, number>;
+    const ranks = users.map((u) => rank[u.role]!);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    expect(ranks[0]).toBe(0);
+  });
+
+  it('lists each person\'s salons, and an empty list for an unallocated manager', async () => {
+    const users = (await listAs('admin')).body.data as UserRow[];
+    const byName = Object.fromEntries(users.map((u) => [u.username, u]));
+    expect(byName.anjali!.salons).toEqual([{ id: 's1', name: 'Edappally' }]);
+    expect(byName.rahul!.salons.map((s) => s.id).sort((a, b) => a.localeCompare(b))).toEqual(['s1', 's2', 's3']);
+    expect(byName.sneha!.salons).toEqual([]);
+    expect(byName.admin!.salons).toEqual([]);
+  });
+
+  it('includes each user email', async () => {
+    const users = (await listAs('admin')).body.data as UserRow[];
+    const byName = Object.fromEntries(users.map((u) => [u.username, u]));
+    expect(byName.anjali!.email).toBe('anjali@example.com');
+    expect(byName.admin!.email).toBe('admin@example.com');
+  });
+
+  it('never exposes password hashes', async () => {
+    const res = await listAs('admin');
+    expect(JSON.stringify(res.body)).not.toMatch(/password/i);
+  });
+
+  it('BR-01 a cluster manager sees only the salon managers of their own cluster', async () => {
+    const users = (await listAs('rahul')).body.data as UserRow[];
+    expect(users.map((u) => u.id).sort((a, b) => a.localeCompare(b))).toEqual(['m1', 'm2', 'm3']);
+    expect(users.every((u) => u.role === 'manager')).toBe(true);
+  });
+
+  it('BR-04 a salon manager is refused with 403 FORBIDDEN', async () => {
+    const res = await listAs('anjali');
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('uses at most 3 SQL statements', async () => {
+    const cookie = await login(ctx, 'admin');
+    ctx.queries.reset();
+    await ctx.http().get(`${API}/users`).set('Cookie', cookie).expect(200);
+    expect(ctx.queries.count).toBeLessThanOrEqual(3);
+  });
+});

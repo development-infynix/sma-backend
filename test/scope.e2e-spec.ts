@@ -14,6 +14,7 @@ afterAll(async () => {
 const protectedRoutes: Array<['GET' | 'POST', string]> = [
   ['GET', '/auth/me'],
   ['GET', '/bootstrap'],
+  ['GET', '/users'],
   ['POST', '/auth/logout'],
 ];
 

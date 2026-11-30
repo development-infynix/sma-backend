@@ -6,12 +6,14 @@ import { HealthController } from './health/health.controller.js';
 import { EnvelopeInterceptor } from './common/envelope.interceptor.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { DatabaseModule } from './db/database.module.js';
+import { UsersModule } from './users/users.module.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, cache: true }),
     DatabaseModule,
     AuthModule,
+    UsersModule,
   ],
   controllers: [HealthController],
   providers: [

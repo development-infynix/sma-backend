@@ -42,11 +42,19 @@ export async function seedDatabase(
 
     if (!current) {
       await client.query(
-        `insert into users (id, name, role, username, password_hash, phone)
-         values ($1, $2, $3, $4, $5, $6)`,
-        [user.id, user.name, user.role, user.username, await bcrypt.hash(user.password, 10), user.phone],
+        `insert into users (id, name, role, username, email, password_hash, phone)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [user.id, user.name, user.role, user.username, user.email, await bcrypt.hash(user.password, 10), user.phone],
       );
-    } else if (!(await bcrypt.compare(user.password, current.password_hash))) {
+      continue;
+    }
+
+    await client.query('update users set email = $2 where id = $1 and email is distinct from $2', [
+      user.id,
+      user.email,
+    ]);
+
+    if (!(await bcrypt.compare(user.password, current.password_hash))) {
       // The fixture password changed: store the new hash and end that user's sessions.
       await client.query('update users set password_hash = $2 where id = $1', [
         user.id,
