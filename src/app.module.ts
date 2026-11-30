@@ -6,6 +6,7 @@ import { HealthController } from './health/health.controller.js';
 import { EnvelopeInterceptor } from './common/envelope.interceptor.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { DatabaseModule } from './db/database.module.js';
+import { SalonsModule } from './salons/salons.module.js';
 import { UsersModule } from './users/users.module.js';
 
 @Module({
@@ -14,6 +15,7 @@ import { UsersModule } from './users/users.module.js';
     DatabaseModule,
     AuthModule,
     UsersModule,
+    SalonsModule,
   ],
   controllers: [HealthController],
   providers: [
