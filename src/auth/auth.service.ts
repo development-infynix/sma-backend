@@ -104,6 +104,7 @@ export class AuthService {
     const result = await this.pool.query<BootstrapRow>(
       `with scoped_salons as (
          select s.id, s.name, s.code, s.location,
+                s.manager_id as "managerId", s.cluster_id as "clusterId",
                 manager.name as "managerName", cluster.name as "clusterName"
          from salons s
          left join users manager on manager.id = s.manager_id

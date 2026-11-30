@@ -11,17 +11,28 @@ afterAll(async () => {
 });
 
 // Every protected route from scope.md §6.2 that exists so far. Add each new route here.
-const protectedRoutes: Array<['GET' | 'POST', string]> = [
+const protectedRoutes: Array<['GET' | 'POST' | 'PATCH' | 'DELETE', string]> = [
   ['GET', '/auth/me'],
   ['GET', '/bootstrap'],
   ['GET', '/users'],
   ['POST', '/users'],
+  ['PATCH', '/users/m1'],
+  ['PATCH', '/users/m1/active'],
   ['POST', '/salons'],
+  ['PATCH', '/salons/s1'],
+  ['DELETE', '/salons/s1'],
   ['POST', '/auth/logout'],
 ];
 
-function call(method: 'GET' | 'POST', path: string, cookie?: string) {
-  const req = method === 'GET' ? ctx.http().get(API + path) : ctx.http().post(API + path).set('Origin', ORIGIN).send({});
+function call(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, cookie?: string) {
+  const req =
+    method === 'GET'
+      ? ctx.http().get(API + path)
+      : method === 'DELETE'
+        ? ctx.http().delete(API + path).set('Origin', ORIGIN)
+        : method === 'PATCH'
+        ? ctx.http().patch(API + path).set('Origin', ORIGIN).send({})
+        : ctx.http().post(API + path).set('Origin', ORIGIN).send({});
   return cookie ? req.set('Cookie', cookie) : req;
 }
 
