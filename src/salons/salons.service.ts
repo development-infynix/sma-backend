@@ -16,6 +16,8 @@ export type SalonRow = {
   clusterId: string | null;
   managerName: string | null;
   clusterName: string | null;
+  openTime: string | null;
+  closeTime: string | null;
 };
 
 /** The salon a manager was moved off (BR-02), so the UI can say so. */
@@ -29,6 +31,8 @@ type LockedSalon = {
   location: string;
   manager_id: string | null;
   cluster_id: string | null;
+  open_time: string | null;
+  close_time: string | null;
   archived: boolean;
 };
 
@@ -37,7 +41,8 @@ type Assignable = { id: string; name: string; role: string; active: boolean };
 const SALON_ROW_SELECT = `
   select s.id, s.name, s.code, s.location,
          s.manager_id as "managerId", s.cluster_id as "clusterId",
-         manager.name as "managerName", cluster.name as "clusterName"
+         manager.name as "managerName", cluster.name as "clusterName",
+         s.open_time as "openTime", s.close_time as "closeTime"
   from salons s
   left join users manager on manager.id = s.manager_id
   left join users cluster on cluster.id = s.cluster_id
@@ -55,6 +60,9 @@ export class SalonsService {
    * A cluster manager may supervise many salons.
    */
   async create(input: CreateSalonDto): Promise<SavedSalon> {
+    const openTime = input.openTime ?? null;
+    const closeTime = input.closeTime ?? null;
+    this.checkHours(openTime, closeTime);
     return this.inTransaction(async (client) => {
       const users = await this.lockUsers(client, [input.managerId, input.clusterId]);
       const { manager, cluster } = this.check(users, input.managerId, input.clusterId);
@@ -67,9 +75,18 @@ export class SalonsService {
 
       const id = randomUUID();
       await client.query(
-        `insert into salons (id, name, code, location, manager_id, cluster_id)
-         values ($1, $2, $3, $4, $5, $6)`,
-        [id, input.name, input.code, input.location, manager?.id ?? null, cluster?.id ?? null],
+        `insert into salons (id, name, code, location, manager_id, cluster_id, open_time, close_time)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          id,
+          input.name,
+          input.code,
+          input.location,
+          manager?.id ?? null,
+          cluster?.id ?? null,
+          openTime,
+          closeTime,
+        ],
       );
 
       return {
@@ -81,6 +98,8 @@ export class SalonsService {
         clusterId: cluster?.id ?? null,
         managerName: manager?.name ?? null,
         clusterName: cluster?.name ?? null,
+        openTime,
+        closeTime,
         ...(displaced && { displaced }),
       };
     });
@@ -110,6 +129,9 @@ export class SalonsService {
       const location = input.location ?? before.location;
       const managerId = input.managerId === undefined ? before.manager_id : input.managerId;
       const clusterId = input.clusterId === undefined ? before.cluster_id : input.clusterId;
+      const openTime = input.openTime === undefined ? before.open_time : input.openTime;
+      const closeTime = input.closeTime === undefined ? before.close_time : input.closeTime;
+      this.checkHours(openTime, closeTime);
 
       if (code !== before.code) {
         const clash = await client.query(
@@ -132,9 +154,10 @@ export class SalonsService {
         locked.filter((salon) => salon.id !== id),
       );
       await client.query(
-        `update salons set name = $2, code = $3, location = $4, manager_id = $5, cluster_id = $6
+        `update salons set name = $2, code = $3, location = $4, manager_id = $5, cluster_id = $6,
+                open_time = $7, close_time = $8
          where id = $1`,
-        [id, name, code, location, managerId, clusterId],
+        [id, name, code, location, managerId, clusterId, openTime, closeTime],
       );
 
       const updated = await client.query<SalonRow>(`${SALON_ROW_SELECT} where s.id = $1`, [id]);
@@ -216,7 +239,8 @@ export class SalonsService {
     managerId: string | null,
   ): Promise<LockedSalon[]> {
     const result = await client.query<LockedSalon>(
-      `select id, name, code, location, manager_id, cluster_id, archived from salons
+      `select id, name, code, location, manager_id, cluster_id, open_time, close_time, archived
+       from salons
        where id = $1 or manager_id = $2 order by id for update`,
       [id, managerId],
     );
@@ -256,6 +280,13 @@ export class SalonsService {
       manager: pick(managerId, 'manager', 'salon manager'),
       cluster: pick(clusterId, 'cluster', 'cluster manager'),
     };
+  }
+
+  /** Both are HH:MM, so they compare as text. Salons close the same day they open. */
+  private checkHours(openTime: string | null, closeTime: string | null): void {
+    if (openTime && closeTime && closeTime <= openTime) {
+      throw this.invalid('Closing time must be after opening time.');
+    }
   }
 
   private invalid(message: string): HttpException {

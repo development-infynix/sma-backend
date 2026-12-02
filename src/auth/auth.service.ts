@@ -131,7 +131,8 @@ export class AuthService {
       `with scoped_salons as (
          select s.id, s.name, s.code, s.location,
                 s.manager_id as "managerId", s.cluster_id as "clusterId",
-                manager.name as "managerName", cluster.name as "clusterName"
+                manager.name as "managerName", cluster.name as "clusterName",
+                s.open_time as "openTime", s.close_time as "closeTime"
          from salons s
          left join users manager on manager.id = s.manager_id
          left join users cluster on cluster.id = s.cluster_id

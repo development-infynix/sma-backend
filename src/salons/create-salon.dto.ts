@@ -44,4 +44,15 @@ export class CreateSalonDto {
   @IsString()
   @MaxLength(64, { message: 'Choose a cluster manager from the list.' })
   clusterId?: string;
+
+  /** Optional opening hours, HH:MM (the service checks closing is after opening). */
+  @Transform(optional)
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Enter the opening time as HH:MM.' })
+  openTime?: string;
+
+  @Transform(optional)
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Enter the closing time as HH:MM.' })
+  closeTime?: string;
 }

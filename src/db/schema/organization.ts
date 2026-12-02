@@ -41,6 +41,9 @@ export const salons = pgTable(
     code: text('code').notNull().unique(),
     managerId: text('manager_id').references(() => users.id),
     clusterId: text('cluster_id').references(() => users.id),
+    /** Opening hours as HH:MM, India time; null until set. Closing is the same day. */
+    openTime: text('open_time'),
+    closeTime: text('close_time'),
     archived: boolean('archived').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -49,6 +52,9 @@ export const salons = pgTable(
       .on(table.managerId)
       .where(sql`${table.managerId} is not null`),
     index('salons_cluster_id_idx').on(table.clusterId),
+    check('salons_open_time_check', sql`${table.openTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
+    check('salons_close_time_check', sql`${table.closeTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
+    check('salons_hours_check', sql`${table.closeTime} > ${table.openTime}`),
   ],
 );
 

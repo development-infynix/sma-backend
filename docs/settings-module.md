@@ -91,7 +91,7 @@ Conflicts are checked before insert and again by the unique indexes (Postgres `2
 The Salons tab uses the `salons` array already returned by `GET /bootstrap` (scoped: admin all, cluster own, manager own):
 
 ```ts
-type SalonSummary = { id; name; code; location; managerId: string | null; clusterId: string | null; managerName: string | null; clusterName: string | null }
+type SalonSummary = { id; name; code; location; managerId: string | null; clusterId: string | null; managerName: string | null; clusterName: string | null; openTime: string | null; closeTime: string | null }
 ```
 
 The ids are there so the edit form can preselect the current managers; the names are
@@ -104,7 +104,7 @@ It is loaded at sign-in, so it updates on reload. Switch to `GET /salons` (`scop
 | | |
 | --- | --- |
 | Who | `admin` only. `cluster` / `manager` → 403 `FORBIDDEN`; no session → 401. |
-| Body | `{ name, code, location, managerId?, clusterId? }` |
+| Body | `{ name, code, location, managerId?, clusterId?, openTime?, closeTime? }` (times `HH:MM`; closing after opening, else 400) |
 | Success | 201, the new salon in the `SalonSummary` shape, plus `displaced?` (BR-02) |
 | Id | `crypto.randomUUID()` |
 
@@ -171,7 +171,7 @@ returned, and this endpoint cannot change passwords (that is `/password`, §2.8)
 | | |
 | --- | --- |
 | Who | `admin` only. `cluster` / `manager` → 403 `FORBIDDEN`; no session → 401. |
-| Body | any of `{ name, code, location, managerId, clusterId }` — only what is sent changes |
+| Body | any of `{ name, code, location, managerId, clusterId, openTime, closeTime }` — only what is sent changes |
 | Success | 200, the updated salon in the `SalonSummary` shape, plus `displaced?` (BR-02) |
 
 Same field rules as `POST /salons`, with two differences: `code` is compared against the
@@ -375,7 +375,7 @@ Repo `sma-frontend`, `src/modules/settings/`:
 | `user-edit-form.tsx` | The edit body (a plain form, not a drawer): prefilled name, role, username, optional email/phone, and an optional **New password** with the live rule checklist (after saving, the drawer confirms the user was signed out everywhere). Admin is locked on the admin account and unavailable for everyone else; helper text explains the role/allocation effect. 409s show under the clashing field. |
 | `create-user-drawer.tsx` | Right drawer form: name, role (salon manager default; cluster; admin disabled), username, optional email/phone, password with a live 5-rule checklist. 409s show under the clashing field. On success the list reloads. |
 | `salons-table.tsx` | Name, Code, Location, Manager, Cluster manager; "Not allocated" when empty; footer count. Rows open the salon details; the name is a button for keyboard users. |
-| `salon-details-drawer.tsx` | One drawer per salon, same two modes. **View**: compact header, container cards — **Salon** (code, location), **Allocation** (salon manager, cluster manager, "Not allocated" pill when missing), **Access** (who can see it) — footer **Edit** and **Delete** (archives, confirmed by the Alert). **Edit**: swaps in the salon edit form. |
+| `salon-details-drawer.tsx` | One drawer per salon, same two modes. **View**: compact header, container cards — **Salon** (code, location), **Allocation** (salon manager, cluster manager, "Not allocated" pill when missing, staff count), **Access** (who can see it) — footer **Edit** and **Delete** (archives, confirmed by the Alert). **Edit**: swaps in the salon edit form. |
 | `salon-edit-form.tsx` | The salon edit body (a plain form): prefilled name, code, location, plus the manager/cluster dropdowns from `assign-select.tsx` (every active manager; those running another salon are marked, with a warning before they are moved). After a move the drawer confirms it. Only changed fields are sent. Saving returns the drawer to the view. |
 | `assign-select.tsx` | Shared optional manager dropdown ("Unassigned" first) used by the create and edit salon forms. |
 | `create-salon-drawer.tsx` | Right drawer form: salon name, code (2–6 letters/numbers, upper-cased), location, and two optional dropdowns — **Salon manager** (all active managers; one running another salon is marked and warned about) and **Cluster manager** (all active ones), both defaulting to *Unassigned*. A 409 shows under the code field, or as a form error for a manager conflict. On success the page reloads, so the new salon appears with its allocations. |
@@ -412,8 +412,8 @@ drawers keep the roomier sizes. Form controls stay 16px below 640px so iOS does 
 | `test/scope.e2e-spec.ts` (25 + 1 todo) | `GET /users`, `POST /users`, `PATCH /users/:id`, `PATCH /users/:id/active`, `PATCH /users/:id/password`, `POST /salons`, `PATCH /salons/:id` and `DELETE /salons/:id` refuse requests without a session (no cookie and forged cookie), plus health/login stay public |
 | Frontend `src/modules/settings/*.spec.tsx` (10 files) | tabs, Create user / Create salon action visibility, users table (rows, name button, footer actions, edit mode in the same drawer and back on Cancel), user details drawer (click and keyboard, container groups), salon details drawer (facts, unallocated, access note, footer, edit mode and back, closed), create user form (submit, password checklist, conflict, default role, admin disabled), user edit form (prefill, save, role change, email conflict, one-admin error, admin role locked, cancel), salon edit form (prefill, save, freeing allocations, offered managers, code and manager conflicts, validation, cancel), create salon form (submit with code upper-cased, unassigned default, filter to free managers, assigning both, back to unassigned, taken code, manager conflict, server error), salons table |
 
-Totals (2026-12-02): **24 unit + 227 integration** on the backend (one `todo` for the
-future `OUT_OF_SCOPE` case), **116** frontend tests across all files (including
+Totals (2026-12-02): **24 unit + 240 integration** on the backend (one `todo` for the
+future `OUT_OF_SCOPE` case), **120** frontend tests across all files (including
 `alert.spec.tsx`, the deactivate/delete flows and the new-password field).
 
 Per file: `scope` 25 (+1 todo), `users` 8, `staff` (new), `user-active` 12, `user-password` 10,

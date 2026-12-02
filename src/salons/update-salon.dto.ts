@@ -50,4 +50,15 @@ export class UpdateSalonDto {
   @IsString()
   @MaxLength(64, { message: 'Choose a cluster manager from the list.' })
   clusterId?: string | null;
+
+  /** Opening hours, HH:MM; null or blank clears one. */
+  @Transform(clearable)
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Enter the opening time as HH:MM.' })
+  openTime?: string | null;
+
+  @Transform(clearable)
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Enter the closing time as HH:MM.' })
+  closeTime?: string | null;
 }

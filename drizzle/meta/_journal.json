@@ -29,6 +29,13 @@
       "when": 1796189869174,
       "tag": "0003_staff_role",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796196341710,
+      "tag": "0004_salon_hours",
+      "breakpoints": true
     }
   ]
 }
