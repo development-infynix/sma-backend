@@ -18,6 +18,7 @@ const protectedRoutes: Array<['GET' | 'POST' | 'PATCH' | 'DELETE', string]> = [
   ['POST', '/users'],
   ['PATCH', '/users/m1'],
   ['PATCH', '/users/m1/active'],
+  ['PATCH', '/users/m1/password'],
   ['POST', '/salons'],
   ['PATCH', '/salons/s1'],
   ['DELETE', '/salons/s1'],

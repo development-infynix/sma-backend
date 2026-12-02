@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { demoUsers } from '../src/db/seed/fixture.js';
+import { demoUsers } from './fixture.js';
 import { API, createTestContext, login, type TestContext } from './harness.js';
 
 let ctx: TestContext;
@@ -12,18 +12,18 @@ afterAll(async () => {
 });
 
 type UserRow = { id: string; role: string; username: string; email: string | null; salons: Array<{ id: string; name: string }> };
-const listAs = async (persona: 'admin' | 'rahul' | 'anjali') => {
+const listAs = async (persona: 'admin' | 'rahul' | 'anjali' | 'sneha' | 'nisha') => {
   const cookie = await login(ctx, persona);
   return ctx.http().get(`${API}/users`).set('Cookie', cookie);
 };
 
 describe('GET /users', () => {
-  it('admin sees every user, admin first, then cluster, then managers', async () => {
+  it('admin sees every user, admin first, then cluster, managers, staff', async () => {
     const res = await listAs('admin');
     expect(res.status).toBe(200);
     const users = res.body.data as UserRow[];
     expect(users).toHaveLength(demoUsers.length);
-    const rank = { admin: 0, cluster: 1, manager: 2 } as Record<string, number>;
+    const rank = { admin: 0, cluster: 1, manager: 2, staff: 3 } as Record<string, number>;
     const ranks = users.map((u) => rank[u.role]!);
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     expect(ranks[0]).toBe(0);
@@ -50,14 +50,21 @@ describe('GET /users', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/password/i);
   });
 
-  it('BR-01 a cluster manager sees only the salon managers of their own cluster', async () => {
+  it('BR-01 a cluster manager sees only the managers and staff of their own salons', async () => {
     const users = (await listAs('rahul')).body.data as UserRow[];
-    expect(users.map((u) => u.id).sort((a, b) => a.localeCompare(b))).toEqual(['m1', 'm2', 'm3']);
-    expect(users.every((u) => u.role === 'manager')).toBe(true);
+    expect(users.map((u) => u.id)).toEqual(expect.arrayContaining(['m1', 'm2', 'm3', 'st1', 'st2', 'st3']));
+    expect(users).toHaveLength(6);
+    expect(users.find((u) => u.id === 'st1')!.salons).toEqual([{ id: 's1', name: 'Edappally' }]);
   });
 
-  it('BR-04 a salon manager is refused with 403 FORBIDDEN', async () => {
-    const res = await listAs('anjali');
+  it('BR-39 a salon manager sees only their own staff, and nobody when unallocated', async () => {
+    const users = (await listAs('anjali')).body.data as UserRow[];
+    expect(users.map((u) => u.id)).toEqual(['st1']);
+    expect((await listAs('sneha')).body.data).toEqual([]);
+  });
+
+  it('BR-39 staff are refused with 403 FORBIDDEN', async () => {
+    const res = await listAs('nisha');
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('FORBIDDEN');
   });

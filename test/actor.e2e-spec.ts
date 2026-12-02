@@ -17,6 +17,7 @@ const cases: Array<[Persona, string, string[]]> = [
   ['rahul', 'cluster', ['s1', 's2', 's3']],
   ['anjali', 'manager', ['s1']],
   ['sneha', 'manager', []],
+  ['nisha', 'staff', ['s1']],
 ];
 
 describe('BR-01 each persona resolves to exactly their scope', () => {
@@ -41,6 +42,13 @@ describe('BR-01 each persona resolves to exactly their scope', () => {
     const res = await ctx.http().get(`${API}/bootstrap`).set('Cookie', cookie).expect(200);
     expect(res.body.data.user).toMatchObject({ id: 'm6', role: 'manager', salonIds: [] });
     expect(res.body.data.salons).toEqual([]);
+  });
+
+  it('staff bootstrap carries no settings or checklists', async () => {
+    const cookie = await login(ctx, 'nisha');
+    const res = await ctx.http().get(`${API}/bootstrap`).set('Cookie', cookie).expect(200);
+    expect(res.body.data.settings).toEqual({});
+    expect(res.body.data.checklists).toEqual({ day: [], closing: null, deepclean: null });
   });
 
   it('a manager allocated to a new salon sees it on the next request (scope is re-read live)', async () => {

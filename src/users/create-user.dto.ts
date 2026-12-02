@@ -13,7 +13,7 @@ const optional = (lower: boolean) => ({ value }: Raw) => {
   return text === '' ? undefined : text;
 };
 
-/** POST /users (scope.md §6.2): create a person. Admin only. */
+/** POST /users (scope.md §6.2): create a person. Admin; managers for their own staff (BR-39). */
 export class CreateUserDto {
   @Transform(trim)
   @IsString()
@@ -21,9 +21,9 @@ export class CreateUserDto {
   @MaxLength(80, { message: 'Name must be 80 characters or fewer.' })
   name!: string;
 
-  /** There is one head-office admin (seeded); new accounts are cluster or salon managers. */
-  @IsIn(['cluster', 'manager'], {
-    message: 'Choose cluster manager or salon manager. There is only one admin account.',
+  /** There is one head-office admin (seeded); new accounts are managers or staff. */
+  @IsIn(['cluster', 'manager', 'staff'], {
+    message: 'Choose cluster manager, salon manager or staff. There is only one admin account.',
   })
   role!: Exclude<Role, 'admin'>;
 
@@ -45,6 +45,13 @@ export class CreateUserDto {
   @IsString()
   @MaxLength(20, { message: 'Phone must be 20 characters or fewer.' })
   phone?: string;
+
+  /** Staff only: the salon they work at (checked in the service). */
+  @Transform(optional(false))
+  @IsOptional()
+  @IsString()
+  @MaxLength(64, { message: 'Choose a salon from the list.' })
+  salonId?: string;
 
   @IsString()
   @IsPolicyPassword()

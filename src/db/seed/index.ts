@@ -10,12 +10,12 @@ const client = await pool.connect();
 
 try {
   await client.query('begin');
-  await seedDatabase(client);
+  await seedDatabase(client, process.env.SEED_ADMIN_PASSWORD);
   await client.query('commit');
-  console.log('Demo auth, salon, settings, and checklist fixtures are ready.');
+  console.log('Admin account, settings and checklists are ready.');
 } catch (error) {
   await client.query('rollback');
-  console.error('Demo seed failed.', error);
+  console.error('Seed failed.', error);
   process.exitCode = 1;
 } finally {
   client.release();

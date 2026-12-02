@@ -25,18 +25,21 @@ import { defaultMigrationsFolder, runMigrations } from '../src/db/migrations.js'
 import { pgConfig } from '../src/db/pg-config.js';
 import { seedDatabase } from '../src/db/seed/seed.js';
 import { PG_POOL } from '../src/db/tokens.js';
+import { loadTestPeople } from './fixture.js';
 
 export const API = '/api/v1';
 /** The frontend origin the app trusts during tests (sent on every write). */
 export const ORIGIN = 'http://localhost:5173';
 
-/** Demo personas from the seed fixture (backend/src/db/seed/fixture.ts). */
+/** Personas from the test fixture (test/fixture.ts). */
 export const PERSONAS = {
   admin: { username: 'admin', password: 'Admin@123', id: 'u_admin' },
   rahul: { username: 'rahul', password: 'Rahul@1234', id: 'c1' },
   anjali: { username: 'anjali', password: 'Anjali@1234', id: 'm1' },
   meera: { username: 'meera', password: 'Meera@1234', id: 'm4' },
   sneha: { username: 'sneha', password: 'Sneha@1234', id: 'm6' },
+  fathima: { username: 'fathima', password: 'Fathima@1234', id: 'm2' },
+  nisha: { username: 'nisha', password: 'Nisha@1234', id: 'st1' },
 } as const;
 export type Persona = keyof typeof PERSONAS;
 
@@ -99,7 +102,8 @@ export async function createTestContext(): Promise<TestContext> {
   const client = await db.connect();
   try {
     await client.query('begin');
-    await seedDatabase(client, () => {});
+    await loadTestPeople(client);
+    await seedDatabase(client);
     await client.query('commit');
   } catch (error) {
     await client.query('rollback');

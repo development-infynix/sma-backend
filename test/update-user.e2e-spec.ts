@@ -187,4 +187,19 @@ describe('PATCH /users/:id', () => {
     const res = await patch('m4', { name: 'Meera Nair' }).expect(200);
     expect(JSON.stringify(res.body)).not.toMatch(/password/i);
   });
+
+  it('two edits at once both survive', async () => {
+    const results = await Promise.all([
+      patch('m9', { name: 'Both Saved' }),
+      patch('m9', { phone: '90000 11111' }),
+    ]);
+    expect(results.map((res) => res.status)).toEqual([200, 200]);
+    const row = await ctx.db.query("select name, phone from users where id = 'm9'");
+    expect(row.rows[0]).toEqual({ name: 'Both Saved', phone: '90000 11111' });
+  });
+
+  it('refuses a NUL character with 400, not 500', async () => {
+    const res = await patch('m9', { name: 'a\u0000b' }).expect(400);
+    expect(res.body.error.code).toBe('VALIDATION');
+  });
 });

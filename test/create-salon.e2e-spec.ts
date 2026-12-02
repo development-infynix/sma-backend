@@ -131,17 +131,23 @@ describe('POST /salons', () => {
       expect(res.body.data).toMatchObject({ managerName: null, clusterName: null });
     });
 
-    it('refuses a manager who already runs a salon with 409 CONFLICT naming the field', async () => {
-      // Anjali (m1) runs Edappally (s1).
-      const res = await create({ name: 'Thrippunithura', code: 'TPA', location: 'Kochi', managerId: 'm1' })
-        .expect(409);
-      expect(res.body.error).toMatchObject({
-        code: 'CONFLICT',
-        message: 'That manager already runs another salon. Pick someone else, or edit that salon.',
-        details: { field: 'managerId' },
+    it('BR-02 moves a manager who already runs a salon and reports the displaced one', async () => {
+      // Fathima (m2) runs Kakkanad (s2).
+      const res = await create({ name: 'Thrippunithura', code: 'TPA', location: 'Kochi', managerId: 'm2' })
+        .expect(201);
+      expect(res.body.data).toMatchObject({
+        managerId: 'm2',
+        displaced: { salonId: 's2', salonName: 'Kakkanad' },
       });
-      const row = await ctx.db.query("select 1 from salons where code = 'TPA'");
-      expect(row.rows).toHaveLength(0);
+      const rows = await ctx.db.query("select code from salons where manager_id = 'm2'");
+      expect(rows.rows).toEqual([{ code: 'TPA' }]);
+    });
+
+    it('moves nobody when the salon is refused', async () => {
+      // Anjali (m1) runs Edappally (s1); the code EDP is taken.
+      await create({ ...valid, code: 'EDP', managerId: 'm1' }).expect(409);
+      const row = await ctx.db.query("select manager_id from salons where id = 's1'");
+      expect(row.rows[0].manager_id).toBe('m1');
     });
 
     it('refuses an unknown manager or cluster manager with 400 VALIDATION', async () => {

@@ -113,6 +113,7 @@ export class SessionGuard implements CanActivate {
            $4 = 'admin'
            or ($4 = 'cluster' and cluster_id = $5)
            or ($4 = 'manager' and manager_id = $5)
+           or ($4 = 'staff' and id = (select salon_id from users where id = $5))
          )`,
       [sessionId, new Date(now), touchBefore, session.role, session.user_id],
     );

@@ -1,6 +1,5 @@
 import { validate } from 'class-validator';
 import { describe, expect, it } from 'vitest';
-import { demoUsers } from '../db/seed/fixture.js';
 import { IsPolicyPassword, isValidPassword, passwordProblems } from './password-policy.js';
 
 class SetPasswordInput {
@@ -19,19 +18,14 @@ describe('password policy', () => {
     ['Admin@abc', 'one number'],
     ['Admin1234', 'one special character'],
     ['Ad@1', 'at least 8 characters'],
+    ['Aa1@' + 'x'.repeat(69), 'at most 72 characters'],
+    ['Aa1@' + 'അ'.repeat(23), 'at most 72 characters'],
   ])('rejects %s (missing %s)', (password, problem) => {
     expect(passwordProblems(password)).toContain(problem);
   });
 
   it('does not count whitespace as a special character', () => {
     expect(isValidPassword('Admin 123')).toBe(false);
-  });
-
-  it('every seeded user has a compliant password starting with a capital letter', () => {
-    for (const user of demoUsers) {
-      expect(passwordProblems(user.password), user.username).toEqual([]);
-      expect(user.password[0], user.username).toMatch(/[A-Z]/);
-    }
   });
 
   it('reports unmet rules through the DTO decorator', async () => {

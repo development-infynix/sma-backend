@@ -71,7 +71,7 @@ describe('POST /users', () => {
     ['a weak password', { password: 'priya123' }, /Password needs/],
     ['a bad email', { email: 'not-an-email' }, /valid email/],
     ['a bad username', { username: 'p' }, /Username must be/],
-    ['an unknown role', { role: 'owner' }, /Choose cluster manager or salon manager/],
+    ['an unknown role', { role: 'owner' }, /Choose cluster manager, salon manager or staff/],
     ['a second admin', { role: 'admin' }, /only one admin account/],
     ['a missing name', { name: '' }, /Enter a name/],
   ])('refuses %s with 400 VALIDATION and a readable message', async (_case, change, message) => {

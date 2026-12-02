@@ -22,7 +22,7 @@ const optional = (lower: boolean) => ({ value }: Raw) => {
 };
 
 /**
- * PATCH /users/:id (scope.md §6.2): edit a person. Admin only. Every field is
+ * PATCH /users/:id (scope.md §6.2): edit a person. Admin; managers for their own staff (BR-39). Every field is
  * optional; only the fields present in the body change. Password is not here —
  * resetting it is its own endpoint.
  */
@@ -36,7 +36,9 @@ export class UpdateUserDto {
 
   /** `admin` is only accepted for the admin account itself; the service decides. */
   @IsOptional()
-  @IsIn(['admin', 'cluster', 'manager'], { message: 'Choose admin, cluster manager or salon manager.' })
+  @IsIn(['admin', 'cluster', 'manager', 'staff'], {
+    message: 'Choose admin, cluster manager, salon manager or staff.',
+  })
   role?: Role;
 
   @Transform(trimLower)
@@ -62,4 +64,11 @@ export class UpdateUserDto {
   @IsString()
   @MaxLength(20, { message: 'Phone must be 20 characters or fewer.' })
   phone?: string;
+
+  /** Staff only: the salon they work at; null or blank leaves them without one. */
+  @Transform(({ value }: Raw) => (typeof value === 'string' ? value.trim() || null : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(64, { message: 'Choose a salon from the list.' })
+  salonId?: string | null;
 }

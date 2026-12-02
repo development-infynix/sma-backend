@@ -91,19 +91,75 @@ describe('PATCH /salons/:id', () => {
     expect(row.rows[0]).toEqual({ manager_id: null, cluster_id: null });
   });
 
-  it('refuses a manager who already runs another salon with 409 CONFLICT naming the field', async () => {
-    // Meera (m4) was moved onto Edappally (s1) above, so she is already taken.
-    const res = await patch('s2', { managerId: 'm4' }).expect(409);
-    expect(res.body.error).toMatchObject({
-      code: 'CONFLICT',
-      message: 'That manager already runs another salon. Pick someone else, or edit that salon.',
-      details: { field: 'managerId' },
+  it('BR-02 moves a manager from another salon and reports the displaced one', async () => {
+    // Arjun (m3) runs Panampilly (s3).
+    const old = await ctx.db.query<{ name: string }>("select name from salons where id = 's3'");
+    const res = await patch('s2', { managerId: 'm3' }).expect(200);
+    expect(res.body.data).toMatchObject({
+      managerId: 'm3',
+      displaced: { salonId: 's3', salonName: old.rows[0]!.name },
     });
 
-    const row = await ctx.db.query<{ manager_id: string | null }>(
-      "select manager_id from salons where id = 's2'",
-    );
-    expect(row.rows[0]!.manager_id).toBe('m2');
+    const rows = await ctx.db.query("select id from salons where manager_id = 'm3'");
+    expect(rows.rows).toEqual([{ id: 's2' }]);
+  });
+
+  it('moves nobody when the rest of the edit is refused', async () => {
+    await patch('s4', { managerId: 'm3', code: 'EDP' }).expect(409);
+    await patch('s4', { managerId: 'm3', clusterId: 'nobody' }).expect(400);
+    const row = await ctx.db.query("select manager_id from salons where id = 's2'");
+    expect(row.rows[0].manager_id).toBe('m3');
+  });
+
+  it('two salons taking the same manager at once leave them running exactly one', async () => {
+    const results = await Promise.all([
+      patch('s3', { managerId: 'm3' }),
+      patch('s4', { managerId: 'm3' }),
+    ]);
+    expect(results.map((res) => res.status)).toEqual([200, 200]);
+    const rows = await ctx.db.query("select id from salons where manager_id = 'm3'");
+    expect(rows.rows).toHaveLength(1);
+  });
+
+  /** Waits until some app statement is blocked on a lock this test holds. */
+  const untilBlocked = async (pid: number) => {
+    for (let i = 0; i < 100; i += 1) {
+      const waiting = await ctx.db.query(
+        'select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+        [pid],
+      );
+      if (waiting.rows[0]) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('The request never waited on the lock.');
+  };
+
+  it.each([
+    ['an archive', "update salons set archived = true, manager_id = null where id = 's4'", { name: 'Late' }, 404],
+    ['a freed manager', "update salons set manager_id = null where id = 's4'", { name: 'Late' }, 200],
+    ['a disable', "update users set active = false where id = 'm6'", { managerId: 'm6' }, 400],
+  ])('does not overwrite %s that commits while the edit waits', async (_what, sql, body, status) => {
+    await ctx.db.query("update salons set manager_id = null where manager_id in ('m6', 'm7')");
+    await ctx.db.query("update salons set manager_id = 'm7' where id = 's4'");
+    const client = await ctx.db.connect();
+    try {
+      await client.query('begin');
+      const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+      await client.query(sql);
+      // supertest only sends once it is awaited, so start it now.
+      const pending = patch('s4', body).then((res) => res);
+      await untilBlocked(pid);
+      await client.query('commit');
+      expect((await pending).status).toBe(status);
+
+      const row = await ctx.db.query("select manager_id from salons where id = 's4'");
+      expect(row.rows[0].manager_id).toBe(status === 400 ? 'm7' : null);
+    } finally {
+      await client.query('rollback');
+      client.release();
+      await ctx.db.query("update salons set archived = false, manager_id = null where id = 's4'");
+      await ctx.db.query("update users set active = true where id = 'm6'");
+    }
   });
 
   it('keeps its own manager without a conflict', async () => {

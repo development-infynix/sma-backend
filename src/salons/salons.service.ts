@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { ErrorCodes } from '../common/codes.js';
 import { PG_POOL } from '../db/tokens.js';
 import type { CreateSalonDto } from './create-salon.dto.js';
@@ -16,6 +16,20 @@ export type SalonRow = {
   clusterId: string | null;
   managerName: string | null;
   clusterName: string | null;
+};
+
+/** The salon a manager was moved off (BR-02), so the UI can say so. */
+export type Displaced = { salonId: string; salonName: string };
+export type SavedSalon = SalonRow & { displaced?: Displaced };
+
+type LockedSalon = {
+  id: string;
+  name: string;
+  code: string;
+  location: string;
+  manager_id: string | null;
+  cluster_id: string | null;
+  archived: boolean;
 };
 
 type Assignable = { id: string; name: string; role: string; active: boolean };
@@ -36,173 +50,196 @@ export class SalonsService {
   /**
    * scope.md §6.2 POST /salons (admin only, enforced by the controller).
    * The manager and cluster manager are optional, but when given they must be an
-   * active user of the right role, and a salon manager can only run one salon
-   * (`salons_manager_id_unique`, BR-02). A cluster manager may supervise many salons.
+   * active user of the right role. A salon manager runs one salon, so one who already
+   * runs a salon is moved off it and that salon is reported as `displaced` (BR-02).
+   * A cluster manager may supervise many salons.
    */
-  async create(input: CreateSalonDto): Promise<SalonRow> {
-    const { manager, cluster } = await this.assign(input.managerId, input.clusterId);
+  async create(input: CreateSalonDto): Promise<SavedSalon> {
+    return this.inTransaction(async (client) => {
+      const users = await this.lockUsers(client, [input.managerId, input.clusterId]);
+      const { manager, cluster } = this.check(users, input.managerId, input.clusterId);
 
-    if (manager) {
-      const taken = await this.pool.query('select 1 from salons where manager_id = $1 limit 1', [
-        manager.id,
-      ]);
-      if (taken.rows[0]) throw this.alreadyManages();
-    }
+      const clash = await client.query('select 1 from salons where code = $1 limit 1', [input.code]);
+      if (clash.rows[0]) throw this.taken();
 
-    const clash = await this.pool.query('select 1 from salons where code = $1 limit 1', [
-      input.code,
-    ]);
-    if (clash.rows[0]) throw this.taken();
+      const held = manager ? await this.lockSalons(client, null, manager.id) : [];
+      const displaced = await this.release(client, held);
 
-    const id = randomUUID();
-    try {
-      await this.pool.query(
+      const id = randomUUID();
+      await client.query(
         `insert into salons (id, name, code, location, manager_id, cluster_id)
          values ($1, $2, $3, $4, $5, $6)`,
         [id, input.name, input.code, input.location, manager?.id ?? null, cluster?.id ?? null],
       );
-    } catch (error) {
-      // Two admins creating the same code, or allocating the same manager, at once:
-      // the unique indexes decide.
-      const pgError = error as { code?: string; constraint?: string };
-      if (pgError.code === '23505') {
-        if (pgError.constraint?.includes('manager')) throw this.alreadyManages();
-        if (pgError.constraint?.includes('code')) throw this.taken();
-      }
-      throw error;
-    }
 
-    return {
-      id,
-      name: input.name,
-      code: input.code,
-      location: input.location,
-      managerId: manager?.id ?? null,
-      clusterId: cluster?.id ?? null,
-      managerName: manager?.name ?? null,
-      clusterName: cluster?.name ?? null,
-    };
+      return {
+        id,
+        name: input.name,
+        code: input.code,
+        location: input.location,
+        managerId: manager?.id ?? null,
+        clusterId: cluster?.id ?? null,
+        managerName: manager?.name ?? null,
+        clusterName: cluster?.name ?? null,
+        ...(displaced && { displaced }),
+      };
+    });
   }
 
   /**
    * scope.md §6.2 PATCH /salons/:id (admin only, enforced by the controller).
    * Only what is sent changes; `managerId` / `clusterId` sent as null free the
-   * allocation. A salon manager still runs one salon, so a manager already running
-   * a *different* salon is refused (BR-02); the salon's own manager is fine.
+   * allocation. A manager who runs a *different* salon is moved off it, reported as
+   * `displaced` (BR-02). The rows are locked first (users, then salons), so a
+   * concurrent disable, archive or move cannot be overwritten with stale values.
    */
-  async update(id: string, input: UpdateSalonDto): Promise<SalonRow> {
-    const current = await this.pool.query<{
-      name: string;
-      code: string;
-      location: string;
-      manager_id: string | null;
-      cluster_id: string | null;
-    }>('select name, code, location, manager_id, cluster_id from salons where id = $1 and archived = false', [id]);
-    const before = current.rows[0];
-    if (!before) {
-      throw new HttpException(
-        { code: ErrorCodes.NOT_FOUND, message: 'That salon no longer exists.' },
-        HttpStatus.NOT_FOUND,
+  async update(id: string, input: UpdateSalonDto): Promise<SavedSalon> {
+    return this.inTransaction(async (client) => {
+      const users = await this.lockUsers(client, [input.managerId, input.clusterId]);
+      const locked = await this.lockSalons(client, id, input.managerId ?? null);
+      const before = locked.find((salon) => salon.id === id);
+      if (!before || before.archived) {
+        throw new HttpException(
+          { code: ErrorCodes.NOT_FOUND, message: 'That salon no longer exists.' },
+          HttpStatus.NOT_FOUND,
+        );
+      }
+
+      const name = input.name ?? before.name;
+      const code = input.code ?? before.code;
+      const location = input.location ?? before.location;
+      const managerId = input.managerId === undefined ? before.manager_id : input.managerId;
+      const clusterId = input.clusterId === undefined ? before.cluster_id : input.clusterId;
+
+      if (code !== before.code) {
+        const clash = await client.query(
+          'select 1 from salons where code = $1 and id <> $2 limit 1',
+          [code, id],
+        );
+        if (clash.rows[0]) throw this.taken();
+      }
+
+      // Only allocations that change are checked, so editing a salon's name still works
+      // when its current manager has since been disabled.
+      this.check(
+        users,
+        managerId !== before.manager_id ? managerId : undefined,
+        clusterId !== before.cluster_id ? clusterId : undefined,
       );
-    }
 
-    const name = input.name ?? before.name;
-    const code = input.code ?? before.code;
-    const location = input.location ?? before.location;
-    const managerId = input.managerId === undefined ? before.manager_id : input.managerId;
-    const clusterId = input.clusterId === undefined ? before.cluster_id : input.clusterId;
-
-    if (code !== before.code) {
-      const clash = await this.pool.query('select 1 from salons where code = $1 and id <> $2 limit 1', [
-        code,
-        id,
-      ]);
-      if (clash.rows[0]) throw this.taken();
-    }
-
-    // Only allocations that change are checked, so editing a salon's name still works
-    // when its current manager has since been disabled.
-    const { manager, cluster } = await this.assign(
-      managerId !== before.manager_id ? managerId : undefined,
-      clusterId !== before.cluster_id ? clusterId : undefined,
-    );
-
-    if (managerId && managerId !== before.manager_id) {
-      const taken = await this.pool.query(
-        'select 1 from salons where manager_id = $1 and id <> $2 limit 1',
-        [managerId, id],
+      const displaced = await this.release(
+        client,
+        locked.filter((salon) => salon.id !== id),
       );
-      if (taken.rows[0]) throw this.alreadyManages();
-    }
-
-    try {
-      await this.pool.query(
+      await client.query(
         `update salons set name = $2, code = $3, location = $4, manager_id = $5, cluster_id = $6
          where id = $1`,
         [id, name, code, location, managerId, clusterId],
       );
-    } catch (error) {
-      const pgError = error as { code?: string; constraint?: string };
-      if (pgError.code === '23505') {
-        if (pgError.constraint?.includes('manager')) throw this.alreadyManages();
-        if (pgError.constraint?.includes('code')) throw this.taken();
-      }
-      throw error;
-    }
 
-    const updated = await this.pool.query<SalonRow>(`${SALON_ROW_SELECT} where s.id = $1`, [id]);
-    const row = updated.rows[0]!;
-    return {
-      ...row,
-      managerName: row.managerName ?? manager?.name ?? null,
-      clusterName: row.clusterName ?? cluster?.name ?? null,
-    };
+      const updated = await client.query<SalonRow>(`${SALON_ROW_SELECT} where s.id = $1`, [id]);
+      return { ...updated.rows[0]!, ...(displaced && { displaced }) };
+    });
   }
 
   /**
    * scope.md §6.2 DELETE /salons/:id (admin only). Salons are never hard-deleted
    * (§1144, Q9): the row is archived so its records and history stay, and it drops
    * out of bootstrap, the Salons table and everyone's scope. Its manager and cluster
-   * manager are freed, so the manager can be given another salon. The code stays
-   * reserved by the archived row.
+   * manager are freed, so the manager can be given another salon, and its staff are left
+   * without a salon (BR-39). The code stays reserved by the archived row.
    */
   async archive(id: string): Promise<{ id: string; archived: true }> {
-    const result = await this.pool.query(
-      `update salons set archived = true, manager_id = null, cluster_id = null
-       where id = $1 and archived = false
-       returning id`,
-      [id],
-    );
-    if (!result.rows[0]) {
-      throw new HttpException(
-        { code: ErrorCodes.NOT_FOUND, message: 'That salon no longer exists.' },
-        HttpStatus.NOT_FOUND,
+    await this.inTransaction(async (client) => {
+      // Users before salons, like every other write here.
+      await client.query('select 1 from users where salon_id = $1 order by id for no key update', [id]);
+      const result = await client.query(
+        `update salons set archived = true, manager_id = null, cluster_id = null
+         where id = $1 and archived = false
+         returning id`,
+        [id],
       );
-    }
+      if (!result.rows[0]) {
+        throw new HttpException(
+          { code: ErrorCodes.NOT_FOUND, message: 'That salon no longer exists.' },
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      await client.query('update users set salon_id = null where salon_id = $1', [id]);
+    });
     return { id, archived: true };
   }
 
+  /** Runs `work` in one transaction; unique-index clashes become a clean 409. */
+  private async inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      const result = await work(client);
+      await client.query('commit');
+      return result;
+    } catch (error) {
+      await client.query('rollback');
+      const pgError = error as { code?: string; constraint?: string };
+      if (pgError.code === '23505') {
+        if (pgError.constraint?.includes('manager')) throw this.managerBusy();
+        if (pgError.constraint?.includes('code')) throw this.taken();
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   /**
-   * Validates the optional allocations in one query. Unknown ids and wrong roles are
-   * 400 VALIDATION (the form shows the message); a manager who already runs a salon
-   * is 409 CONFLICT naming the field, like the users conflicts.
+   * Locks the people being allocated, so nobody can disable, re-role or move them until
+   * this save commits. Users are always locked before salons, as in users.service.
    */
-  private async assign(
+  private async lockUsers(
+    client: PoolClient,
+    ids: Array<string | null | undefined>,
+  ): Promise<Map<string, Assignable>> {
+    const wanted = ids.filter((id): id is string => Boolean(id));
+    if (wanted.length === 0) return new Map();
+    const result = await client.query<Assignable>(
+      `select id, name, role, active from users
+       where id = any($1::text[]) order by id for no key update`,
+      [wanted],
+    );
+    return new Map(result.rows.map((row) => [row.id, row]));
+  }
+
+  /** Locks the salon being edited and the one `managerId` runs, in id order. */
+  private async lockSalons(
+    client: PoolClient,
+    id: string | null,
+    managerId: string | null,
+  ): Promise<LockedSalon[]> {
+    const result = await client.query<LockedSalon>(
+      `select id, name, code, location, manager_id, cluster_id, archived from salons
+       where id = $1 or manager_id = $2 order by id for update`,
+      [id, managerId],
+    );
+    return result.rows;
+  }
+
+  /** Frees the salon the manager is leaving (at most one: `salons_manager_id_unique`). */
+  private async release(client: PoolClient, held: LockedSalon[]): Promise<Displaced | undefined> {
+    const old = held[0];
+    if (!old) return undefined;
+    await client.query('update salons set manager_id = null where id = $1', [old.id]);
+    return { salonId: old.id, salonName: old.name };
+  }
+
+  /** Unknown ids, wrong roles and disabled accounts are 400 VALIDATION. */
+  private check(
+    users: Map<string, Assignable>,
     managerId: string | null | undefined,
     clusterId: string | null | undefined,
-  ): Promise<{ manager: Assignable | null; cluster: Assignable | null }> {
-    const ids = [managerId, clusterId].filter((id): id is string => Boolean(id));
-    if (ids.length === 0) return { manager: null, cluster: null };
-
-    const result = await this.pool.query<Assignable>(
-      'select id, name, role, active from users where id = any($1::text[])',
-      [ids],
-    );
-    const byId = new Map(result.rows.map((row) => [row.id, row]));
-
+  ): { manager: Assignable | null; cluster: Assignable | null } {
     const pick = (id: string | null | undefined, role: 'manager' | 'cluster', label: string) => {
       if (!id) return null;
-      const user = byId.get(id);
+      const user = users.get(id);
       if (!user) throw this.invalid(`That ${label} does not exist.`);
       if (user.role !== role) {
         throw this.invalid(
@@ -239,11 +276,11 @@ export class SalonsService {
     );
   }
 
-  private alreadyManages(): HttpException {
+  private managerBusy(): HttpException {
     return new HttpException(
       {
         code: ErrorCodes.CONFLICT,
-        message: 'That manager already runs another salon. Pick someone else, or edit that salon.',
+        message: 'That manager was just given another salon. Try again.',
         details: { field: 'managerId' },
       },
       HttpStatus.CONFLICT,

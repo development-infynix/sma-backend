@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { AuthController } from './auth.controller.js';
 import { BootstrapController } from './bootstrap.controller.js';
 import { AuthService } from './auth.service.js';
+import { LoginLimiter } from './login-limiter.js';
 import { SessionGuard } from './session.guard.js';
 import { RolesGuard } from '../common/roles.guard.js';
 
@@ -10,6 +11,7 @@ import { RolesGuard } from '../common/roles.guard.js';
   controllers: [AuthController, BootstrapController],
   providers: [
     AuthService,
+    LoginLimiter,
     SessionGuard,
     RolesGuard,
     { provide: APP_GUARD, useExisting: SessionGuard },

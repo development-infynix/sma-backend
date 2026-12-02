@@ -74,6 +74,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    // Postgres refuses NUL characters in text; that is bad input, not a server fault.
+    if ((exception as { code?: unknown } | null)?.code === '22021') {
+      const message = 'The text contains a character that is not allowed.';
+      response.status(HttpStatus.BAD_REQUEST).send({
+        error: { code: ErrorCodes.VALIDATION, message, details: { message: [message] } },
+      });
+      return;
+    }
+
     this.logger.error('Unhandled exception', {
       stack: exception instanceof Error ? exception.stack : String(exception),
       requestId,

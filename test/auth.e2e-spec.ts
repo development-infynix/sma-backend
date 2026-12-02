@@ -52,6 +52,25 @@ describe('M2 login', () => {
     expect(header).toContain('Max-Age=43200');
   });
 
+  it.each(['Anjali', 'ANJALI', '  anjali '])('ignores case and spaces in the username (%j)', async (username) => {
+    const res = await ctx
+      .http()
+      .post(`${API}/auth/login`)
+      .set('Origin', ORIGIN)
+      .send({ username, password: PERSONAS.anjali.password })
+      .expect(200);
+    expect(res.body.data.user.id).toBe('m1');
+  });
+
+  it('signs in an account whose stored username has capitals', async () => {
+    await ctx.db.query("update users set username = 'Meera' where id = 'm4'");
+    try {
+      await login(ctx, 'meera');
+    } finally {
+      await ctx.db.query("update users set username = 'meera' where id = 'm4'");
+    }
+  });
+
   it('rejects a wrong password with a generic 401', async () => {
     const res = await ctx
       .http()
@@ -86,6 +105,24 @@ describe('M2 login', () => {
 
     expect(res.body.error.code).toBe('ACCOUNT_DISABLED');
     expect(await sessionRows(PERSONAS.meera.id)).toBe(before);
+  });
+
+  it('BR-03 a wrong password on a disabled account looks like any wrong password', async () => {
+    await ctx.db.query('update users set active = false where id = $1', [PERSONAS.meera.id]);
+    const res = await ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN)
+      .send({ username: 'meera', password: 'Wrong@0000' }).expect(401);
+    expect(res.body.error.message).toBe('Username or password is incorrect.');
+  });
+
+  it('limits failed sign-ins per address with 429 RATE_LIMITED, but never successful ones', async () => {
+    const attempt = (password: string, ip: string) =>
+      ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN).set('X-Forwarded-For', ip)
+        .send({ username: 'rahul', password });
+    for (let i = 0; i < 12; i += 1) await attempt(PERSONAS.rahul.password, '10.0.0.1').expect(200);
+    for (let i = 0; i < 10; i += 1) await attempt('Wrong@0000', '10.0.0.2').expect(401);
+    const blocked = await attempt(PERSONAS.rahul.password, '10.0.0.2').expect(429);
+    expect(blocked.body.error.code).toBe('RATE_LIMITED');
+    await attempt(PERSONAS.rahul.password, '10.0.0.3').expect(200);
   });
 
   it('validates the body: empty credentials are a 400 VALIDATION error', async () => {

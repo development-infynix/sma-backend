@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type { ClientBase } from 'pg';
 import { passwordProblems } from '../../auth/password-policy.js';
-import { demoLists, demoSalons, demoSettings, demoUsers } from './fixture.js';
+import { defaultLists, defaultSettings } from './fixture.js';
 
 function todayInKolkata(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -21,90 +22,54 @@ function dateOffset(date: string, days: number): string {
 }
 
 /**
- * Loads or refreshes the demo fixtures. Runs inside the caller's transaction.
- * Shared by `npm run db:seed` and the integration test harness.
+ * Prepares a new installation: the one admin account, settings and checklists. It only
+ * adds what is missing, so it never changes a database that is already in use. Runs inside
+ * the caller's transaction. Shared by `npm run db:seed` and the integration test harness.
  */
-export async function seedDatabase(
-  client: ClientBase,
-  log: (message: string) => void = console.log,
-): Promise<void> {
-  for (const user of demoUsers) {
-    const problems = passwordProblems(user.password);
-    if (problems.length > 0) {
-      throw new Error(`Seed password for "${user.username}" needs ${problems.join(', ')}.`);
+export async function seedDatabase(client: ClientBase, adminPassword?: string): Promise<void> {
+  const admin = await client.query("select 1 from users where role = 'admin' limit 1");
+  if (admin.rowCount === 0) {
+    if (!adminPassword) {
+      throw new Error('There is no admin account yet. Set SEED_ADMIN_PASSWORD to create one.');
     }
-
-    const existing = await client.query<{ password_hash: string }>(
-      'select password_hash from users where id = $1',
-      [user.id],
-    );
-    const current = existing.rows[0];
-
-    if (!current) {
-      await client.query(
-        `insert into users (id, name, role, username, email, password_hash, phone)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [user.id, user.name, user.role, user.username, user.email, await bcrypt.hash(user.password, 10), user.phone],
-      );
-      continue;
-    }
-
-    await client.query('update users set email = $2 where id = $1 and email is distinct from $2', [
-      user.id,
-      user.email,
-    ]);
-
-    if (!(await bcrypt.compare(user.password, current.password_hash))) {
-      // The fixture password changed: store the new hash and end that user's sessions.
-      await client.query('update users set password_hash = $2 where id = $1', [
-        user.id,
-        await bcrypt.hash(user.password, 10),
-      ]);
-      await client.query('delete from sessions where user_id = $1', [user.id]);
-      log(`Password updated for ${user.username}; existing sessions ended.`);
-    }
-  }
-
-  for (const salon of demoSalons) {
+    const problems = passwordProblems(adminPassword);
+    if (problems.length > 0) throw new Error(`SEED_ADMIN_PASSWORD needs ${problems.join(', ')}.`);
     await client.query(
-      `insert into salons (id, name, location, code, manager_id, cluster_id)
-       values ($1, $2, $3, $4, $5, $6)
-       on conflict (id) do update set
-         name = excluded.name,
-         location = excluded.location,
-         code = excluded.code,
-         manager_id = excluded.manager_id,
-         cluster_id = excluded.cluster_id`,
-      [salon.id, salon.name, salon.location, salon.code, salon.managerId, salon.clusterId],
+      `insert into users (id, name, role, username, password_hash)
+       values ($1, 'Head Office Admin', 'admin', 'admin', $2)`,
+      [randomUUID(), await bcrypt.hash(adminPassword, 10)],
     );
   }
 
-  for (const [key, value] of demoSettings) {
+  for (const [key, value] of defaultSettings) {
     await client.query(
       `insert into settings (key, value) values ($1, $2)
-       on conflict (key) do update set value = excluded.value`,
+       on conflict (key) do nothing`,
       [key, value],
     );
   }
   await client.query(
     `insert into settings (key, value) values ('dc_start', $1)
-     on conflict (key) do update set value = excluded.value`,
+     on conflict (key) do nothing`,
     [dateOffset(todayInKolkata(), -26)],
   );
 
-  for (const list of demoLists) {
-    await client.query(
+  for (const list of defaultLists) {
+    const added = await client.query(
       `insert into lists (id, kind, name, sort)
        values ($1, $2, $3, $4)
-       on conflict (id) do update set kind = excluded.kind, name = excluded.name, sort = excluded.sort`,
+       on conflict (id) do nothing`,
       [list.id, list.kind, list.name, list.sort],
     );
+
+    // An existing list is left exactly as it is, including items removed from it.
+    if (added.rowCount === 0) continue;
 
     for (const [index, itemText] of list.items.entries()) {
       await client.query(
         `insert into list_items (id, list_id, text, sort)
          values ($1, $2, $3, $4)
-         on conflict (id) do update set text = excluded.text, sort = excluded.sort`,
+         on conflict (id) do nothing`,
         [`${list.id}-${index + 1}`, list.id, itemText, index + 1],
       );
     }

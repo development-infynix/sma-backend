@@ -22,6 +22,13 @@
       "when": 1796014534424,
       "tag": "0002_dry_hulk",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796189869174,
+      "tag": "0003_staff_role",
+      "breakpoints": true
     }
   ]
 }

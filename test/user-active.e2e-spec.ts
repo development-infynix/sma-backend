@@ -59,13 +59,13 @@ describe('PATCH /users/:id/active', () => {
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
-  it('BR-03 disabling signs the user out, blocks sign-in and frees their salon', async () => {
+  it('BR-03 disabling signs the user out, blocks sign-in and keeps their salon', async () => {
     const meeraCookie = await login(ctx, 'meera');
     const ownSalon = (await bootstrapSalons()).find((s) => s.managerId === 'm4')!;
     expect(ownSalon).toBeTruthy();
 
     const res = await setActive('m4', { active: false }).expect(200);
-    expect(res.body.data).toMatchObject({ id: 'm4', active: false, salons: [] });
+    expect(res.body.data).toMatchObject({ id: 'm4', active: false, salons: [{ id: ownSalon.id }] });
 
     // The open session is gone, and signing in again is refused.
     expect((await ctx.http().get(`${API}/auth/me`).set('Cookie', meeraCookie)).status).toBe(401);
@@ -75,19 +75,35 @@ describe('PATCH /users/:id/active', () => {
     const sessions = await ctx.db.query("select 1 from sessions where user_id = 'm4'");
     expect(sessions.rowCount).toBe(0);
 
-    // Their salon now has no manager.
-    expect((await bootstrapSalons()).find((s) => s.id === ownSalon.id)!.managerId).toBeNull();
+    // The salon is still theirs.
+    expect((await bootstrapSalons()).find((s) => s.id === ownSalon.id)!.managerId).toBe('m4');
   });
 
-  it('enabling lets the user sign in again, without re-allocating the salon', async () => {
+  it('BR-03 a deactivated manager can be replaced, but not given another salon', async () => {
+    const refused = await ctx.http().patch(`${API}/salons/s5`).set('Origin', ORIGIN).set('Cookie', adminCookie)
+      .send({ managerId: 'm4' });
+    expect(refused.status).toBe(400);
+
+    const patchOwn = (managerId: string) =>
+      ctx.http().patch(`${API}/salons/s4`).set('Origin', ORIGIN).set('Cookie', adminCookie).send({ managerId });
+    const replaced = await patchOwn('m6').expect(200);
+    expect(replaced.body.data).toMatchObject({ managerId: 'm6' });
+    await ctx.db.query("update salons set manager_id = 'm4' where id = 's4'");
+  });
+
+  it('BR-03 enabling restores sign-in with the salon still theirs', async () => {
     const res = await setActive('m4', { active: true }).expect(200);
-    expect(res.body.data).toMatchObject({ id: 'm4', active: true, salons: [] });
-    expect((await signIn('meera')).status).toBe(200);
+    expect(res.body.data).toMatchObject({ id: 'm4', active: true, salons: [{ id: 's4' }] });
+    const back = await signIn('meera');
+    expect(back.status).toBe(200);
+    expect(back.body.data.user.salonIds).toEqual(['s4']);
   });
 
-  it('BR-03 disabling a cluster manager frees every salon they supervise', async () => {
-    expect((await bootstrapSalons()).some((s) => s.clusterId === 'c1')).toBe(true);
+  it('BR-03 disabling a cluster manager keeps every salon they supervise', async () => {
+    const theirs = async () => (await bootstrapSalons()).filter((s) => s.clusterId === 'c1').map((s) => s.id);
+    const before = await theirs();
+    expect(before.length).toBeGreaterThan(1);
     await setActive('c1', { active: false }).expect(200);
-    expect((await bootstrapSalons()).some((s) => s.clusterId === 'c1')).toBe(false);
+    expect(await theirs()).toEqual(before);
   });
 });

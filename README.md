@@ -10,7 +10,7 @@ Built with NestJS on Fastify, PostgreSQL via `pg` and Drizzle migrations, and co
 npm install
 cp .env.example .env   # then fill in DATABASE_URL and the other values
 npm run db:migrate
-npm run db:seed        # demo users, salons, settings and checklists
+npm run db:seed        # first admin (SEED_ADMIN_PASSWORD), settings and checklists
 npm run dev
 ```
 
@@ -30,7 +30,7 @@ The API listens on `http://localhost:4000/api/v1`.
 | `npm run db:generate` | Generate a migration from schema changes |
 | `npm run db:migrate` | Apply migrations (development, runs the TypeScript source) |
 | `npm run migrate` | Apply migrations from the compiled build (production, after `npm run build`) |
-| `npm run db:seed` | Load or refresh demo data; also updates changed demo passwords and ends those users' sessions |
+| `npm run db:seed` | Prepare a new installation: the admin account (password from `SEED_ADMIN_PASSWORD`, only when there is no admin), settings and checklists. Adds only what is missing; contains no demo people or salons |
 
 ## Deploying
 

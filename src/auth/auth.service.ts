@@ -11,6 +11,7 @@ import { ErrorCodes } from '../common/codes.js';
 import { PG_POOL } from '../db/tokens.js';
 import type { Actor, Role } from './actor.js';
 import { isRole } from './actor.js';
+import { LoginLimiter } from './login-limiter.js';
 import { hashSessionToken } from './cookie.js';
 
 type UserRow = {
@@ -39,9 +40,31 @@ function codedException(status: HttpStatus, code: string, message: string): Http
 
 @Injectable()
 export class AuthService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly limiter: LoginLimiter,
+  ) {}
 
   async login(
+    username: string,
+    password: string,
+    ip: string | undefined,
+    userAgent: string | undefined,
+  ): Promise<{ token: string; user: Actor }> {
+    const forgive = this.limiter.begin(ip, username);
+    try {
+      const signedIn = await this.signIn(username, password, ip, userAgent);
+      forgive();
+      return signedIn;
+    } catch (error) {
+      // Only wrong credentials count as a failed attempt.
+      const wrong = error instanceof HttpException && error.getStatus() === HttpStatus.UNAUTHORIZED.valueOf();
+      if (!wrong) forgive();
+      throw error;
+    }
+  }
+
+  private async signIn(
     username: string,
     password: string,
     ip: string | undefined,
@@ -50,7 +73,9 @@ export class AuthService {
     const result = await this.pool.query<UserRow>(
       `select id, name, role, password_hash, active
        from users
-       where username = $1`,
+       where lower(username) = $1
+       order by (username = $1) desc
+       limit 1`,
       [username],
     );
     const user = result.rows[0];
@@ -64,19 +89,20 @@ export class AuthService {
       );
     }
 
-    if (!user.active) {
-      throw codedException(
-        HttpStatus.FORBIDDEN,
-        ErrorCodes.ACCOUNT_DISABLED,
-        'This account is disabled.',
-      );
-    }
-
     if (!(await bcrypt.compare(password, user.password_hash))) {
       throw codedException(
         HttpStatus.UNAUTHORIZED,
         ErrorCodes.UNAUTHORIZED,
         'Username or password is incorrect.',
+      );
+    }
+
+    // After the password check, so only the account's owner learns it is disabled.
+    if (!user.active) {
+      throw codedException(
+        HttpStatus.FORBIDDEN,
+        ErrorCodes.ACCOUNT_DISABLED,
+        'This account is disabled.',
       );
     }
 
@@ -114,6 +140,7 @@ export class AuthService {
              $1 = 'admin'
              or ($1 = 'cluster' and s.cluster_id = $2)
              or ($1 = 'manager' and s.manager_id = $2)
+             or ($1 = 'staff' and s.id = (select salon_id from users where id = $2))
            )
        ), checklist_rows as (
          select l.id, l.kind, l.name, l.sort,
@@ -140,6 +167,17 @@ export class AuthService {
     const row = result.rows[0];
     if (!row) {
       throw new Error('Bootstrap query returned no result');
+    }
+
+    // Staff see neither settings nor checklists (auth-plan.md §5).
+    if (actor.role === 'staff') {
+      return {
+        user: actor,
+        salons: row.salons,
+        settings: {},
+        checklists: { day: [], closing: null, deepclean: null },
+        unreadCount: 0,
+      };
     }
 
     return {
@@ -175,7 +213,10 @@ export class AuthService {
         ? `select id from salons where archived = false order by id`
         : role === 'cluster'
           ? `select id from salons where archived = false and cluster_id = $1 order by id`
-          : `select id from salons where archived = false and manager_id = $1 order by id`;
+          : role === 'manager'
+            ? `select id from salons where archived = false and manager_id = $1 order by id`
+            : `select id from salons where archived = false
+               and id = (select salon_id from users where id = $1)`;
     const result = await this.pool.query<SalonRow>(
       query,
       role === 'admin' ? [] : [user.id],

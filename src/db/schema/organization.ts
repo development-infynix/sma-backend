@@ -1,4 +1,13 @@
-import { boolean, pgTable, text, uniqueIndex, index, check, timestamp } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  pgTable,
+  text,
+  uniqueIndex,
+  index,
+  check,
+  timestamp,
+  type AnyPgColumn,
+} from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
 export const users = pgTable(
@@ -11,10 +20,16 @@ export const users = pgTable(
     email: text('email').unique(),
     passwordHash: text('password_hash').notNull(),
     phone: text('phone'),
+    /** The salon a staff member works at (BR-39); null for every other role. */
+    salonId: text('salon_id').references((): AnyPgColumn => salons.id),
     active: boolean('active').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [check('users_role_check', sql`${table.role} in ('admin', 'cluster', 'manager')`)],
+  (table) => [
+    check('users_role_check', sql`${table.role} in ('admin', 'cluster', 'manager', 'staff')`),
+    check('users_salon_staff_check', sql`${table.role} = 'staff' or ${table.salonId} is null`),
+    index('users_salon_id_idx').on(table.salonId),
+  ],
 );
 
 export const salons = pgTable(
