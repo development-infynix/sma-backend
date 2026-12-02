@@ -1,4 +1,6 @@
 import { Body, Controller, Delete, HttpCode, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import type { Actor } from '../auth/actor.js';
+import { CurrentActor } from '../common/actor.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
 import { CreateSalonDto } from './create-salon.dto.js';
 import { UpdateSalonDto } from './update-salon.dto.js';
@@ -11,20 +13,20 @@ export class SalonsController {
   @Post()
   @Roles('admin')
   @HttpCode(HttpStatus.CREATED)
-  create(@Body() input: CreateSalonDto) {
-    return this.salons.create(input);
+  create(@CurrentActor() actor: Actor, @Body() input: CreateSalonDto) {
+    return this.salons.create(actor, input);
   }
 
   @Patch(':id')
   @Roles('admin')
-  update(@Param('id') id: string, @Body() input: UpdateSalonDto) {
-    return this.salons.update(id, input);
+  update(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: UpdateSalonDto) {
+    return this.salons.update(actor, id, input);
   }
 
   /** "Delete" archives the salon (scope.md §6.2): it disappears, its records stay. */
   @Delete(':id')
   @Roles('admin')
-  archive(@Param('id') id: string) {
-    return this.salons.archive(id);
+  archive(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.salons.archive(actor, id);
   }
 }

@@ -8,6 +8,7 @@ import type { CreateUserDto } from './create-user.dto.js';
 import type { UpdateUserDto } from './update-user.dto.js';
 import type { Actor, Role } from '../auth/actor.js';
 import { PG_POOL } from '../db/tokens.js';
+import { changedFields, SettingsLogService, type LogSalon } from '../settings-log/settings-log.service.js';
 
 export type UserRow = {
   id: string;
@@ -52,7 +53,10 @@ const USER_ROW_SELECT = `
 
 @Injectable()
 export class UsersService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly log: SettingsLogService,
+  ) {}
 
   /**
    * scope.md §6.2 GET /users: admin sees everyone; a cluster manager sees the
@@ -109,6 +113,11 @@ export class UsersService {
          values ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [id, input.name, input.role, input.username, input.email ?? null, passwordHash, input.phone ?? null, salonId],
       );
+      await this.log.record(client, actor, {
+        action: 'user_created',
+        user: { id, name: input.name, role: input.role },
+        to: salon,
+      });
       await client.query('commit');
     } catch (error) {
       await client.query('rollback');
@@ -156,13 +165,14 @@ export class UsersService {
       if (input.salonId && role !== 'staff') throw this.salonForStaffOnly();
       const salonId =
         role !== 'staff' ? null : input.salonId === undefined ? before.salon_id : input.salonId;
+      let toSalon: LogSalon | null = null;
       if (salonId !== before.salon_id && role === 'staff') {
         this.assertMayMove(actor, salonId);
         // BR-03: a deactivated person keeps what they have but gets nothing new.
         if (salonId && !before.active) {
           throw this.invalid('Activate this account before changing its salon.');
         }
-        if (salonId) await this.lockSalon(client, salonId);
+        if (salonId) toSalon = await this.lockSalon(client, salonId);
       }
 
       const name = input.name ?? before.name;
@@ -186,12 +196,54 @@ export class UsersService {
          where id = $1`,
         [id, name, role, username, email, phone, salonId],
       );
+      const changes = changedFields(
+        { name: before.name, role: before.role, username: before.username, email: before.email, phone: before.phone },
+        { name, role, username, email, phone },
+        ['email', 'phone'],
+      );
+      if (changes.length > 0) {
+        // With the role and salon held until now, so the managers they had see the edit.
+        const runs =
+          before.role === 'manager'
+            ? (await client.query<{ id: string }>('select id from salons where manager_id = $1 and archived = false', [id])).rows[0]
+            : null;
+        await this.log.record(client, actor, {
+          action: 'user_edited',
+          user: { id, name, role: before.role },
+          userSalonId: before.salon_id ?? runs?.id ?? null,
+          changes,
+        });
+      }
+      // Joining, leaving and moving are their own entries, so each salon's managers see them.
+      if (salonId !== before.salon_id) {
+        const from = before.salon_id
+          ? (await client.query<LogSalon>('select id, name from salons where id = $1', [before.salon_id])).rows[0]
+          : null;
+        await this.log.record(client, actor, {
+          action: 'salon_assigned',
+          user: { id, name, role: 'staff' },
+          from,
+          to: toSalon,
+        });
+      }
       if (role !== before.role) {
+        const freed: Array<LogSalon & { was: Role }> = [];
         if (role !== 'manager') {
-          await client.query('update salons set manager_id = null where manager_id = $1', [id]);
+          const salons = await client.query<LogSalon>(
+            'update salons set manager_id = null where manager_id = $1 returning id, name',
+            [id],
+          );
+          freed.push(...salons.rows.map((salon) => ({ ...salon, was: 'manager' as const })));
         }
         if (role !== 'cluster') {
-          await client.query('update salons set cluster_id = null where cluster_id = $1', [id]);
+          const salons = await client.query<LogSalon>(
+            'update salons set cluster_id = null where cluster_id = $1 returning id, name',
+            [id],
+          );
+          freed.push(...salons.rows.map((salon) => ({ ...salon, was: 'cluster' as const })));
+        }
+        for (const { was, ...from } of freed) {
+          await this.log.record(client, actor, { action: 'salon_assigned', user: { id, name, role: was }, from });
         }
       }
       await client.query('commit');
@@ -230,6 +282,12 @@ export class UsersService {
       }
       await client.query('update users set active = $2 where id = $1', [id, active]);
       if (!active) await client.query('delete from sessions where user_id = $1', [id]);
+      if (active !== before.active) {
+        await this.log.record(client, actor, {
+          action: active ? 'user_activated' : 'user_deactivated',
+          user: { id, name: before.name, role: before.role },
+        });
+      }
       await client.query('commit');
     } catch (error) {
       await client.query('rollback');
@@ -261,12 +319,16 @@ export class UsersService {
     const client = await this.pool.connect();
     try {
       await client.query('begin');
-      await this.lockTarget(client, actor, id);
+      const target = await this.lockTarget(client, actor, id);
       await client.query('update users set password_hash = $2 where id = $1', [
         id,
         await bcrypt.hash(password, 10),
       ]);
       await client.query('delete from sessions where user_id = $1 and id <> $2', [id, keepSessionId]);
+      await this.log.record(client, actor, {
+        action: 'password_changed',
+        user: { id, name: target.name, role: target.role },
+      });
       await client.query('commit');
     } catch (error) {
       await client.query('rollback');

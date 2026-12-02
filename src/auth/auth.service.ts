@@ -13,6 +13,7 @@ import type { Actor, Role } from './actor.js';
 import { isRole } from './actor.js';
 import { LoginLimiter } from './login-limiter.js';
 import { hashSessionToken } from './cookie.js';
+import { actorSalon } from '../settings-log/settings-log.service.js';
 
 type UserRow = {
   id: string;
@@ -113,16 +114,37 @@ export class AuthService {
     const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
 
     await this.pool.query(
-      `insert into sessions (id, user_id, created_at, last_seen_at, expires_at, user_agent, ip)
-       values ($1, $2, $3, $3, $4, $5, $6)`,
-      [hashSessionToken(token), user.id, now, expiresAt, userAgent ?? null, ip ?? null],
+      // The log entry (BR-41) is part of the same statement.
+      `with session as (
+         insert into sessions (id, user_id, created_at, last_seen_at, expires_at, user_agent, ip)
+         values ($1, $2, $3, $3, $4, $5, $6)
+         returning user_id
+       )
+       insert into settings_log (action, actor_id, actor_name, actor_role, actor_salon_id)
+       select 'signed_in', user_id, $7, $8, $9 from session`,
+      [
+        hashSessionToken(token),
+        user.id,
+        now,
+        expiresAt,
+        userAgent ?? null,
+        ip ?? null,
+        actor.name,
+        actor.role,
+        actorSalon(actor),
+      ],
     );
 
     return { token, user: actor };
   }
 
-  async logout(sessionId: string): Promise<{ ok: true }> {
-    await this.pool.query('delete from sessions where id = $1', [sessionId]);
+  async logout(actor: Actor, sessionId: string): Promise<{ ok: true }> {
+    await this.pool.query(
+      `with ended as (delete from sessions where id = $1 returning user_id)
+       insert into settings_log (action, actor_id, actor_name, actor_role, actor_salon_id)
+       select 'signed_out', user_id, $2, $3, $4 from ended`,
+      [sessionId, actor.name, actor.role, actorSalon(actor)],
+    );
     return { ok: true };
   }
 

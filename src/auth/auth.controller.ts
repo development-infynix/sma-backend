@@ -53,12 +53,13 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(
+    @CurrentActor() actor: Actor,
     @Req() request: SessionRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const cookieName = sessionCookieName(this.config.get<string>('SESSION_COOKIE_NAME'));
     const secure = this.config.get<string>('NODE_ENV') === 'production';
-    await this.auth.logout(request.sessionId);
+    await this.auth.logout(actor, request.sessionId);
     reply.header('Set-Cookie', clearSessionCookie(cookieName, secure));
     return { ok: true };
   }

@@ -36,6 +36,20 @@
       "when": 1796196341710,
       "tag": "0004_salon_hours",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796207114520,
+      "tag": "0005_settings_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796209313373,
+      "tag": "0006_settings_log_subject_salon",
+      "breakpoints": true
     }
   ]
 }

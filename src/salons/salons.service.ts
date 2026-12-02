@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import { ErrorCodes } from '../common/codes.js';
+import type { Actor, Role } from '../auth/actor.js';
 import { PG_POOL } from '../db/tokens.js';
+import { changedFields, SettingsLogService, type LogSalon } from '../settings-log/settings-log.service.js';
 import type { CreateSalonDto } from './create-salon.dto.js';
 import type { UpdateSalonDto } from './update-salon.dto.js';
 
@@ -50,7 +52,10 @@ const SALON_ROW_SELECT = `
 
 @Injectable()
 export class SalonsService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly log: SettingsLogService,
+  ) {}
 
   /**
    * scope.md §6.2 POST /salons (admin only, enforced by the controller).
@@ -59,7 +64,7 @@ export class SalonsService {
    * runs a salon is moved off it and that salon is reported as `displaced` (BR-02).
    * A cluster manager may supervise many salons.
    */
-  async create(input: CreateSalonDto): Promise<SavedSalon> {
+  async create(actor: Actor, input: CreateSalonDto): Promise<SavedSalon> {
     const openTime = input.openTime ?? null;
     const closeTime = input.closeTime ?? null;
     this.checkHours(openTime, closeTime);
@@ -88,6 +93,10 @@ export class SalonsService {
           closeTime,
         ],
       );
+      const salon = { id, name: input.name };
+      await this.log.record(client, actor, { action: 'salon_created', salon });
+      await this.logAssignment(client, actor, salon, 'manager', null, manager?.id ?? null, displaced);
+      await this.logAssignment(client, actor, salon, 'cluster', null, cluster?.id ?? null);
 
       return {
         id,
@@ -112,7 +121,7 @@ export class SalonsService {
    * `displaced` (BR-02). The rows are locked first (users, then salons), so a
    * concurrent disable, archive or move cannot be overwritten with stale values.
    */
-  async update(id: string, input: UpdateSalonDto): Promise<SavedSalon> {
+  async update(actor: Actor, id: string, input: UpdateSalonDto): Promise<SavedSalon> {
     return this.inTransaction(async (client) => {
       const users = await this.lockUsers(client, [input.managerId, input.clusterId]);
       const locked = await this.lockSalons(client, id, input.managerId ?? null);
@@ -159,6 +168,22 @@ export class SalonsService {
          where id = $1`,
         [id, name, code, location, managerId, clusterId, openTime, closeTime],
       );
+      const salon = { id, name };
+      const changes = changedFields(
+        {
+          name: before.name,
+          code: before.code,
+          location: before.location,
+          openTime: before.open_time,
+          closeTime: before.close_time,
+        },
+        { name, code, location, openTime, closeTime },
+      );
+      if (changes.length > 0) {
+        await this.log.record(client, actor, { action: 'salon_edited', salon, changes });
+      }
+      await this.logAssignment(client, actor, salon, 'manager', before.manager_id, managerId, displaced);
+      await this.logAssignment(client, actor, salon, 'cluster', before.cluster_id, clusterId);
 
       const updated = await client.query<SalonRow>(`${SALON_ROW_SELECT} where s.id = $1`, [id]);
       return { ...updated.rows[0]!, ...(displaced && { displaced }) };
@@ -172,25 +197,74 @@ export class SalonsService {
    * manager are freed, so the manager can be given another salon, and its staff are left
    * without a salon (BR-39). The code stays reserved by the archived row.
    */
-  async archive(id: string): Promise<{ id: string; archived: true }> {
+  async archive(actor: Actor, id: string): Promise<{ id: string; archived: true }> {
     await this.inTransaction(async (client) => {
       // Users before salons, like every other write here.
       await client.query('select 1 from users where salon_id = $1 order by id for no key update', [id]);
-      const result = await client.query(
-        `update salons set archived = true, manager_id = null, cluster_id = null
-         where id = $1 and archived = false
-         returning id`,
+      const result = await client.query<LockedSalon>(
+        `select id, name, manager_id, cluster_id from salons
+         where id = $1 and archived = false for update`,
         [id],
       );
-      if (!result.rows[0]) {
+      const before = result.rows[0];
+      if (!before) {
         throw new HttpException(
           { code: ErrorCodes.NOT_FOUND, message: 'That salon no longer exists.' },
           HttpStatus.NOT_FOUND,
         );
       }
-      await client.query('update users set salon_id = null where salon_id = $1', [id]);
+      await client.query(
+        'update salons set archived = true, manager_id = null, cluster_id = null where id = $1',
+        [id],
+      );
+      const staff = await client.query<{ id: string; name: string }>(
+        'update users set salon_id = null where salon_id = $1 returning id, name',
+        [id],
+      );
+      const salon = { id, name: before.name };
+      await this.log.record(client, actor, { action: 'salon_deleted', salon });
+      await this.logAssignment(client, actor, salon, 'manager', before.manager_id, null);
+      await this.logAssignment(client, actor, salon, 'cluster', before.cluster_id, null);
+      for (const person of staff.rows) {
+        await this.log.record(client, actor, {
+          action: 'salon_assigned',
+          user: { ...person, role: 'staff' },
+          from: salon,
+        });
+      }
     });
     return { id, archived: true };
+  }
+
+  /** One entry for whoever left the salon and one for whoever joined it (BR-41). */
+  private async logAssignment(
+    client: PoolClient,
+    actor: Actor,
+    salon: LogSalon,
+    role: Extract<Role, 'manager' | 'cluster'>,
+    oldId: string | null,
+    newId: string | null,
+    displaced?: Displaced,
+  ): Promise<void> {
+    if (oldId === newId) return;
+    const people = await client.query<{ id: string; name: string }>(
+      'select id, name from users where id = any($1::text[])',
+      [[oldId, newId]],
+    );
+    const find = (id: string | null) => people.rows.find((person) => person.id === id);
+    const left = find(oldId);
+    if (left) {
+      await this.log.record(client, actor, { action: 'salon_assigned', user: { ...left, role }, from: salon });
+    }
+    const joined = find(newId);
+    if (joined) {
+      await this.log.record(client, actor, {
+        action: 'salon_assigned',
+        user: { ...joined, role },
+        from: displaced && { id: displaced.salonId, name: displaced.salonName },
+        to: salon,
+      });
+    }
   }
 
   /** Runs `work` in one transaction; unique-index clashes become a clean 409. */
