@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Req } 
 import type { FastifyRequest } from 'fastify';
 import type { Actor } from '../auth/actor.js';
 import { CurrentActor } from '../common/actor.decorator.js';
+import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
 import { CreateUserDto } from './create-user.dto.js';
 import { SetActiveDto } from './set-active.dto.js';
@@ -13,9 +14,10 @@ type SessionRequest = FastifyRequest & { sessionId: string };
 
 /**
  * Admin manages everyone; cluster and salon managers only the staff of their own salons
- * (BR-39). The service checks the target, because the guard only knows the caller.
+ * (BR-39), and only while their role has the Staff or Salons menu (BR-42). The service checks the target, because the guard only knows the caller.
  */
 @Controller('users')
+@Menus('staff', 'salons')
 export class UsersController {
   constructor(private readonly users: UsersService) {}
 

@@ -15,6 +15,7 @@ import { ErrorCodes } from '../common/codes.js';
 import { PUBLIC_ROUTE } from '../common/public.decorator.js';
 import { PG_POOL } from '../db/tokens.js';
 import { hashSessionToken, readSessionCookie, sessionCookieName } from './cookie.js';
+import { orderMenus } from '../permissions/menus.js';
 import { isRole, type Actor, type Role } from './actor.js';
 
 type SessionRow = {
@@ -28,7 +29,7 @@ type SessionRow = {
   expires_at: Date;
 };
 
-type SalonRow = { id: string };
+type AccessRow = { salonIds: string[]; menus: string[] };
 type AuthRequest = FastifyRequest & { actor: Actor; sessionId: string };
 
 function forbiddenOrigin(): HttpException {
@@ -99,25 +100,29 @@ export class SessionGuard implements CanActivate {
     if (!isRole(session.role)) throw unauthenticated();
 
     const touchBefore = new Date(now - 5 * 60 * 1000);
-    const salonResult = await this.pool.query<SalonRow>(
+    const accessResult = await this.pool.query<AccessRow>(
       `with touched as (
          update sessions
          set last_seen_at = $2
          where id = $1 and last_seen_at <= $3
          returning id
        )
-       select id
-       from salons
-       where archived = false
-         and (
-           $4 = 'admin'
-           or ($4 = 'cluster' and cluster_id = $5)
-           or ($4 = 'manager' and manager_id = $5)
-           or ($4 = 'staff' and id = (select salon_id from users where id = $5))
-         )`,
+       select array(
+                select id
+                from salons
+                where archived = false
+                  and (
+                    $4 = 'admin'
+                    or ($4 = 'cluster' and cluster_id = $5)
+                    or ($4 = 'manager' and manager_id = $5)
+                    or ($4 = 'staff' and id = (select salon_id from users where id = $5))
+                  )
+                order by id
+              ) as "salonIds",
+              array(select menu from role_menus where role = $4) as menus`,
       [sessionId, new Date(now), touchBefore, session.role, session.user_id],
     );
-    const salonIds = salonResult.rows.map((row) => row.id);
+    const { salonIds, menus } = accessResult.rows[0]!;
     const role: Role = session.role;
 
     request.actor = {
@@ -126,6 +131,7 @@ export class SessionGuard implements CanActivate {
       role,
       salonIds,
       clusterSalonIds: role === 'cluster' ? salonIds : [],
+      menus: orderMenus(menus),
     };
     request.sessionId = sessionId;
 

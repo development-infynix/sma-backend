@@ -1,6 +1,6 @@
 # Auth plan — backend
 
-Status: M2 is built (three roles). The `staff` role below is **decided 2026-12-02 and not built**. Where this file and `scope.md` differ, `scope.md` wins (BR-38–BR-40).
+Status: M2 is built, and so are the `staff` role and accounts (BR-39), the activity log (BR-41) and menu permissions (BR-42, 2026-12-03). BR-38 and BR-40 are **not built**. Where this file and `scope.md` differ, `scope.md` wins.
 Target: M2 (built); staff in M3 item 7.
 
 ---
@@ -56,7 +56,7 @@ sessions(
 
 ## 3. Actor
 
-Resolved once per request, cached on the request object, two queries (user, then allocations).
+Resolved once per request, cached on the request object, two queries (session and user, then salons and menus together).
 
 ```ts
 type Role = 'admin' | 'cluster' | 'manager' | 'staff'
@@ -67,6 +67,7 @@ type Actor = {
   role: Role
   salonIds: string[]          // every salon this actor may read/write
   clusterSalonIds: string[]   // subset reachable as a cluster manager
+  menus: Menu[]               // menus of the role, from role_menus (BR-42); [] for admin, who has all
 }
 ```
 
@@ -79,15 +80,15 @@ type Actor = {
 
 `clusterSalonIds` is `[]` for every role except `cluster`.
 
-## 4. Enforcement — all three layers, every request
+## 4. Enforcement — every request
 
-1. **Route policy** — `@Roles('admin','cluster')` on the controller method.
+1. **Route policy** — `@Roles('admin','cluster')` on the controller method, and `@Menus('staff','salons')`: the role needs one of these menus (BR-42; admin passes). Both checked by `RolesGuard`.
 2. **Scope guard** — `assertSalonAccess(actor, salonId)` at the top of the service for any `:salonId` in the path → `403 OUT_OF_SCOPE` (never 404, per BR-01).
 3. **Query narrowing** — every list passes `scopeSalonIds(actor)` into `where salon_id = ANY($1)`.
 
 A route guarded by layer 1 only fails BR-01. Review checklist for M2–M9.
 
-Error codes: `401 UNAUTHENTICATED`, `403 ACCOUNT_DISABLED`, `403 OUT_OF_SCOPE`, `403 FORBIDDEN` (authenticated, wrong role), `429 RATE_LIMITED`.
+Error codes: `401 UNAUTHENTICATED`, `403 ACCOUNT_DISABLED`, `403 OUT_OF_SCOPE`, `403 FORBIDDEN` (authenticated, wrong role or menu off), `429 RATE_LIMITED`.
 
 ## 5. Module access matrix
 
@@ -104,6 +105,7 @@ Legend: **W** full write · **A** approve/verify in scope · **w** write within 
 | Own submissions (tasks, reports, later features) | W | W | W | W |
 | Approve / send back submissions (BR-38) | A (any) | A (own salons) | A (own staff) | – |
 | Settings | W | R | R | – |
+| Menu permissions (BR-42) | W | – | – | – |
 | Checklists (editor) | W | R | R | – |
 | Daily record (punch/tick/notes/submit/close) | W (on behalf, BR-40) | – | w | – |
 | Daily record (approve / reject) | A | A (level 1) | – | – |
@@ -135,7 +137,7 @@ Notes that matter when implementing:
 
 ## 6. Menu / navigation access
 
-Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav is filtered by actor role from `/bootstrap`; an unlisted route is not rendered **and** still 403s if typed.
+Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-42). The table below is the **default**: admin can turn any menu except Settings on or off per role (`role_menus`), but never Staff or Salons & Users for staff. A menu that is off is not shown, its address redirects to the landing page, and its API answers 403. Of the screens built so far only accounts and the managers' log have an API; each new one must declare `@Menus`.
 
 | Route | Screen | admin | cluster | manager | staff |
 |---|---|---|---|---|---|
@@ -162,6 +164,8 @@ Bottom tabs (mobile): `admin` → Dashboard, Approvals, Sales, Notices, More; `c
 Badges (`/bootstrap.unreadCount` plus per-module counts): `manager` — unsubmitted today, unread, open tasks, deepclean due, rejected banner; `cluster` — pending level-1, to-verify cleaning, pending contest entries, unread; `admin` — pending final, to-verify cleaning, pending contest entries, unread; `staff` — unread only.
 
 ## 7. Landing route on login
+
+If this menu is off, the first menu the person has (`landingRoute(actor)`, BR-42).
 
 | Role | Redirect |
 |---|---|
@@ -231,11 +235,11 @@ return actor.clusterSalonIds.includes(record.salonId) && record.status === 'pend
 
 ```ts
 // GET /auth/me
-{ data: { id, name, role, salonIds, clusterSalonIds } }
+{ data: { id, name, role, salonIds, clusterSalonIds, menus } }
 
 // GET /bootstrap
 { data: {
-    user: { id, name, role, salonIds, clusterSalonIds },
+    user: { id, name, role, salonIds, clusterSalonIds, menus },
     salons: [{ id, name, code, location, managerName, clusterName }],
     settings: { chain, closingRule, openTime, dcStart, dcEvery, dcWindow },
     checklists: { day: [...], closing: {...}, deepclean: {...} },
@@ -243,7 +247,7 @@ return actor.clusterSalonIds.includes(record.salonId) && record.status === 'pend
 } }
 ```
 
-The frontend builds its nav from `user.role` + these arrays and must never trust them for authorisation — every screen re-checks server-side.
+The frontend builds its nav from `user.role` and `user.menus` (BR-42, admin: all) and must never trust them for authorisation — every screen re-checks server-side.
 
 ## 10. `staff` — decided 2026-12-02
 

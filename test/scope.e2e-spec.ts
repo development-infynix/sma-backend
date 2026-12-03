@@ -11,7 +11,7 @@ afterAll(async () => {
 });
 
 // Every protected route from scope.md §6.2 that exists so far. Add each new route here.
-const protectedRoutes: Array<['GET' | 'POST' | 'PATCH' | 'DELETE', string]> = [
+const protectedRoutes: Array<['GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', string]> = [
   ['GET', '/auth/me'],
   ['GET', '/bootstrap'],
   ['GET', '/users'],
@@ -23,15 +23,19 @@ const protectedRoutes: Array<['GET' | 'POST' | 'PATCH' | 'DELETE', string]> = [
   ['PATCH', '/salons/s1'],
   ['DELETE', '/salons/s1'],
   ['GET', '/settings/logs'],
+  ['GET', '/permissions'],
+  ['PUT', '/permissions/staff'],
   ['POST', '/auth/logout'],
 ];
 
-function call(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, cookie?: string) {
+function call(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, cookie?: string) {
   const req =
     method === 'GET'
       ? ctx.http().get(API + path)
       : method === 'DELETE'
         ? ctx.http().delete(API + path).set('Origin', ORIGIN)
+        : method === 'PUT'
+        ? ctx.http().put(API + path).set('Origin', ORIGIN).send({})
         : method === 'PATCH'
         ? ctx.http().patch(API + path).set('Origin', ORIGIN).send({})
         : ctx.http().post(API + path).set('Origin', ORIGIN).send({});

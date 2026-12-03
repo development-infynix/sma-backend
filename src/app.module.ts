@@ -6,6 +6,7 @@ import { HealthController } from './health/health.controller.js';
 import { EnvelopeInterceptor } from './common/envelope.interceptor.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { DatabaseModule } from './db/database.module.js';
+import { PermissionsModule } from './permissions/permissions.module.js';
 import { SalonsModule } from './salons/salons.module.js';
 import { SettingsLogModule } from './settings-log/settings-log.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -18,6 +19,7 @@ import { UsersModule } from './users/users.module.js';
     UsersModule,
     SalonsModule,
     SettingsLogModule,
+    PermissionsModule,
   ],
   controllers: [HealthController],
   providers: [

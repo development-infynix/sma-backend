@@ -7,6 +7,7 @@ const manager = {
   role: 'manager' as const,
   salonIds: ['s1'],
   clusterSalonIds: [],
+  menus: [],
 };
 
 describe('scope helpers', () => {

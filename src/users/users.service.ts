@@ -203,14 +203,10 @@ export class UsersService {
       );
       if (changes.length > 0) {
         // With the role and salon held until now, so the managers they had see the edit.
-        const runs =
-          before.role === 'manager'
-            ? (await client.query<{ id: string }>('select id from salons where manager_id = $1 and archived = false', [id])).rows[0]
-            : null;
         await this.log.record(client, actor, {
           action: 'user_edited',
           user: { id, name, role: before.role },
-          userSalonId: before.salon_id ?? runs?.id ?? null,
+          userSalonId: await this.salonOf(client, id, before),
           changes,
         });
       }
@@ -286,6 +282,7 @@ export class UsersService {
         await this.log.record(client, actor, {
           action: active ? 'user_activated' : 'user_deactivated',
           user: { id, name: before.name, role: before.role },
+          userSalonId: await this.salonOf(client, id, before),
         });
       }
       await client.query('commit');
@@ -376,6 +373,16 @@ export class UsersService {
     if (actor.role !== 'cluster') throw this.forbidden('Only a cluster manager or admin can move staff.');
     if (!salonId) throw this.invalid('Choose a salon.');
     assertSalonAccess(actor, salonId);
+  }
+
+  /** The salon a person works in or manages, kept with log entries about them (BR-41). */
+  private async salonOf(client: PoolClient, id: string, user: Target): Promise<string | null> {
+    if (user.role !== 'manager') return user.salon_id;
+    const runs = await client.query<{ id: string }>(
+      'select id from salons where manager_id = $1 and archived = false',
+      [id],
+    );
+    return runs.rows[0]?.id ?? null;
   }
 
   /** Held until commit, so the salon cannot be archived while someone is put in it. */

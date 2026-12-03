@@ -12,6 +12,7 @@ import { PG_POOL } from '../db/tokens.js';
 import type { Actor, Role } from './actor.js';
 import { isRole } from './actor.js';
 import { LoginLimiter } from './login-limiter.js';
+import { orderMenus } from '../permissions/menus.js';
 import { hashSessionToken } from './cookie.js';
 import { actorSalon } from '../settings-log/settings-log.service.js';
 
@@ -23,7 +24,7 @@ type UserRow = {
   active: boolean;
 };
 
-type SalonRow = { id: string };
+type AccessRow = { salonIds: string[]; menus: string[] };
 type BootstrapRow = {
   salons: Array<Record<string, unknown>>;
   settings: Record<string, string>;
@@ -231,20 +232,22 @@ export class AuthService {
   }
 
   private async resolveActor(user: UserRow, role: Role): Promise<Actor> {
-    const query =
-      role === 'admin'
-        ? `select id from salons where archived = false order by id`
-        : role === 'cluster'
-          ? `select id from salons where archived = false and cluster_id = $1 order by id`
-          : role === 'manager'
-            ? `select id from salons where archived = false and manager_id = $1 order by id`
-            : `select id from salons where archived = false
-               and id = (select salon_id from users where id = $1)`;
-    const result = await this.pool.query<SalonRow>(
-      query,
-      role === 'admin' ? [] : [user.id],
+    const result = await this.pool.query<AccessRow>(
+      `select array(
+                select id from salons
+                where archived = false
+                  and (
+                    $1 = 'admin'
+                    or ($1 = 'cluster' and cluster_id = $2)
+                    or ($1 = 'manager' and manager_id = $2)
+                    or ($1 = 'staff' and id = (select salon_id from users where id = $2))
+                  )
+                order by id
+              ) as "salonIds",
+              array(select menu from role_menus where role = $1) as menus`,
+      [role, user.id],
     );
-    const salonIds = result.rows.map((row) => row.id);
+    const { salonIds, menus } = result.rows[0]!;
 
     return {
       id: user.id,
@@ -252,6 +255,7 @@ export class AuthService {
       role,
       salonIds,
       clusterSalonIds: role === 'cluster' ? salonIds : [],
+      menus: orderMenus(menus),
     };
   }
 }

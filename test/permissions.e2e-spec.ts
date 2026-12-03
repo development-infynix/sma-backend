@@ -1,0 +1,139 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
+
+const DEFAULTS = {
+  cluster: ['dashboard', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'approvals', 'notices', 'records', 'incentives', 'salons'],
+  manager: ['today', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'history', 'staff'],
+  staff: ['notifications', 'tasks'],
+};
+
+let ctx: TestContext;
+let admin: string;
+let cluster: string;
+let manager: string;
+let staff: string;
+
+beforeAll(async () => {
+  ctx = await createTestContext();
+  admin = await login(ctx, 'admin');
+  cluster = await login(ctx, 'rahul');
+  manager = await login(ctx, 'anjali');
+  staff = await login(ctx, 'nisha');
+});
+afterAll(async () => {
+  await ctx?.close();
+});
+beforeEach(async () => {
+  for (const [role, menus] of Object.entries(DEFAULTS)) await save(role, menus).expect(200);
+  await ctx.db.query('delete from settings_log');
+});
+
+const get = (path: string, cookie: string) => ctx.http().get(API + path).set('Cookie', cookie);
+const save = (role: string, menus: unknown, cookie = admin) =>
+  ctx.http().put(`${API}/permissions/${role}`).set('Origin', ORIGIN).set('Cookie', cookie).send({ menus });
+
+describe('BR-42 menu permissions', () => {
+  it('start as the menus each role had, in the migration', async () => {
+    const rows = await ctx.db.query<{ role: string; n: number }>('select role, count(*)::int as n from role_menus group by role order by role');
+    expect(rows.rows).toEqual([{ role: 'cluster', n: 11 }, { role: 'manager', n: 8 }, { role: 'staff', n: 2 }]);
+    expect((await get('/permissions', admin).expect(200)).body.data).toEqual(DEFAULTS);
+  });
+
+  it('only admin reads or changes them', async () => {
+    for (const cookie of [cluster, manager, staff]) {
+      expect((await get('/permissions', cookie).expect(403)).body.error.code).toBe('FORBIDDEN');
+      await save('staff', ['tasks', 'dashboard'], cookie).expect(403);
+    }
+    expect((await get('/permissions', admin)).body.data).toEqual(DEFAULTS);
+  });
+
+  it.each([
+    ['admin', ['tasks']],
+    ['nobody', ['tasks']],
+    ['manager', []],
+    ['manager', ['settings']],
+    ['manager', ['tasks', 'tasks']],
+    ['manager', 'tasks'],
+    ['manager', undefined],
+    ['staff', ['tasks', 'staff']],
+    ['staff', ['tasks', 'salons']],
+  ])('refuses %s %j and changes nothing', async (role, menus) => {
+    await save(role, menus).expect(400);
+    expect((await get('/permissions', admin)).body.data).toEqual(DEFAULTS);
+  });
+
+  it('refuses extra fields', async () => {
+    await ctx.http().put(`${API}/permissions/staff`).set('Origin', ORIGIN).set('Cookie', admin).send({ menus: ['tasks'], role: 'admin' }).expect(400);
+  });
+
+  it('are part of the signed-in person, and change on the next request', async () => {
+    expect((await get('/auth/me', manager)).body.data.menus).toEqual(DEFAULTS.manager);
+    expect((await get('/auth/me', admin)).body.data.menus).toEqual([]);
+    const saved = await save('manager', ['records', 'today']).expect(200);
+    expect(saved.body.data).toEqual(['today', 'records']);
+    expect((await get('/auth/me', manager)).body.data.menus).toEqual(['today', 'records']);
+    expect((await get('/bootstrap', manager)).body.data.user.menus).toEqual(['today', 'records']);
+    const signedIn = await ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN).send({ username: 'anjali', password: 'Anjali@1234' }).expect(200);
+    expect(signedIn.body.data.user.menus).toEqual(['today', 'records']);
+    expect((await get('/auth/me', cluster)).body.data.menus).toEqual(DEFAULTS.cluster);
+  });
+
+  it('with Staff and Salons both off, managers cannot use accounts or the log', async () => {
+    await save('manager', ['today']).expect(200);
+    expect((await get('/users', manager).expect(403)).body.error.message).toBe('You do not have access to this menu.');
+    await get('/settings/logs', manager).expect(403);
+    const write = (method: 'post' | 'patch', path: string, body: object) =>
+      ctx.http()[method](API + path).set('Origin', ORIGIN).set('Cookie', manager).send(body);
+    await write('post', '/users', { name: 'X', role: 'staff', username: 'blocked', password: 'Staff@1234' }).expect(403);
+    await write('patch', '/users/st1', { name: 'X' }).expect(403);
+    await write('patch', '/users/st1/active', { active: false }).expect(403);
+    await write('patch', '/users/st1/password', { password: 'Staff@1234' }).expect(403);
+    await get('/users', cluster).expect(200);
+    await get('/users', admin).expect(200);
+    await get('/settings/logs', staff).expect(200);
+    await get('/bootstrap', manager).expect(200);
+  });
+
+  it.each(['staff', 'salons'])('%s alone is enough, and never widens scope or account rules', async (menu) => {
+    const before = (await get('/users', manager).expect(200)).body.data;
+    await save('manager', [menu]).expect(200);
+    await get('/settings/logs', manager).expect(200);
+    expect((await get('/users', manager).expect(200)).body.data).toEqual(before);
+    await ctx.http().patch(`${API}/users/st2`).set('Origin', ORIGIN).set('Cookie', manager).send({ name: 'X' }).expect(403);
+    await ctx.http().patch(`${API}/salons/s1`).set('Origin', ORIGIN).set('Cookie', manager).send({ name: 'X' }).expect(403);
+  });
+
+  it('every menu on gives staff no account access', async () => {
+    await save('staff', ['dashboard', 'today', 'sales', 'approvals', 'records', 'checklists']).expect(200);
+    await get('/users', staff).expect(403);
+    await get('/permissions', staff).expect(403);
+  });
+
+  it('are logged for admin only, and not when nothing changed', async () => {
+    await save('staff', ['tasks', 'notifications']).expect(200);
+    await save('staff', ['tasks', 'contests']).expect(200);
+    const items = (await get('/settings/logs', admin)).body.data.items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      action: 'permissions_changed',
+      subjectName: 'staff',
+      byMe: true,
+      changes: [{ field: 'menusOn', to: 'contests' }, { field: 'menusOff', to: 'notifications' }],
+    });
+    for (const cookie of [cluster, manager, staff]) {
+      expect((await get('/settings/logs', cookie)).body.data.items).toEqual([]);
+    }
+  });
+
+  it('two saves at once leave one of them whole', async () => {
+    await Promise.all([save('staff', ['tasks', 'sales']), save('staff', ['history', 'contests'])]);
+    const result = (await get('/permissions', admin)).body.data.staff;
+    expect([['sales', 'tasks'], ['contests', 'history']]).toContainEqual(result);
+  });
+
+  it('add no statement to a request', async () => {
+    ctx.queries.reset();
+    await get('/auth/me', manager).expect(200);
+    expect(ctx.queries.count).toBeLessThanOrEqual(2);
+  });
+});

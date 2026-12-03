@@ -15,7 +15,8 @@ export type LogAction =
   | 'salon_edited'
   | 'salon_deleted'
   /** Someone joined, left or moved between salons: staff, manager or cluster manager. */
-  | 'salon_assigned';
+  | 'salon_assigned'
+  | 'permissions_changed';
 
 export type LogSalon = { id: string; name: string };
 /** A changed field; `from` and `to` are left out for values the log should not keep. */
@@ -25,6 +26,8 @@ type Entry = {
   action: LogAction;
   user?: { id: string; name: string; role: Role };
   salon?: LogSalon;
+  /** The role whose menus changed (BR-42). */
+  role?: Role;
   /** The user's salon at the time, whose managers may see the entry. */
   userSalonId?: string | null;
   from?: LogSalon | null;
@@ -75,7 +78,7 @@ export class SettingsLogService {
 
   /** Written in the caller's transaction, so an entry exists exactly when the change does. */
   async record(client: PoolClient, actor: Actor, entry: Entry): Promise<void> {
-    const subject = entry.user ?? entry.salon;
+    const subject = entry.user ?? entry.salon ?? (entry.role && { id: entry.role, name: entry.role });
     await client.query(
       `insert into settings_log
          (action, actor_id, actor_name, actor_role, actor_salon_id,
@@ -88,7 +91,7 @@ export class SettingsLogService {
         actor.name,
         actor.role,
         actorSalon(actor),
-        entry.user ? 'user' : entry.salon ? 'salon' : null,
+        entry.user ? 'user' : entry.salon ? 'salon' : entry.role ? 'role' : null,
         subject?.id ?? null,
         subject?.name ?? null,
         entry.user?.role ?? null,
@@ -104,8 +107,8 @@ export class SettingsLogService {
 
   /**
    * Newest first. Admin sees everything. Everyone sees what they did, and their own account
-   * being created, edited or moved and its password changed. A cluster manager also sees what managers and staff did while in one of the
-   * salons they supervise now, edits made to those people, and their joining or leaving; a salon manager the
+   * being created, edited, moved, activated or deactivated and its password changed. A cluster manager also sees what managers and staff did while in one of the
+   * salons they supervise now, those people being edited, activated or deactivated, and their joining or leaving; a salon manager the
    * same for staff. Salons are matched as they were at the time, so a person who moves leaves
    * their entries behind, and a replacement manager sees the salon's earlier ones.
    */
@@ -129,8 +132,10 @@ export class SettingsLogService {
          and ($1 = 'admin'
            or actor_id = $2
            or (subject_id = $2
-               and action in ('password_changed', 'user_edited', 'user_created', 'salon_assigned'))
-           or (action = 'user_edited' and subject_role = any($4::text[])
+               and action in ('password_changed', 'user_edited', 'user_activated', 'user_deactivated',
+                              'user_created', 'salon_assigned'))
+           or (action in ('user_edited', 'user_activated', 'user_deactivated')
+               and subject_role = any($4::text[])
                and subject_salon_id = any($3::text[]))
            or (actor_role = any($4::text[]) and actor_salon_id = any($3::text[]))
            or (subject_role = any($4::text[])

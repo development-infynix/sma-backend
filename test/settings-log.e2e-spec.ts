@@ -180,6 +180,36 @@ describe('BR-41 who sees what', () => {
     expect(await brief(divya)).toEqual([]);
   });
 
+  it('activating and deactivating are seen by the person and the managers they had then', async () => {
+    const active = async (id: string, on: boolean) => send('patch', `/users/${id}/active`, admin, { active: on }).expect(200);
+    await active('st1', false);
+    const off = `user_deactivated ${names.st1}`;
+    expect(await brief(anjali)).toEqual([off]);
+    expect(await brief(rahul)).toEqual([off]);
+    await active('st1', true);
+    nisha = await login(ctx, 'nisha');
+    expect((await seen(nisha)).map((row) => [row.action, row.aboutMe])).toEqual([
+      ['signed_in', false], ['user_activated', true], ['user_deactivated', true],
+    ]);
+    for (const other of [fathima, divya]) expect(await brief(other)).toEqual([]);
+
+    await ctx.db.query('delete from settings_log');
+    await active('m1', false);
+    await active('m1', true);
+    anjali = await login(ctx, 'anjali');
+    const both = ['user_deactivated Anjali Krishnan', 'user_activated Anjali Krishnan', 'signed_in Anjali Krishnan'];
+    expect(await brief(anjali)).toEqual(both);
+    expect(await brief(rahul)).toEqual(both);
+    for (const other of [nisha, divya]) expect(await brief(other)).toEqual([]);
+
+    await ctx.db.query('delete from settings_log');
+    await active('c1', false);
+    await active('c1', true);
+    rahul = await login(ctx, 'rahul');
+    expect(await brief(rahul)).toEqual(['user_deactivated Rahul Menon', 'user_activated Rahul Menon', 'signed_in Rahul Menon']);
+    for (const other of [anjali, nisha, divya]) expect(await brief(other)).toEqual([]);
+  });
+
   it('creating and moving are seen by the person too', async () => {
     await send('post', '/users', admin, { name: 'Log Own', role: 'staff', username: 'logown', password: 'Staff@1234', salonId: 's1' }).expect(201);
     const own = await signIn('logown', 'Staff@1234');

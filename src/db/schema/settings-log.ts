@@ -19,7 +19,7 @@ export const settingsLog = pgTable(
     subjectId: text('subject_id'),
     subjectName: text('subject_name'),
     subjectRole: text('subject_role'),
-    /** The edited person's salon at the time (salon managers and staff). */
+    /** The salon at the time of a person edited, activated or deactivated (salon managers and staff). */
     subjectSalonId: text('subject_salon_id'),
     /** The salon the subject left and the one they joined. */
     fromSalonId: text('from_salon_id'),

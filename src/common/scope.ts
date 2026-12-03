@@ -1,5 +1,6 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import type { Actor, Role } from '../auth/actor.js';
+import type { Menu } from '../permissions/menus.js';
 import { ErrorCodes } from './codes.js';
 
 export function scopeSalonIds(actor: Actor): string[] {
@@ -13,6 +14,15 @@ export function assertSalonAccess(actor: Actor, salonId: string): void {
       HttpStatus.FORBIDDEN,
     );
   }
+}
+
+/** BR-42: the actor's role has at least one of these menus. */
+export function assertMenu(actor: Actor, ...menus: Menu[]): void {
+  if (actor.role === 'admin' || menus.some((menu) => actor.menus.includes(menu))) return;
+  throw new HttpException(
+    { code: ErrorCodes.FORBIDDEN, message: 'You do not have access to this menu.' },
+    HttpStatus.FORBIDDEN,
+  );
 }
 
 export function assertRole(actor: Actor, ...roles: Role[]): void {

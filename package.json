@@ -21,6 +21,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed/index.ts",
+    "admin:reset-password": "tsx src/db/reset-admin-password.ts",
+    "admin:reset-password:prod": "node dist/db/reset-admin-password.js",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "verify": "npm run lint && npm run typecheck && npm test && npm run test:int && npm run build"
   },
