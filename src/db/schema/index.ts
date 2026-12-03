@@ -3,3 +3,4 @@ export * from './checklists.js';
 export * from './auth.js';
 export * from './settings-log.js';
 export * from './role-menus.js';
+export * from './records.js';

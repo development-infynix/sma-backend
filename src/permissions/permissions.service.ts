@@ -27,7 +27,7 @@ export class PermissionsService {
   async save(actor: Actor, role: string, menus: Menu[]): Promise<Menu[]> {
     if (!isMenuRole(role)) throw this.invalid('Choose cluster manager, salon manager or staff.');
     if (menus.some((menu) => LOCKED_MENUS[role].includes(menu))) {
-      throw this.invalid('Staff cannot manage accounts, so they cannot have that menu.');
+      throw this.invalid('Staff cannot have that menu.');
     }
 
     const wanted = orderMenus(menus);

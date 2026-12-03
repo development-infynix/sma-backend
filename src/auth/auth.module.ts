@@ -5,9 +5,11 @@ import { BootstrapController } from './bootstrap.controller.js';
 import { AuthService } from './auth.service.js';
 import { LoginLimiter } from './login-limiter.js';
 import { SessionGuard } from './session.guard.js';
+import { SettingsLogModule } from '../settings-log/settings-log.module.js';
 import { RolesGuard } from '../common/roles.guard.js';
 
 @Module({
+  imports: [SettingsLogModule],
   controllers: [AuthController, BootstrapController],
   providers: [
     AuthService,

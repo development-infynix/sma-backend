@@ -17,7 +17,7 @@ behalf) are decided in `scope.md` and not built.
 | Users: create | `POST /users`, Create user form; staff get a salon | — |
 | Users: view | details drawer, container cards (Account / Contact / Access) | — |
 | Users: change | `PATCH /users/:id`, edit **in place** in the same drawer | — |
-| Users: password | `PATCH /users/:id/password`, optional **New password** field in the drawer's edit mode (admin for anyone, managers for their staff) | self-service change by the user |
+| Users: password | `PATCH /users/:id/password`, optional **New password** field in the drawer's edit mode (admin for anyone, managers for their staff); own password: `POST /auth/password`, key button by the account in the sidebar (every role) | — |
 | Users: disable | `PATCH /users/:id/active`, **Deactivate** / **Activate** in the drawer footer, confirmed by an Alert | — |
 | Salons: list | Salons tab table (from `GET /bootstrap`) | dedicated `GET /salons` |
 | Salons: view | details drawer, container cards (Salon with hours / Allocation with staff count / Access) | — |
@@ -26,6 +26,7 @@ behalf) are decided in `scope.md` and not built.
 | Salons: hours | opening and closing time per salon; Hours column and drawer row. Admin edits, others view | hours that differ by weekday; nothing uses the hours yet (no "late" calculation) |
 | Activity log (BR-41) | `settings_log`, `GET /settings/logs`, **Logs** button and drawer | a button for staff (to be discussed); logs of other modules |
 | Menu permissions (BR-42) | `role_menus`, `GET`/`PUT /permissions`, **Permissions** tab with a card per role | per-person exceptions (not wanted); screens of other modules for the extra roles |
+| Checklists (plain) | built 2026-12-03, its own module: `backend/docs/checklist-plan.md` | — |
 | Staff accounts (BR-39) | role `staff`, one salon each; **Salons & Users** (`/salons`) for cluster managers, **Staff** (`/staff`) for salon managers | approvals (BR-38), on-behalf (BR-40) |
 | Salons: delete | `DELETE /salons/:id` archives (never a hard delete), **Delete** in the drawer footer, confirmed by an Alert | — |
 | Checklists, workflow settings | — | `/checklists` editor, `GET`/`PATCH /settings` |
@@ -237,7 +238,7 @@ accounts too (they still cannot sign in until enabled). 404 for an unknown id.
 Salons are never hard-deleted (`scope.md` §6.2, FAQ 9). The row is archived
 (`archived = true`), its manager and cluster manager are freed, so the manager can be
 given another salon, and its staff are left without a salon (admin places them again). It leaves `GET /bootstrap`, the Salons tab and every user's scope;
-its records and history stay. The code stays reserved by the archived row. Archiving an
+its records and history stay. Its code can be used again by another salon (2026-12-03). Archiving an
 unknown or already archived salon is 404.
 
 ### 2.10 `GET /settings/logs`
@@ -285,6 +286,7 @@ managers. Without it: 403 `FORBIDDEN` "You do not have access to this menu." Adm
 | `users.salon_id` (staff only, checked by `users_salon_staff_check`), role `staff` | migration `drizzle/0003_staff_role.sql` |
 | `settings_log` | migrations `drizzle/0005_settings_log.sql`, `0006_settings_log_subject_salon.sql`; schema `src/db/schema/settings-log.ts` |
 | `role_menus` (role, menu; a row = on), filled with the menus each role had | migration `drizzle/0007_role_menus.sql`; schema `src/db/schema/role-menus.ts` |
+| `salons.code` unique among live salons only (`salons_code_unique`, partial) | migration `drizzle/0008_salon_code_reuse.sql` |
 | `salons.open_time`, `salons.close_time` (`HH:MM`, nullable; checked format and order) | migration `drizzle/0004_salon_hours.sql` |
 | Seed: no demo people or salons (2026-12-02). `db:seed` adds only a missing admin, settings and checklists, and changes nothing that exists | `src/db/seed/` |
 | Test people and salons (34 users, 5 salons) live in the tests and only reach throwaway schemas | `test/fixture.ts` |
@@ -294,7 +296,7 @@ managers. Without it: 403 `FORBIDDEN` "You do not have access to this menu." Adm
 Production runs `npm run migrate` on deploy; it does not run the seed. Production users therefore have `email = null` until one is set, and the first admin must be created by running `db:seed` with `SEED_ADMIN_PASSWORD`.
 
 **Deploying:** run the migrations before the new code; it reads `salon_id`, `open_time` and
-`close_time`, every request reads `role_menus`, and sign-in writes to `settings_log`. Migrations up to `0007` are applied to the database in `.env` (2026-12-03), where the 7
+`close_time`, every request reads `role_menus`, and sign-in writes to `settings_log`. Migrations up to `0009` are applied to the database in `.env` (2026-12-03), where the 7
 real salons are set to 09:30–20:00.
 
 ---
@@ -315,7 +317,8 @@ real salons are set to 09:30–20:00.
 | One salon per manager, moved on reassignment | BR-02: assigning a manager who runs another salon frees that salon in the same transaction and returns `displaced`. Done on `POST /salons` and `PATCH /salons/:id`, so one save covers it; the separate `PATCH /salons/:id/allocation` in `scope.md` §6.2 is not built. | `salons.service.ts`, 2026-12-02 |
 | Deactivation blocks sign-in only | Salons and all assigned work stay with the user, who shows as Deactivated (also on their salon) and cannot sign in. They stay selectable only as the current manager of that salon. | `scope.md` BR-03, `users.service.ts`, `salon-person.tsx`, `manager-move.ts`, 2026-12-02 |
 | Delete = archive | `DELETE /salons/:id` sets `archived`; nothing is hard-deleted. | `salons.service.ts`, 2026-11-30 |
-| Menus per role | Admin only; whole roles, not people. Any menu but Settings; at least one stays on; staff never get Staff or Salons & Users. Off is hidden and blocked on the server at once. Never widens scope or BR-39. The 15 menu keys live in code (`src/permissions/menus.ts`, `frontend/src/lib/menus.ts`) and must match. | `scope.md` BR-42, 2026-12-03 |
+| Menus per role | Admin only; whole roles, not people. Any menu but Settings; at least one stays on; staff never get Staff, Salons & Users or Checklists. Off is hidden and blocked on the server at once. Never widens scope or BR-39. The 15 menu keys live in code (`src/permissions/menus.ts`, `frontend/src/lib/menus.ts`) and must match. | `scope.md` BR-42, 2026-12-03 |
+| Own password | Everyone, whatever menus they have. Needs the current one (wrong guesses count like failed sign-ins, 400 not 401); must differ; ends their other sessions, keeps this one; logged as `password_changed`. | `auth.service.ts`, 2026-12-03 |
 | Who sets passwords | Admin for anyone; cluster and salon managers for their staff (BR-39). At most 72 bytes (bcrypt). Details save first, then the password; if only the password fails, the form says so, the saved details are shown, and it stays open. | `users.service.ts`, `user-edit-form.tsx`, 2026-12-02 |
 | Admin locked out | `npm run admin:reset-password` (deployed: `admin:reset-password:prod`) sets the password from `ADMIN_NEW_PASSWORD`, reactivates the account, ends its sessions and logs it as "Server command". Needs server and database access; refuses unless there is exactly one admin. | `src/db/reset-admin.ts`, 2026-12-03 |
 | Sign-in limit | 10 failed sign-ins per minute per address, 20 per account → 429 `RATE_LIMITED`. Successes do not count. In memory, per process. | `login-limiter.ts`, 2026-12-02 |
@@ -406,8 +409,8 @@ Cluster dropdown = all active cluster managers; *Unassigned* clears an allocatio
 - A deactivated manager keeps their salon, so nobody runs its day until they are activated or replaced (BR-03).
 - Assigning a manager who runs another salon moves them in one save and leaves the old salon
   unallocated (BR-02).
-- An archived salon keeps its code, so the code cannot be reused by a new salon (the DB
-  unique index is global and neither pre-check filters `archived`).
+- An archived salon keeps its code in its row, and another salon may use the same code (the unique index and
+  both pre-checks look at live salons only, 2026-12-03).
 - `PATCH /salons/:id` 404s for an archived salon — it is hidden, not editable.
 - A cluster manager's `GET /users` never includes other cluster accounts, the admin, or people
   without one of their salons. Likewise a salon manager sees their staff only.
@@ -419,7 +422,7 @@ Cluster dropdown = all active cluster managers; *Unassigned* clears an allocatio
 | # | Gap | Where it bites | Suggested move |
 | --- | --- | --- | --- |
 | 1 | ~~No BR-02 "move anyway" flow~~ | — | done 2026-12-02 |
-| 2 | A code stays taken forever after archive | `create`/`update` code checks (no `archived` filter) | decide: allow reuse (partial unique index on `archived = false`) or keep and document |
+| 2 | ~~A code stays taken forever after archive~~ | — | done 2026-12-03: unique among live salons only, migration `0008_salon_code_reuse` |
 | 3 | ~~No audit trail~~ | — | done 2026-12-02: the activity log (BR-41) records who did what. `created_by` / `updated_by` columns on the rows are a different thing and not planned unless the client asks |
 | 4 | An unallocated manager or staff member looks fine in the table | `users-table.tsx` Status column; the "not allocated" count was removed at the client's request | optional subtle "no salon" hint; needs a client decision |
 | 5 | ~~Cluster accounts can read `GET /users` with no screen~~ | — | done 2026-12-02 (Salons & Users, Staff) |
@@ -429,16 +432,25 @@ Cluster dropdown = all active cluster managers; *Unassigned* clears an allocatio
 | 9 | Does "late" use each salon's own opening time? | `scope.md` says so; not built | confirm before building it |
 | 10 | Approval chain default | decided `cluster`; DB, seed and code fallback are still `cluster_admin` | change with BR-38 |
 | 11 | ~~Delete alert does not mention staff~~ | — | done 2026-12-03 |
-| 12 | No check in a real browser yet | Settings, Salons & Users, Staff | try each role before calling the module done |
+| 12 | No full click-through in a real browser yet (main pages, Permissions and Change password were looked at) | Settings, Salons & Users, Staff | try each role before calling the module done |
+| 13 | **Most passwords follow a known pattern**, the admin's is simple, and nobody has to change theirs at first sign-in | anyone who knows the pattern can sign in as a colleague | **before launch**: force a new password at first sign-in, or reset them all |
+| 14 | The per-address sign-in limit trusts any `X-Forwarded-For` | `trustProxy: true` (`main.ts`): calling the backend directly with a made-up address avoids it; the per-account limit (20 a minute) still holds | trust only the Cloudflare proxy |
+| 15 | Admin can set their own password in the Users drawer without the current one | `PATCH /users/:id/password` on themselves skips the check in `POST /auth/password` | refuse it there and point to Change password |
+| 16 | A password reset at the instant of a sign-in with the old password can leave that session alive | `signIn` checks the password, then inserts the session | re-check the hash when the session is inserted |
+| 17 | Switching off the Checklists menu does not hide checklist data | `GET /bootstrap` sends checklists and settings to both manager roles | decide when the checklist screens are built |
+
+Gaps 13–17 come from the code review of 2026-12-03 (roles, permissions, salons, users), which found no way to see or
+change what a role may not. The client chose to fix them later.
 
 ### 5.7 Order I would work them in
 
 1. ~~Gap 1 (move/BR-02)~~ — done 2026-12-02.
-2. Gap 2 (code reuse) — cheap, and prevents a confusing 409 on a new salon.
+2. ~~Gap 2 (code reuse)~~ — done 2026-12-03.
 3. ~~Gap 5 (Staff screens)~~ — done 2026-12-02.
 4. Gap 12 (browser check per role); gap 11 is done.
 5. Gaps 8 and 9 — confirm before anything uses the hours. Gap 10 — with BR-38.
-6. Gaps 4, 6, 7 — defer until the client asks; each needs a decision or a line of copy, not code.
+6. Gap 13 before launch, with 14–16; gap 17 with the checklist screens.
+7. Gaps 4, 6, 7 — defer until the client asks; each needs a decision or a line of copy, not code.
 
 ---
 
@@ -462,6 +474,7 @@ Repo `sma-frontend`, `src/modules/settings/`:
 | `manager-move.ts`, `manager-move-warning.tsx`, `salon-person.tsx` | Manager dropdown options and the BR-02 move warning; an allocated person with their Deactivated pill. |
 | `log-button.tsx`, `settings-log-drawer.tsx`, `log-icon.tsx`, `log-text.ts`, `src/api/settings-log.ts` | **Logs**: icon only (`MdHistory`), `secondary` button, right of the create action; a right drawer with one raised card per entry, grouped by day (India time), Load more, retry. |
 | `permissions-tab.tsx`, `permissions-drawer.tsx`, `src/api/permissions.ts` | **Permissions**: a card per role (people, menus on); its drawer has a switch per menu, saved together. |
+| `src/modules/shell/change-password-drawer.tsx` | **Change password** (own), opened from the key button in the account block. |
 | `src/lib/menus.ts`, `src/modules/shell/menu-glyph.tsx` | The menu list: labels, order, who may open what, `landingRoute(actor)`; icons. Used by the sidebar, the route guard (`_authed.tsx`) and the drawer. |
 | `src/api/users.ts` | `listUsers`, `createUser`, `updateUser(id, input)`, `setUserActive(id, active)`, `setUserPassword(id, password)` → `GET/POST /users`, `PATCH /users/:id`, `/active`, `/password`. |
 | `src/api/salons.ts` | `createSalon`, `updateSalon(id, input)`, `archiveSalon(id)` → `POST /salons`, `PATCH /salons/:id`, `DELETE /salons/:id`. |
@@ -492,22 +505,23 @@ drawers keep the roomier sizes. Form controls stay 16px below 640px so iOS does 
 | `test/update-salon.e2e-spec.ts` (28) | `PATCH /salons/:id`: edit + bootstrap reflects it; only sent fields change; reallocation of manager and cluster manager; allocations freed when sent as null/blank; a manager running another salon is moved with `displaced` (BR-02; own manager is fine), nobody moves on a refused edit, two simultaneous moves leave one salon, a concurrent archive/free/disable is not overwritten; taken code → 409 field `code` (own code is fine); blank/bad name, code and location, unknown or wrong-role or disabled accounts → 400; unknown fields refused (no id/archived smuggling); 404 unknown id; cluster and manager 403; 401 without session |
 | `test/user-active.e2e-spec.ts` (12) | `PATCH /users/:id/active`: cluster and manager 403; 401; bad bodies 400; the admin cannot be disabled; 404; disabling ends the live session, blocks sign-in (`ACCOUNT_DISABLED`), deletes session rows and keeps the salon; a deactivated manager can be replaced but not given another salon; enabling restores sign-in with the salon still theirs; disabling a cluster manager keeps all their salons |
 | `test/user-password.e2e-spec.ts` (10) | `PATCH /users/:id/password`: cluster and manager 403; 401; weak, missing and extra-field bodies 400; 404; old password stops working and the new one signs in, bcrypt hash stored; every open session ends; the admin changing their own password stays signed in while their other sessions end |
-| `test/archive-salon.e2e-spec.ts` (8) | `DELETE /salons/:id`: cluster and manager 403; 401; archives (row kept, leaves bootstrap, manager freed); gone from the manager's and cluster manager's scope; the freed manager can take another salon; archiving or editing again is 404; unknown id 404 |
+| `test/archive-salon.e2e-spec.ts` (9) | `DELETE /salons/:id`: cluster and manager 403; 401; archives (row kept, leaves bootstrap, manager freed); gone from the manager's and cluster manager's scope; the freed manager can take another salon; archiving or editing again is 404; unknown id 404 |
 | `test/staff.e2e-spec.ts` (38) | BR-39: who may create, edit, deactivate and reset staff; moving between salons; out of scope; role changes; staff follow the salon; archive leaves staff without one; database check; staff refused on salons |
 | `test/salon-hours.e2e-spec.ts` (13) | hours on create and edit, clearing, order (also against the saved time), bad values, admin only, database checks, bootstrap |
 | `test/seed.e2e-spec.ts` (3) | empty database gets one admin, settings and checklists only; needs a proper admin password; changes nothing in a database in use |
 | `test/settings-log.e2e-spec.ts` (25) | BR-41: what is recorded and what is not, who sees what, moves, replacement managers, paging |
 | `test/reset-admin.e2e-spec.ts` (6) | the admin password reset command: bad passwords, not exactly one admin, recovery, nobody else touched, log entry |
 | `test/permissions.e2e-spec.ts` (20) | BR-42: defaults, admin only, validation, live effect, blocked accounts and log, scope unchanged, log entries, concurrent saves |
-| `test/scope.e2e-spec.ts` (30 + 1 todo) | `GET /users`, `POST /users`, `PATCH /users/:id`, `PATCH /users/:id/active`, `PATCH /users/:id/password`, `POST /salons`, `PATCH /salons/:id` and `DELETE /salons/:id` refuse requests without a session (no cookie and forged cookie), plus health/login stay public |
+| `test/own-password.e2e-spec.ts` (7) | own password: every role, sessions, log, bad input, session and origin, guess limit |
+| `test/scope.e2e-spec.ts` (32 + 1 todo) | `GET /users`, `POST /users`, `PATCH /users/:id`, `PATCH /users/:id/active`, `PATCH /users/:id/password`, `POST /salons`, `PATCH /salons/:id` and `DELETE /salons/:id` refuse requests without a session (no cookie and forged cookie), plus health/login stay public |
 | Frontend `src/modules/settings/*.spec.tsx` (12 files, 120 tests) | tabs, Create user / Create salon action visibility, users table (rows, name button, footer actions, edit mode in the same drawer and back on Cancel), user details drawer (click and keyboard, container groups), salon details drawer (facts, unallocated, access note, footer, edit mode and back, closed), create user form (submit, password checklist, conflict, default role, admin disabled), user edit form (prefill, save, role change, email conflict, one-admin error, admin role locked, cancel), salon edit form (prefill, save, freeing allocations, offered managers, code and manager conflicts, validation, cancel), create salon form (submit with code upper-cased, unassigned default, managers running another salon marked and warned about, assigning both, back to unassigned, taken code, manager conflict, server error), salons table, salon hours and staff count, the cluster manager's view, the salon manager's Staff page |
 
-Totals (2026-12-03): **24 unit + 297 integration** on the backend (one `todo` for the
-future `OUT_OF_SCOPE` case), **160** frontend tests across all files (including
+Totals (2026-12-03): **24 unit + 307 integration** on the backend (one `todo` for the
+future `OUT_OF_SCOPE` case), **168** frontend tests across all files (including
 `alert.spec.tsx`, the deactivate/delete flows and the new-password field).
 
-Per file: `scope` 30 (+1 todo), `settings-log` 25, `reset-admin` 6, `permissions` 20, `users` 8, `staff` 38, `user-active` 12, `user-password` 10,
-`create-user` 15, `create-salon` 25, `update-user` 22, `update-salon` 28, `archive-salon` 8,
+Per file: `scope` 32 (+1 todo), `settings-log` 25, `reset-admin` 6, `permissions` 20, `own-password` 7, `users` 8, `staff` 38, `user-active` 12, `user-password` 10,
+`create-user` 15, `create-salon` 25, `update-user` 22, `update-salon` 28, `archive-salon` 9,
 `salon-hours` 13, `seed` 3, `auth` 19, `actor` 15.
 
 Run: `npm run verify` (backend: lint, typecheck, unit, integration, build). Integration
@@ -530,8 +544,8 @@ userEvent in jsdom and exceeded the 5s default when files run in parallel.
 | (earlier) | frontend | Alert dialog, Deactivate/Activate and Delete wired, create/edit salon + user drawers, container-card details drawers with in-place edit, footers, `public/store-create.svg`, global density pass, compact in-drawer forms |
 | 2026-12-02 | backend | BR-02 move with `displaced`; deactivation keeps assignments; row locking; sign-in limit and casing; staff role (`0003`); salon hours (`0004`); seed without demo data; activity log (`0005`, `0006`) |
 | 2026-12-02 | frontend | Staff in Settings; Salons & Users; Staff; move warning; salon hours; staff count in the salon drawer; Logs; `secondary` button colour |
-| 2026-12-03 | backend | Admin password reset command; menu permissions (`0007`), `@Menus` |
-| 2026-12-03 | frontend | Sign-out confirmation; Permissions tab and drawer; sidebar, route guard and landing from `actor.menus` |
+| 2026-12-03 | backend | Admin password reset command; menu permissions (`0007`), `@Menus`; salon code reuse (`0008`); own password |
+| 2026-12-03 | frontend | Sign-out confirmation; Permissions tab and drawer; sidebar, route guard and landing from `actor.menus`; Change password |
 
 ---
 
@@ -542,8 +556,7 @@ Settings is finished before other menus are started (client, 2026-12-02).
 1. **Browser check of each role** (§5.6 gap 12).
 2. **Decide: is the Workflow tab part of finishing Settings?** `GET`/`PATCH /settings` (BR-17)
    is not built. The `/checklists` editor (BR-16) is its own menu, later.
-3. **Salon code reuse after archive (gap 2)** — decide: partial unique index on
-   `archived = false`, or keep the global one and document it.
+3. ~~Salon code reuse after archive (gap 2)~~ — done 2026-12-03.
 4. **Confirm the hours questions (gaps 8 and 9).**
 5. ~~Delete salon copy (gap 11)~~ — done 2026-12-03.
 6. **Admin hand-over** — with one admin account there is no way to replace them in the app;
@@ -551,6 +564,7 @@ Settings is finished before other menus are started (client, 2026-12-02).
    `npm run admin:reset-password` (§4); `db:seed` does not help, because the account still exists.
 7. **`GET /salons`** — only once filters, paging or a non-bootstrap list are needed.
 8. **Deferred, decision-only (gaps 4, 6, 7).**
+9. **Security fixes, deferred by the client 2026-12-03 (gaps 13–16).** Gap 13 must be done before launch.
 
 Later, with the other menus: approvals (BR-38, and the `cluster` chain default), admin on
 behalf (BR-40), checklists editor.

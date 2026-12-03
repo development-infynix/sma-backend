@@ -62,7 +62,7 @@ See `.env.example`. Never commit `.env`.
 ## Auth
 
 - `POST /api/v1/auth/login` checks the bcrypt password hash and sets an `HttpOnly; SameSite=Lax` session cookie. Only a SHA-256 hash of the session token is stored.
-- Sessions end after 12 hours, after 4 hours idle, or when the account is disabled. `POST /api/v1/auth/logout` deletes the session.
+- Sessions end after 12 hours, after 4 hours idle, or when the account is disabled. `POST /api/v1/auth/logout` deletes the session. `POST /api/v1/auth/password` changes your own password (needs the current one) and ends your other sessions.
 - Every route requires a session unless marked public; role, salon scope and the role's menus are re-read from the database on each request. Only admin changes menus (`/permissions`, BR-42).
 - Password rule for any password that is set: at least 8 characters with a lowercase letter, an uppercase letter, a number and a special character (`src/auth/password-policy.ts`).
 

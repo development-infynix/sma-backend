@@ -14,7 +14,7 @@ import { isRole } from './actor.js';
 import { LoginLimiter } from './login-limiter.js';
 import { orderMenus } from '../permissions/menus.js';
 import { hashSessionToken } from './cookie.js';
-import { actorSalon } from '../settings-log/settings-log.service.js';
+import { actorSalon, SettingsLogService } from '../settings-log/settings-log.service.js';
 
 type UserRow = {
   id: string;
@@ -45,6 +45,7 @@ export class AuthService {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly limiter: LoginLimiter,
+    private readonly log: SettingsLogService,
   ) {}
 
   async login(
@@ -147,6 +148,62 @@ export class AuthService {
       [sessionId, actor.name, actor.role, actorSalon(actor)],
     );
     return { ok: true };
+  }
+
+  /**
+   * Someone changing their own password. They prove the current one, so an unattended open
+   * session is not enough; wrong guesses are limited like sign-ins. Their other sessions
+   * end, this one stays.
+   */
+  async changePassword(
+    actor: Actor,
+    currentPassword: string,
+    newPassword: string,
+    keepSessionId: string,
+    ip: string | undefined,
+  ): Promise<{ ok: true }> {
+    const forgive = this.limiter.begin(ip, `password:${actor.id}`);
+    let wrong = false;
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      const result = await client.query<{ password_hash: string }>(
+        'select password_hash from users where id = $1 for update',
+        [actor.id],
+      );
+      if (!(await bcrypt.compare(currentPassword, result.rows[0]!.password_hash))) {
+        wrong = true;
+        // 400, not 401: they are signed in.
+        throw this.badField('currentPassword', 'That is not your current password.');
+      }
+      if (newPassword === currentPassword) {
+        throw this.badField('newPassword', 'Choose a password different from your current one.');
+      }
+      await client.query('update users set password_hash = $2 where id = $1', [
+        actor.id,
+        await bcrypt.hash(newPassword, 10),
+      ]);
+      await client.query('delete from sessions where user_id = $1 and id <> $2', [actor.id, keepSessionId]);
+      await this.log.record(client, actor, {
+        action: 'password_changed',
+        user: { id: actor.id, name: actor.name, role: actor.role },
+      });
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+      if (!wrong) forgive();
+    }
+    return { ok: true };
+  }
+
+  private badField(field: string, message: string): HttpException {
+    return new HttpException(
+      { code: ErrorCodes.VALIDATION, message, details: { field, message: [message] } },
+      HttpStatus.BAD_REQUEST,
+    );
   }
 
   async bootstrap(actor: Actor) {

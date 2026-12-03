@@ -2,24 +2,8 @@ import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type { ClientBase } from 'pg';
 import { passwordProblems } from '../../auth/password-policy.js';
+import { addDays, todayInKolkata } from '../../common/dates.js';
 import { defaultLists, defaultSettings } from './fixture.js';
-
-function todayInKolkata(): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-function dateOffset(date: string, days: number): string {
-  const utcDate = new Date(`${date}T00:00:00.000Z`);
-  utcDate.setUTCDate(utcDate.getUTCDate() + days);
-  return utcDate.toISOString().slice(0, 10);
-}
 
 /**
  * Prepares a new installation: the one admin account, settings and checklists. It only
@@ -51,7 +35,7 @@ export async function seedDatabase(client: ClientBase, adminPassword?: string): 
   await client.query(
     `insert into settings (key, value) values ('dc_start', $1)
      on conflict (key) do nothing`,
-    [dateOffset(todayInKolkata(), -26)],
+    [addDays(todayInKolkata(), -26)],
   );
 
   for (const list of defaultLists) {

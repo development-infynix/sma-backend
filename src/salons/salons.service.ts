@@ -72,7 +72,7 @@ export class SalonsService {
       const users = await this.lockUsers(client, [input.managerId, input.clusterId]);
       const { manager, cluster } = this.check(users, input.managerId, input.clusterId);
 
-      const clash = await client.query('select 1 from salons where code = $1 limit 1', [input.code]);
+      const clash = await client.query('select 1 from salons where code = $1 and archived = false limit 1', [input.code]);
       if (clash.rows[0]) throw this.taken();
 
       const held = manager ? await this.lockSalons(client, null, manager.id) : [];
@@ -144,7 +144,7 @@ export class SalonsService {
 
       if (code !== before.code) {
         const clash = await client.query(
-          'select 1 from salons where code = $1 and id <> $2 limit 1',
+          'select 1 from salons where code = $1 and id <> $2 and archived = false limit 1',
           [code, id],
         );
         if (clash.rows[0]) throw this.taken();
@@ -195,7 +195,7 @@ export class SalonsService {
    * (§1144, Q9): the row is archived so its records and history stay, and it drops
    * out of bootstrap, the Salons table and everyone's scope. Its manager and cluster
    * manager are freed, so the manager can be given another salon, and its staff are left
-   * without a salon (BR-39). The code stays reserved by the archived row.
+   * without a salon (BR-39). Its code can be used again by another salon.
    */
   async archive(actor: Actor, id: string): Promise<{ id: string; archived: true }> {
     await this.inTransaction(async (client) => {

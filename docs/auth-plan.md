@@ -40,7 +40,7 @@ A person with no allocation sees the empty state, not a blank screen: `You are n
 - Logout deletes the row, not just the cookie.
 - Disabled user: every request `401`, session row deleted immediately (BR-03).
 - CSRF: `SameSite=Lax` + `Origin` check on every non-GET.
-- Passwords: bcryptjs, cost 10. Login rate limit 5 / 10 min per account (`429 RATE_LIMITED`).
+- Passwords: bcryptjs, cost 10. Failed sign-ins: 10 a minute per address, 20 per account (`429 RATE_LIMITED`); wrong current passwords count the same way. Known weak points, deferred: `settings-module.md` §5.6, gaps 13–16.
 
 ```sql
 sessions(
@@ -107,6 +107,7 @@ Legend: **W** full write · **A** approve/verify in scope · **w** write within 
 | Settings | W | R | R | – |
 | Menu permissions (BR-42) | W | – | – | – |
 | Checklists (editor) | W | R | R | – |
+| Salon day checklist (tick, submit) | R | R | w (own salon, today) | – |
 | Daily record (punch/tick/notes/submit/close) | W (on behalf, BR-40) | – | w | – |
 | Daily record (approve / reject) | A | A (level 1) | – | – |
 | Daily record (read) | R | R | R | – |
@@ -156,7 +157,7 @@ Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-
 | `/incentives` | Incentives + CSV | ✓ | ✓ | – | – |
 | `/salons` | Salons; cluster: Salons & Users | ✓ + allocation | ✓ own salons (view), managers (view), staff | – | – |
 | `/staff` | Staff | – (Settings → Users) | – (`/salons` → Users tab) | ✓ own staff | – |
-| `/checklists` | Checklist editor | ✓ | – | – | – |
+| `/checklists` | Checklists: days, and the editor for admin | ✓ + editor | ✓ own salons | ✓ today + past days | – (locked) |
 | `/settings` | Settings | ✓ | – | – | – |
 
 Bottom tabs (mobile): `admin` → Dashboard, Approvals, Sales, Notices, More; `cluster` → Dashboard, Approvals, Sales, Tasks, More; `manager` → Today, Sales, Inbox, Tasks, More; `staff` → Tasks, Inbox.
@@ -182,7 +183,7 @@ Every endpoint in `scope.md` §6.2, with the guard it must carry. `scoped` = §4
 |---|---|
 | `GET /health` | public |
 | `POST /auth/login` | public |
-| `POST /auth/logout`, `GET /auth/me` | any session |
+| `POST /auth/logout`, `POST /auth/password` (own password), `GET /auth/me` | any session |
 | `GET /bootstrap` | any session |
 | `GET /salons` | any session, narrowed |
 | `POST/PATCH/DELETE /salons*` | `@Roles('admin')` |
@@ -190,8 +191,9 @@ Every endpoint in `scope.md` §6.2, with the guard it must carry. `scoped` = §4
 | `POST/PATCH /users*`, `PATCH /users/:id/active`, `/password` | `@Roles('admin','cluster','manager')`; non-admin only for `staff` targets in scope, and never a role change (BR-39) |
 | `GET /settings` | any session |
 | `PATCH /settings` | `@Roles('admin')` |
-| `GET /checklists` | any session |
-| `POST/PATCH/DELETE /checklists*` | `@Roles('admin')` |
+| `GET /checklists`, `GET /records*` | `@Roles('admin','cluster','manager')` + `@Menus('checklists')`, scoped |
+| `PATCH /records/.../items/:itemId`, `POST /records/.../submit` | the salon's manager, today only |
+| `POST/PUT/PATCH/DELETE /checklists*` | `@Roles('admin')` |
 | `POST /records/:salonId/:date/punch-in` | `@Roles('manager','admin')` + own salon (admin on behalf, BR-40) |
 | `PATCH /records/.../items/:id`, `.../items/tick-all`, `.../notes/:listId` | `@Roles('manager','admin')` + own salon (admin on behalf, BR-40) |
 | `POST /records/.../submit`, `.../close` | `@Roles('manager','admin')` + own salon (admin on behalf, BR-40) |

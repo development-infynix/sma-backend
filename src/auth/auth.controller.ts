@@ -19,6 +19,7 @@ import {
   sessionCookieName,
   setSessionCookie,
 } from './cookie.js';
+import { ChangePasswordDto } from './change-password.dto.js';
 import { LoginDto } from './login.dto.js';
 
 type SessionRequest = FastifyRequest & { sessionId: string };
@@ -62,6 +63,23 @@ export class AuthController {
     await this.auth.logout(actor, request.sessionId);
     reply.header('Set-Cookie', clearSessionCookie(cookieName, secure));
     return { ok: true };
+  }
+
+  /** Every role, whatever menus they have (BR-42). */
+  @Post('password')
+  @HttpCode(HttpStatus.OK)
+  changePassword(
+    @CurrentActor() actor: Actor,
+    @Body() input: ChangePasswordDto,
+    @Req() request: SessionRequest,
+  ) {
+    return this.auth.changePassword(
+      actor,
+      input.currentPassword,
+      input.newPassword,
+      request.sessionId,
+      request.ip,
+    );
   }
 
   @Get('me')

@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'approvals', 'notices', 'records', 'incentives', 'salons'],
-  manager: ['today', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'history', 'staff'],
+  cluster: ['dashboard', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'approvals', 'notices', 'records', 'incentives', 'salons', 'checklists'],
+  manager: ['today', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
   staff: ['notifications', 'tasks'],
 };
 
@@ -35,7 +35,7 @@ const save = (role: string, menus: unknown, cookie = admin) =>
 describe('BR-42 menu permissions', () => {
   it('start as the menus each role had, in the migration', async () => {
     const rows = await ctx.db.query<{ role: string; n: number }>('select role, count(*)::int as n from role_menus group by role order by role');
-    expect(rows.rows).toEqual([{ role: 'cluster', n: 11 }, { role: 'manager', n: 8 }, { role: 'staff', n: 2 }]);
+    expect(rows.rows).toEqual([{ role: 'cluster', n: 12 }, { role: 'manager', n: 9 }, { role: 'staff', n: 2 }]);
     expect((await get('/permissions', admin).expect(200)).body.data).toEqual(DEFAULTS);
   });
 
@@ -57,6 +57,7 @@ describe('BR-42 menu permissions', () => {
     ['manager', undefined],
     ['staff', ['tasks', 'staff']],
     ['staff', ['tasks', 'salons']],
+    ['staff', ['tasks', 'checklists']],
   ])('refuses %s %j and changes nothing', async (role, menus) => {
     await save(role, menus).expect(400);
     expect((await get('/permissions', admin)).body.data).toEqual(DEFAULTS);
@@ -104,7 +105,7 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('every menu on gives staff no account access', async () => {
-    await save('staff', ['dashboard', 'today', 'sales', 'approvals', 'records', 'checklists']).expect(200);
+    await save('staff', ['dashboard', 'today', 'sales', 'approvals', 'records']).expect(200);
     await get('/users', staff).expect(403);
     await get('/permissions', staff).expect(403);
   });

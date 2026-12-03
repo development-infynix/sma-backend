@@ -24,11 +24,11 @@ export type Menu = (typeof MENUS)[number];
 export const MENU_ROLES = ['cluster', 'manager', 'staff'] as const satisfies readonly Role[];
 export type MenuRole = (typeof MENU_ROLES)[number];
 
-/** Menus a role may never have: staff cannot manage accounts (BR-39). */
+/** Menus a role may never have: staff cannot manage accounts (BR-39) or fill in the salon checklist. */
 export const LOCKED_MENUS: Record<MenuRole, readonly Menu[]> = {
   cluster: [],
   manager: [],
-  staff: ['staff', 'salons'],
+  staff: ['staff', 'salons', 'checklists'],
 };
 
 export function isMenuRole(value: string): value is MenuRole {

@@ -38,7 +38,7 @@ export const salons = pgTable(
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     location: text('location').notNull(),
-    code: text('code').notNull().unique(),
+    code: text('code').notNull(),
     managerId: text('manager_id').references(() => users.id),
     clusterId: text('cluster_id').references(() => users.id),
     /** Opening hours as HH:MM, India time; null until set. Closing is the same day. */
@@ -48,6 +48,8 @@ export const salons = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    // A deleted (archived) salon's code can be used again.
+    uniqueIndex('salons_code_unique').on(table.code).where(sql`${table.archived} = false`),
     uniqueIndex('salons_manager_id_unique')
       .on(table.managerId)
       .where(sql`${table.managerId} is not null`),
