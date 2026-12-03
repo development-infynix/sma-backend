@@ -137,6 +137,29 @@ export class RecordsService {
     });
   }
 
+  /** Several of today's ticks at once (a list's Save); all or none are saved. */
+  async tickMany(actor: Actor, salonId: string, date: string, items: Array<{ id: string; checked: boolean }>): Promise<Day> {
+    this.checkFiller(actor, salonId, date);
+    return this.inTransaction(async (client) => {
+      await this.startDay(client, actor, salonId, date);
+      const record = await this.lockDay(client, salonId, date);
+      if (record.status === 'submitted') throw this.locked("Today's checklist is already submitted.");
+      const updated = await client.query(
+        `update record_items r set checked = x.checked
+         from unnest($2::text[], $3::boolean[]) as x(item_id, checked)
+         where r.record_id = $1 and r.item_id = x.item_id`,
+        [record.id, items.map((item) => item.id), items.map((item) => item.checked)],
+      );
+      if (updated.rowCount !== items.length) {
+        throw new HttpException(
+          { code: ErrorCodes.NOT_FOUND, message: "Some items are not on today's checklist. Reload to see the current one." },
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      return this.readDay(client, salonId, date);
+    });
+  }
+
   /** Submitting needs every item ticked and locks the day. */
   async submit(actor: Actor, salonId: string, date: string): Promise<Day> {
     this.checkFiller(actor, salonId, date);

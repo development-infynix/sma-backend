@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import type { Actor } from '../auth/actor.js';
-import { TickDto } from '../checklists/checklist.dto.js';
+import { TickDto, TickManyDto } from '../checklists/checklist.dto.js';
 import { CurrentActor } from '../common/actor.decorator.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
@@ -22,6 +22,16 @@ export class RecordsController {
   @Get(':salonId/:date')
   day(@CurrentActor() actor: Actor, @Param('salonId') salonId: string, @Param('date') date: string) {
     return this.records.getDay(actor, salonId, date);
+  }
+
+  @Patch(':salonId/:date/items')
+  tickMany(
+    @CurrentActor() actor: Actor,
+    @Param('salonId') salonId: string,
+    @Param('date') date: string,
+    @Body() input: TickManyDto,
+  ) {
+    return this.records.tickMany(actor, salonId, date, input.items);
   }
 
   @Patch(':salonId/:date/items/:itemId')

@@ -74,6 +74,22 @@ describe('the salon day', () => {
     expect((await submit().expect(409)).body.error.code).toBe('RECORD_LOCKED');
   });
 
+  it('saves several ticks together, all or none', async () => {
+    const ids = await itemIds();
+    const many = (items: unknown, cookie = anjali) => send('patch', `/records/s1/${today}/items`, cookie, { items });
+    const saved = (await many(ids.slice(0, 5).map((id) => ({ id, checked: true }))).expect(200)).body.data as Day;
+    expect(saved).toMatchObject({ status: 'in_progress', done: 5, total: 22 });
+    await many([{ id: ids[0], checked: false }, { id: 'nope', checked: true }]).expect(404);
+    expect((await day()).done).toBe(5);
+    await many([]).expect(400);
+    await many([{ id: ids[0], checked: true }, { id: ids[0], checked: false }]).expect(400);
+    await many([{ id: ids[0], checked: 'yes' }]).expect(400);
+    await many([{ id: ids[0], checked: true }], rahul).expect(403);
+    await many(ids.map((id) => ({ id, checked: true }))).expect(200);
+    await submit().expect(200);
+    expect((await many([{ id: ids[0], checked: false }]).expect(409)).body.error.code).toBe('RECORD_LOCKED');
+  });
+
   it('keeps the items a day started with when the lists change', async () => {
     const [first] = await itemIds();
     await tick(first!).expect(200);

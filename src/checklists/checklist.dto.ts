@@ -1,5 +1,15 @@
-import { Transform } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsString, MaxLength, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const trimAll = ({ value }: { value: unknown }) =>
@@ -45,4 +55,24 @@ export class OrderDto {
 export class TickDto {
   @IsBoolean({ message: 'checked must be true or false.' })
   checked!: boolean;
+}
+
+export class TickItemDto {
+  @IsString()
+  @MinLength(1)
+  id!: string;
+
+  @IsBoolean({ message: 'checked must be true or false.' })
+  checked!: boolean;
+}
+
+/** PATCH /records/:salonId/:date/items: several ticks saved together (one list's Save). */
+export class TickManyDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Send at least one item.' })
+  @ArrayMaxSize(100)
+  @ArrayUnique((item: TickItemDto) => item.id, { message: 'Each item can be sent once.' })
+  @ValidateNested({ each: true })
+  @Type(() => TickItemDto)
+  items!: TickItemDto[];
 }

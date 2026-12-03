@@ -34,6 +34,7 @@ const protectedRoutes: Array<['GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', strin
   ['DELETE', '/checklists/items/uniform-1'],
   ['GET', '/records'],
   ['GET', '/records/s1/2026-12-01'],
+  ['PATCH', '/records/s1/2026-12-01/items'],
   ['PATCH', '/records/s1/2026-12-01/items/uniform-1'],
   ['POST', '/records/s1/2026-12-01/submit'],
   ['GET', '/permissions'],
