@@ -6,6 +6,7 @@ type Day = {
   status: string;
   approval: string | null;
   approvalOpen: boolean;
+  needsAdmin: boolean;
   done: number;
   total: number;
   managerName: string | null;
@@ -35,12 +36,14 @@ afterAll(async () => {
   await ctx?.close();
 });
 beforeEach(async () => {
-  await ctx.db.query("delete from settings where key in ('checklist_submit_by', 'checklist_approve_by', 'checklist_exempt_days')");
+  await ctx.db.query("delete from settings where key in ('checklist_submit_by', 'checklist_approve_by', 'checklist_admin_approval')");
+  await ctx.db.query('delete from checklist_days_off');
   await ctx.db.query('delete from records');
   await ctx.db.query("update salons set created_at = now() - interval '60 days'");
 });
 
 const get = (path: string, cookie: string) => ctx.http().get(API + path).set('Cookie', cookie);
+const tomorrowOf = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 const send = (method: 'post' | 'patch' | 'put' | 'delete', path: string, cookie: string, body: object = {}) =>
   ctx.http()[method](API + path).set('Origin', ORIGIN).set('Cookie', cookie).send(body);
 const tick = (item: string, checked = true, cookie = anjali, salon = 's1', date = today) =>
@@ -240,9 +243,9 @@ describe('deadlines', () => {
     ctx.db.query('insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, value]);
 
   it('admin sets them; managers read them; both must be times, approvals after checklists', async () => {
-    expect((await get('/checklists/config', anjali).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [] });
-    expect((await put({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6] }).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6] });
-    expect((await get('/checklists/config', rahul).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6] });
+    expect((await get('/checklists/config', anjali).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [], adminApproval: true });
+    expect((await put({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true }).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true });
+    expect((await get('/checklists/config', rahul).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true });
     await put({ exemptDays: [0, 1, 2, 3, 4, 5, 6] }).expect(400);
     await put({ exemptDays: [7] }).expect(400);
     await put({ exemptDays: [1, 1] }).expect(400);
@@ -250,7 +253,7 @@ describe('deadlines', () => {
     await put({ submitBy: '4pm' }).expect(400);
     await put({ submitBy: '24:00' }).expect(400);
     await put({ submitBy: '16:00' }, rahul).expect(403);
-    expect((await put({ submitBy: null, approveBy: null }).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [] });
+    expect((await put({ submitBy: null, approveBy: null }).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [], adminApproval: true });
     await get('/checklists/config', nisha).expect(403);
   });
 
@@ -269,12 +272,58 @@ describe('deadlines', () => {
     const yesterdayDay = new Date(`${yesterday}T00:00:00Z`).getUTCDay();
     const [first] = await itemIds();
     await tick(first!).expect(200); // started before it became a day off: the day off still wins
-    await setBy('checklist_exempt_days', [weekday, yesterdayDay].join(','));
+    await ctx.db.query("insert into checklist_days_off (from_date, days) values ('2000-01-01', $1)", [[weekday, yesterdayDay].join(',')]);
     expect((await tick(first!).expect(409)).body.error.message).toBe('There is no checklist today.');
     expect(await day()).toMatchObject({ status: 'exempt', fillClosed: true });
     expect((await day(rahul, 's1', yesterday)).status).toBe('exempt');
     const rows = (await get(`/records?from=${yesterday}&to=${today}&salonIds=s1`, admin).expect(200)).body.data as Array<{ status: string }>;
     expect(rows.map((row) => row.status)).toEqual(['exempt', 'exempt']);
+  });
+
+  it('days off are dated: a change starts tomorrow and never rewrites past days', async () => {
+    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const yesterdayDay = new Date(`${yesterday}T00:00:00Z`).getUTCDay();
+    // Yesterday was a day off under the old rule.
+    await ctx.db.query("insert into checklist_days_off (from_date, days) values ('2000-01-01', $1)", [String(yesterdayDay)]);
+    const put = await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [weekday] }).expect(200);
+    expect(put.body.data.exemptDays).toEqual([weekday]);
+    // Today keeps the old rule (not off), and yesterday stays off.
+    expect((await day()).status).not.toBe('exempt');
+    expect((await day(rahul, 's1', yesterday)).status).toBe('exempt');
+    const rows = await ctx.db.query('select from_date::text as d from checklist_days_off order by from_date');
+    expect(rows.rows.map((row) => row.d)).toEqual(['2000-01-01', tomorrowOf(today)]);
+  });
+
+  it('switching admin approval off makes cluster approvals already given final', async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+    await send('post', `/records/s1/${today}/approve`, rahul).expect(200);
+    expect((await day()).approval).toBe('waiting_admin');
+    await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: false }).expect(200);
+    expect((await day()).approval).toBe('approved');
+    await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: true }).expect(200);
+    expect((await day()).approval).toBe('approved');
+  });
+
+  it('admin approval off: the cluster manager approves alone, and that stays final', async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+    const off = await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: false }).expect(200);
+    expect(off.body.data.adminApproval).toBe(false);
+    expect((await day()).needsAdmin).toBe(false);
+    const approved = await send('post', `/records/s1/${today}/approve`, rahul).expect(200);
+    expect(approved.body.data.approval).toBe('approved');
+    // Switched back on: the day approved while it was off stays approved.
+    await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: true }).expect(200);
+    expect((await day()).approval).toBe('approved');
+  });
+
+  it('admin approval off: admin cannot approve where there is a cluster manager', async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+    await setBy('checklist_admin_approval', 'off');
+    const res = await send('post', `/records/s1/${today}/approve`, admin).expect(403);
+    expect(res.body.error.message).toBe("Admin approval is off: the cluster manager's approval is final.");
   });
 
   it('approvals open only when the checklists close', async () => {

@@ -83,6 +83,11 @@ export class ConfigDto {
   @Min(0, { each: true })
   @Max(6, { each: true })
   exemptDays?: number[];
+
+  /** Off: the cluster manager's approval is final (admin still approves salons with no cluster manager). */
+  @IsOptional()
+  @IsBoolean({ message: 'adminApproval must be true or false.' })
+  adminApproval?: boolean;
 }
 
 export class TickItemDto {

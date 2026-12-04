@@ -40,7 +40,7 @@ A person with no allocation sees the empty state, not a blank screen: `You are n
 - Logout deletes the row, not just the cookie.
 - Disabled user: every request `401`, session row deleted immediately (BR-03).
 - CSRF: `SameSite=Lax` + `Origin` check on every non-GET.
-- Passwords: bcryptjs, cost 10. Failed sign-ins: 10 a minute per address, 20 per account (`429 RATE_LIMITED`); wrong current passwords count the same way. Known weak points, deferred: `settings-module.md` §5.6, gaps 13–16.
+- Passwords: bcryptjs, cost 10. Failed sign-ins: 10 a minute per address, 20 per account (`429 RATE_LIMITED`); wrong current passwords count the same way. Known weak points, accepted for an internal app (client, 2026-12-04): `settings-module.md` §5.6, gaps 13 and 14. Gaps 15 and 16 fixed 2026-12-04.
 
 ```sql
 sessions(

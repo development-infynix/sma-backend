@@ -48,8 +48,8 @@ export class UsersController {
   }
 
   /**
-   * Set a new password. Signs the user out everywhere, except the admin's
-   * own current session when they change their own password.
+   * Set someone else's password. Signs them out everywhere. Your own goes through
+   * POST /auth/password, which asks for the current one (gap 15).
    */
   @Patch(':id/password')
   @Roles('admin', 'cluster', 'manager')

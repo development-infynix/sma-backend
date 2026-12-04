@@ -115,11 +115,15 @@ export class AuthService {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
 
-    await this.pool.query(
-      // The log entry (BR-41) is part of the same statement.
-      `with session as (
+    const saved = await this.pool.query(
+      // The log entry (BR-41) is part of the same statement. The session is made only if the password
+      // checked is still the account's and it is still active, holding the row so a password reset or
+      // deactivation running at the same moment waits for it, then signs it out (gap 16).
+      `with still_valid as (
+         select id from users where id = $2 and password_hash = $10 and active for share
+       ), session as (
          insert into sessions (id, user_id, created_at, last_seen_at, expires_at, user_agent, ip)
-         values ($1, $2, $3, $3, $4, $5, $6)
+         select $1, id, $3, $3, $4, $5, $6 from still_valid
          returning user_id
        )
        insert into settings_log (action, actor_id, actor_name, actor_role, actor_salon_id)
@@ -134,8 +138,13 @@ export class AuthService {
         actor.name,
         actor.role,
         actorSalon(actor),
+        user.password_hash,
       ],
     );
+    // The password was reset, or the account disabled, between the check and now.
+    if (!saved.rowCount) {
+      throw codedException(HttpStatus.UNAUTHORIZED, ErrorCodes.UNAUTHORIZED, 'Username or password is incorrect.');
+    }
 
     return { token, user: actor };
   }
@@ -272,11 +281,10 @@ export class AuthService {
         dcEvery: Number(row.settings.dc_every ?? 14),
         dcWindow: Number(row.settings.dc_window ?? 2),
       },
-      checklists: {
-        day: row.day_checklists,
-        closing: row.closing_checklist,
-        deepclean: row.deepclean_checklist,
-      },
+      // Only for roles with the Checklists menu on (Permissions): switching it off hides the lists too (gap 17).
+      checklists: actor.menus.includes('checklists')
+        ? { day: row.day_checklists, closing: row.closing_checklist, deepclean: row.deepclean_checklist }
+        : { day: [], closing: null, deepclean: null },
       unreadCount: 0,
     };
   }

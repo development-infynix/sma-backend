@@ -317,6 +317,10 @@ export class UsersService {
     try {
       await client.query('begin');
       const target = await this.lockTarget(client, actor, id);
+      // Your own password only through Change password, which asks for the current one (gap 15).
+      if (id === actor.id) {
+        throw this.invalid('Change your own password with Change password; it asks for your current one.');
+      }
       await client.query('update users set password_hash = $2 where id = $1', [
         id,
         await bcrypt.hash(password, 10),

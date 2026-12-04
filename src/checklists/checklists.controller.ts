@@ -30,6 +30,8 @@ export class ChecklistsController {
       submitBy: input.submitBy ?? null,
       approveBy: input.approveBy ?? null,
       exemptDays: input.exemptDays ?? [],
+      // Left out: unchanged.
+      adminApproval: input.adminApproval,
     });
   }
 

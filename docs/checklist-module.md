@@ -8,6 +8,8 @@ Status: **built.** Last updated 2026-12-04.
 | 2026-12-04 | Each list submitted on its own; the last list submits the day | `0010_list_submissions` |
 | 2026-12-04 | Two-tier approval of a submitted day: cluster manager, then admin | `0011_record_approvals` |
 | 2026-12-04 | Config: deadlines (checklists close at, approvals close at) and days off | — (`settings` keys) |
+| 2026-12-04 | Admin approval switch in Config (off: the cluster manager's approval is final) | `0012_approval_final` |
+| 2026-12-04 | Days off dated (changes start tomorrow); switching admin approval off makes pending cluster approvals final | `0013_days_off_dated` |
 | 2026-12-04 | Off day status and screens; approvals open when the checklists close; toolbar on top, cards scroll on their own | — |
 
 All are applied to the `.env` database. Code: backend `src/checklists/`, `src/records/`; frontend
@@ -38,7 +40,15 @@ figures or deep cleaning for now; those can be added later.
   **Approval**, a full-height vertical progress line (Submitted → Cluster manager → Admin) with **Approve** for whoever's
   turn it is (confirmed, then a toast). Cards say "Waiting for you to approve", "Waiting for the cluster manager",
   "Waiting for admin" or "Approved". Salon managers see the same progress, read only. **No reject / send back yet.**
-- **Days off** (admin, Edit checklists → **Config** tab): weekdays with no checklist. That day has the **Off day**
+- **Admin approval switch** (admin, Edit checklists → **Config** tab, on by default): **off, the cluster manager's approval
+  is final** and the drawer shows the Admin step as "Admin approval not required."; admin approving is `FORBIDDEN` ("Admin approval is off: the cluster
+  manager's approval is final."). Salons with no cluster manager are still approved by admin. A cluster approval made
+  while it was off is saved as final (`record_approvals.final`), so switching it back on does not reopen those days. Switching it off also marks cluster approvals
+  already given (still waiting for admin) as final.
+  Every day carries `needsAdmin`.
+- **Days off** (admin, Edit checklists → **Config** tab): weekdays with no checklist. **Dated** (`checklist_days_off`, migration
+  `0013_days_off_dated`): a change starts **tomorrow**, and each day is judged by the days off in force on it, so a
+  change never rewrites today or past days. That day has the **Off day**
   status (`exempt`, a blue pill), is never missed, and cannot be filled in, even if it was started before being made a
   day off. Only a day already submitted keeps its status.
   - **Salon manager, Today:** the client's "Closed sign" illustration with "It's an off day" and "No checklists today.
@@ -76,7 +86,8 @@ figures or deep cleaning for now; those can be added later.
     unique(salon_id, date))`
   - `record_items(record_id, item_id, list_id, list_name, list_sort, text, sort, checked)`
   - `record_list_submissions(record_id, list_id, submitted_at, submitted_by)` (2026-12-04)
-  - `record_approvals(record_id, level in ('cluster','admin'), approved_at, approved_by)` (2026-12-04)
+  - `record_approvals(record_id, level in ('cluster','admin'), approved_at, approved_by, final)` (2026-12-04; `final`
+    from `0012`: a cluster approval made while admin approval was off)
   - The record and its snapshot of the day lists are made on the first tick, never by a GET.
 - `LOCKED_MENUS.staff` includes `checklists` (`src/permissions/menus.ts` and the frontend's `isLocked`).
 - `src/checklists/` (list editor):
@@ -101,10 +112,10 @@ figures or deep cleaning for now; those can be added later.
     Needs every list submitted (`CHECKLIST_INCOMPLETE`); each level once (`RECORD_LOCKED`). Every day carries
     `approval` (waiting_cluster / waiting_admin / approved), `needsCluster` and who approved each level and when.
   - `GET /checklists/config` (admin, managers) and `PUT /checklists/config` (admin) `{submitBy, approveBy, exemptDays}`:
-    `exemptDays` are weekdays 0 (Sunday) … 6, at most 6 (`checklist_exempt_days`; ticking or submitting on one is
+    `exemptDays` are weekdays 0 (Sunday) … 6, at most 6 (table `checklist_days_off(from_date, days)`, a PUT adds the row from tomorrow; ticking or submitting on one is
     `RECORD_LOCKED` "There is no checklist today.", started or not);
     `HH:MM` or null, approvals later than checklists; stored as `settings` keys `checklist_submit_by`,
-    `checklist_approve_by`. Every day carries `submitBy`, `approveBy` and `fillClosed`; `approval` can be `expired`.
+    `checklist_approve_by`, plus `adminApproval` (`checklist_admin_approval`, 'off' or 'on'; left out of a PUT, unchanged). Every day carries `submitBy`, `approveBy` and `fillClosed`; `approval` can be `expired`.
     After the checklist deadline ticks and submits are `RECORD_LOCKED` ("Checklists closed at 4:00 pm today."); after
     the approvals deadline (or on a later day) approving is `RECORD_LOCKED`.
   - Ticking and submitting: only the salon's manager (`FORBIDDEN` for others), only their salon (`OUT_OF_SCOPE`), only
@@ -127,7 +138,7 @@ whether the Today / History / Records menus merge into this one, calendar and re
 `settings-module.md` (locked menu), `frontend/design/design.md`.
 
 ## Verification
-- Backend `test/checklists.e2e-spec.ts` (26, with approvals, their opening time, deadlines and days off): snapshot on first tick, tick and untick, several ticks at once, submit
+- Backend `test/checklists.e2e-spec.ts` (28, with approvals, their opening time, the admin approval switch, deadlines and days off): snapshot on first tick, tick and untick, several ticks at once, submit
   each list and the last one submitting the day, locks, today only, salon scope, staff and menu blocks, list edits
   keeping old days, paging by cards and its end, the list editor. `src/common/dates.spec.ts` (3) for India dates.
 - Frontend `src/modules/checklists/checklists.spec.tsx` (17: off-day drawer, disabled Approval tab), `defaultcomponents/toast.spec.tsx` (1),

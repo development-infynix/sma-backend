@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Actor } from '../auth/actor.js';
 import { ErrorCodes } from '../common/codes.js';
 import { addDays, clockLabel, daysBetween, isDate, nowInKolkata, todayInKolkata } from '../common/dates.js';
-import { APPROVE_BY, EXEMPT_DAYS, parseDays, SUBMIT_BY } from '../checklists/checklists.service.js';
+import { ADMIN_APPROVAL, APPROVE_BY, parseDays, SUBMIT_BY } from '../checklists/checklists.service.js';
 import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
 
@@ -31,6 +31,8 @@ export type DaySummary = {
   approvalOpen: boolean;
   /** False when the salon has no cluster manager: admin approves alone. */
   needsCluster: boolean;
+  /** False when the cluster manager's approval is final (admin approval off in the config). */
+  needsAdmin: boolean;
   clusterApprovedAt: string | null;
   clusterApprovedBy: string | null;
   adminApprovedAt: string | null;
@@ -42,17 +44,22 @@ type ApprovalRow = {
   submit_by: string | null;
   approve_by: string | null;
   needs_cluster: boolean;
+  admin_approval: boolean;
+  cluster_final: boolean;
   cluster_at: Date | null;
   cluster_by: string | null;
   admin_at: Date | null;
   admin_by: string | null;
 };
 
-/** The approval columns every day query adds (salon `s`, record `r`). */
-const APPROVAL_COLUMNS = `(select value from settings where key = '${EXEMPT_DAYS}') as exempt_days,
+/** The approval columns every day query adds (salon `s`, record `r`); `day` is the SQL for the day's date. */
+const approvalColumns = (day: string) => `(select days from checklist_days_off where from_date <= ${day}
+               order by from_date desc limit 1) as exempt_days,
               nullif((select value from settings where key = '${SUBMIT_BY}'), '') as submit_by,
               nullif((select value from settings where key = '${APPROVE_BY}'), '') as approve_by,
               s.cluster_id is not null as needs_cluster,
+              coalesce((select value from settings where key = '${ADMIN_APPROVAL}'), '') <> 'off' as admin_approval,
+              coalesce(ca.final, false) as cluster_final,
               ca.approved_at as cluster_at, cu.name as cluster_by,
               aa.approved_at as admin_at, au.name as admin_by`;
 const APPROVAL_JOINS = `left join record_approvals ca on ca.record_id = r.id and ca.level = 'cluster'
@@ -85,9 +92,12 @@ function fillingClosed(date: string, submitBy: string | null): boolean {
 }
 
 function approvalOf(submitted: boolean, date: string, row: ApprovalRow) {
+  // Admin approves after the cluster manager unless it is switched off; always when there is no cluster
+  // manager. A cluster approval made while it was off stays final if it is switched back on.
+  const needsAdmin = !row.cluster_final && (row.admin_approval || !row.needs_cluster);
   const approval: Approval = !submitted
     ? null
-    : row.admin_at
+    : row.admin_at || (row.cluster_at && !needsAdmin)
       ? 'approved'
       : approvalsClosed(date, row.approve_by)
         ? 'expired'
@@ -101,6 +111,7 @@ function approvalOf(submitted: boolean, date: string, row: ApprovalRow) {
     /** False until the day's checklists close: nothing can be approved before then. */
     approvalOpen: approvalsOpen(date, row.submit_by),
     needsCluster: row.needs_cluster,
+    needsAdmin,
     clusterApprovedAt: row.cluster_at ? row.cluster_at.toISOString() : null,
     clusterApprovedBy: row.cluster_by,
     adminApprovedAt: row.admin_at ? row.admin_at.toISOString() : null,
@@ -186,7 +197,7 @@ export class RecordsService {
       `select s.id as "salonId", s.name as "salonName", d.day::date::text as date, r.status,
               m.name as "managerName", r.submitted_at as "submittedAt",
               coalesce(c.done, 0) as done, coalesce(c.total, 0) as total,
-              ${APPROVAL_COLUMNS}
+              ${approvalColumns('d.day::date')}
        from salons s
        cross join generate_series($2::date, $3::date, interval '1 day') as d(day)
        left join records r on r.salon_id = s.id and r.date = d.day::date
@@ -201,7 +212,7 @@ export class RecordsService {
        order by d.day desc, s.name, s.id`,
       [salonIds, start, end],
     );
-    return result.rows.map(({ exempt_days, submit_by, approve_by, needs_cluster, cluster_at, cluster_by, admin_at, admin_by, ...row }) => ({
+    return result.rows.map(({ exempt_days, submit_by, approve_by, needs_cluster, admin_approval, cluster_final, cluster_at, cluster_by, admin_at, admin_by, ...row }) => ({
       ...row,
       submittedAt: row.submittedAt ? row.submittedAt.toISOString() : null,
       status: this.status(row.status, row.date, today, submit_by, exempt_days),
@@ -210,6 +221,8 @@ export class RecordsService {
         submit_by,
         approve_by,
         needs_cluster,
+        admin_approval,
+        cluster_final,
         cluster_at,
         cluster_by,
         admin_at,
@@ -388,7 +401,7 @@ export class RecordsService {
       );
     }
     assertSalonAccess(actor, salonId);
-    const { submitBy, approveBy } = await this.deadlines();
+    const { submitBy, approveBy, adminApproval } = await this.deadlines();
     if (!approvalsOpen(date, submitBy)) throw this.locked(`Approvals open at ${clockLabel(submitBy!)}, when the checklists close.`);
     if (approvalsClosed(date, approveBy)) {
       throw this.locked(`Approvals for this day closed at ${clockLabel(approveBy!)}.`);
@@ -411,6 +424,12 @@ export class RecordsService {
       const levels = done.rows.map((row) => row.level);
       const level = actor.role === 'cluster' ? 'cluster' : 'admin';
       if (levels.includes(level)) throw this.locked('This day is already approved at your level.');
+      if (level === 'admin' && record.needs_cluster && !adminApproval) {
+        throw new HttpException(
+          { code: ErrorCodes.FORBIDDEN, message: "Admin approval is off: the cluster manager's approval is final." },
+          HttpStatus.FORBIDDEN,
+        );
+      }
       if (level === 'admin' && record.needs_cluster && !levels.includes('cluster')) {
         throw new HttpException(
           { code: ErrorCodes.FORBIDDEN, message: 'The cluster manager approves first.' },
@@ -418,10 +437,12 @@ export class RecordsService {
         );
       }
       if (level === 'cluster' && levels.includes('admin')) throw this.locked('Admin has already approved this day.');
-      await client.query('insert into record_approvals (record_id, level, approved_by) values ($1, $2, $3)', [
+      // With admin approval off, the cluster manager's approval is final, and stays so.
+      await client.query('insert into record_approvals (record_id, level, approved_by, final) values ($1, $2, $3, $4)', [
         record.id,
         level,
         actor.id,
+        level === 'cluster' && !adminApproval,
       ]);
       return this.readDay(client, salonId, date);
     });
@@ -471,7 +492,7 @@ export class RecordsService {
   private async readDay(client: Pool | PoolClient, salonId: string, date: string): Promise<Day> {
     const result = await client.query<DayRow>(
       `select s.name as salon_name, r.status, m.name as manager_name, r.submitted_at,
-              b.name as submitted_by_name, ${APPROVAL_COLUMNS},
+              b.name as submitted_by_name, ${approvalColumns('$2::date')},
               case when r.id is not null then (
                 select json_agg(json_build_object('id', x.list_id, 'name', x.list_name, 'items', x.items,
                                                   'submittedAt', ls.submitted_at, 'submittedByName', lb.name)
@@ -548,18 +569,35 @@ export class RecordsService {
     }
     assertSalonAccess(actor, salonId);
     if (date !== todayInKolkata()) throw this.locked("Only today's checklist can be changed.");
-    const { submitBy, exemptDays } = await this.deadlines();
-    if (isExempt(date, exemptDays)) throw this.locked('There is no checklist today.');
+    const { submitBy } = await this.deadlines();
+    if (isExempt(date, await this.daysOffOn(date))) throw this.locked('There is no checklist today.');
     if (fillingClosed(date, submitBy)) throw this.locked(`Checklists closed at ${clockLabel(submitBy!)} today.`);
   }
 
-  private async deadlines(): Promise<{ submitBy: string | null; approveBy: string | null; exemptDays: string | null }> {
+  private async deadlines(): Promise<{
+    submitBy: string | null;
+    approveBy: string | null;
+    adminApproval: boolean;
+  }> {
     const result = await this.pool.query<{ key: string; value: string }>(
       'select key, value from settings where key = any($1::text[])',
-      [[SUBMIT_BY, APPROVE_BY, EXEMPT_DAYS]],
+      [[SUBMIT_BY, APPROVE_BY, ADMIN_APPROVAL]],
     );
     const value = (key: string) => result.rows.find((row) => row.key === key)?.value || null;
-    return { submitBy: value(SUBMIT_BY), approveBy: value(APPROVE_BY), exemptDays: value(EXEMPT_DAYS) };
+    return {
+      submitBy: value(SUBMIT_BY),
+      approveBy: value(APPROVE_BY),
+      adminApproval: value(ADMIN_APPROVAL) !== 'off',
+    };
+  }
+
+  /** The weekdays off in force on a date (dated: a change never rewrites past days). */
+  private async daysOffOn(date: string): Promise<string | null> {
+    const result = await this.pool.query<{ days: string }>(
+      'select days from checklist_days_off where from_date <= $1 order by from_date desc limit 1',
+      [date],
+    );
+    return result.rows[0]?.days ?? null;
   }
 
   private checkDate(date: string): void {

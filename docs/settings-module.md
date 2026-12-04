@@ -426,18 +426,18 @@ Cluster dropdown = all active cluster managers; *Unassigned* clears an allocatio
 | 3 | ~~No audit trail~~ | — | done 2026-12-02: the activity log (BR-41) records who did what. `created_by` / `updated_by` columns on the rows are a different thing and not planned unless the client asks |
 | 4 | An unallocated manager or staff member looks fine in the table | `users-table.tsx` Status column; the "not allocated" count was removed at the client's request | optional subtle "no salon" hint; needs a client decision |
 | 5 | ~~Cluster accounts can read `GET /users` with no screen~~ | — | done 2026-12-02 (Salons & Users, Staff) |
-| 6 | Users can be disabled but never deleted | by design? not stated anywhere | confirm with the client and record it here |
-| 7 | Password reset is allowed for a disabled account | `setPassword` (works by design; they still cannot sign in) | keep, but say so in the UI copy |
-| 8 | Are hours the same every day? | one pair per salon | assumed yes; confirm |
+| 6 | ~~Users can be disabled but never deleted~~ | — | client, 2026-12-04: keep disable only, no delete for now |
+| 7 | ~~Password reset is allowed for a disabled account~~ | — | kept by design; done 2026-12-04: the edit form and the saved message say a deactivated account cannot sign in until it is activated again |
+| 8 | ~~Are hours the same every day?~~ | — | client, 2026-12-04: yes, one opening and closing time per salon |
 | 9 | Does "late" use each salon's own opening time? | `scope.md` says so; not built | confirm before building it |
-| 10 | Approval chain default | decided `cluster`; DB, seed and code fallback are still `cluster_admin` | change with BR-38 |
+| 10 | Approval chain default | decided `cluster`; DB, seed and code fallback are still `cluster_admin`. Checklist approvals are two-tier (cluster, then admin) for now | client, 2026-12-04: checklists now have an **Admin approval** switch in Config (off: cluster manager only); the BR-38 chain setting is still to align |
 | 11 | ~~Delete alert does not mention staff~~ | — | done 2026-12-03 |
 | 12 | No full click-through in a real browser yet (main pages, Permissions and Change password were looked at) | Settings, Salons & Users, Staff | try each role before calling the module done |
-| 13 | **Most passwords follow a known pattern**, the admin's is simple, and nobody has to change theirs at first sign-in | anyone who knows the pattern can sign in as a colleague | **before launch**: force a new password at first sign-in, or reset them all |
-| 14 | The per-address sign-in limit trusts any `X-Forwarded-For` | `trustProxy: true` (`main.ts`): calling the backend directly with a made-up address avoids it; the per-account limit (20 a minute) still holds | trust only the Cloudflare proxy |
-| 15 | Admin can set their own password in the Users drawer without the current one | `PATCH /users/:id/password` on themselves skips the check in `POST /auth/password` | refuse it there and point to Change password |
-| 16 | A password reset at the instant of a sign-in with the old password can leave that session alive | `signIn` checks the password, then inserts the session | re-check the hash when the session is inserted |
-| 17 | Switching off the Checklists menu does not hide checklist data | `GET /bootstrap` sends checklists and settings to both manager roles | decide when the checklist screens are built |
+| 13 | Most passwords follow a known pattern; no forced change at first sign-in | — | client, 2026-12-04: accepted, internal app |
+| 14 | The per-address sign-in limit trusts any `X-Forwarded-For` (the per-account limit still holds) | — | client, 2026-12-04: accepted, internal app |
+| 15 | ~~Admin can set their own password without the current one~~ | — | done 2026-12-04: `PATCH /users/:id/password` refuses your own id (400, "Change your own password with Change password…"); the admin's edit form shows that line instead of the field |
+| 16 | ~~A password reset at the instant of a sign-in can leave that session alive~~ | — | done 2026-12-04: `signIn` makes the session only if the checked hash is still current and the account active, holding the user row (`for share`), so a reset waits and then signs it out |
+| 17 | ~~Switching off the Checklists menu does not hide checklist data~~ | — | done 2026-12-04: `GET /bootstrap` sends the lists only to roles with the Checklists menu on; the chain settings stay (not checklist data, and the frontend does not read them) |
 
 Gaps 13–17 come from the code review of 2026-12-03 (roles, permissions, salons, users), which found no way to see or
 change what a role may not. The client chose to fix them later.

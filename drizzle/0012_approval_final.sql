@@ -1,0 +1,1 @@
+ALTER TABLE "record_approvals" ADD COLUMN "final" boolean DEFAULT false NOT NULL;

@@ -71,12 +71,10 @@ describe('PATCH /users/:id/password', () => {
     expect(left.rowCount).toBe(0);
   });
 
-  it('keeps the admin signed in when they change their own password, but ends their other sessions', async () => {
-    const otherAdmin = await login(ctx, 'admin');
-    await setPassword('u_admin', { password: 'Admin@2026!' }).expect(200);
-
-    expect((await ctx.http().get(`${API}/auth/me`).set('Cookie', adminCookie)).status).toBe(200);
-    expect((await ctx.http().get(`${API}/auth/me`).set('Cookie', otherAdmin)).status).toBe(401);
-    expect((await signIn('admin', 'Admin@2026!')).status).toBe(200);
+  it('gap 15: refuses the admin setting their own password here (Change password asks for the current one)', async () => {
+    const res = await setPassword('u_admin', { password: 'Admin@2026!' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe('Change your own password with Change password; it asks for your current one.');
+    expect((await signIn('admin', 'Admin@2026!')).status).toBe(401);
   });
 });

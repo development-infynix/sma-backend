@@ -54,6 +54,8 @@ export const recordApprovals = pgTable(
     level: text('level').notNull(),
     approvedAt: timestamp('approved_at', { withTimezone: true }).notNull().defaultNow(),
     approvedBy: text('approved_by').notNull().references(() => users.id),
+    /** A cluster approval made while admin approval was off: the day is fully approved (2026-12-04). */
+    final: boolean('final').notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.recordId, table.level] }),
@@ -76,3 +78,13 @@ export const recordItems = pgTable(
   },
   (table) => [primaryKey({ columns: [table.recordId, table.itemId] })],
 );
+
+/**
+ * Weekdays off, dated (2026-12-04): each row is the set of weekdays (0 Sunday … 6, "0,6") in force from
+ * `from_date` until the next row. A day is judged by the row in force on it, so a change never rewrites
+ * past days. Admin's changes start tomorrow.
+ */
+export const checklistDaysOff = pgTable('checklist_days_off', {
+  fromDate: date('from_date').primaryKey(),
+  days: text('days').notNull().default(''),
+});

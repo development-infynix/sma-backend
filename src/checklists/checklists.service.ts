@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import { ErrorCodes } from '../common/codes.js';
+import { addDays, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 
 export type ChecklistItem = { id: string; text: string };
@@ -10,11 +11,18 @@ export type Checklist = { id: string; name: string; items: ChecklistItem[] };
  * Checklist config: India times (HH:MM) after which the day's checklist cannot change / be
  * approved (null: no limit), and weekdays with no checklist (0 Sunday … 6 Saturday).
  */
-export type Deadlines = { submitBy: string | null; approveBy: string | null; exemptDays: number[] };
+export type Deadlines = {
+  submitBy: string | null;
+  approveBy: string | null;
+  exemptDays: number[];
+  /** Admin approves after the cluster manager; off: the cluster manager's approval is final. */
+  adminApproval: boolean;
+};
 
 export const SUBMIT_BY = 'checklist_submit_by';
 export const APPROVE_BY = 'checklist_approve_by';
-export const EXEMPT_DAYS = 'checklist_exempt_days';
+/** 'off' turns admin approval off; anything else (or no row) keeps it on. */
+export const ADMIN_APPROVAL = 'checklist_admin_approval';
 
 /** "0,6" → [0, 6] */
 export function parseDays(value: string | null | undefined): number[] {
@@ -47,15 +55,22 @@ export class ChecklistsService {
   async deadlines(client: Pool | PoolClient = this.pool): Promise<Deadlines> {
     const result = await client.query<{ key: string; value: string }>(
       'select key, value from settings where key = any($1::text[])',
-      [[SUBMIT_BY, APPROVE_BY, EXEMPT_DAYS]],
+      [[SUBMIT_BY, APPROVE_BY, ADMIN_APPROVAL]],
     );
     const value = (key: string) => result.rows.find((row) => row.key === key)?.value || null;
-    return { submitBy: value(SUBMIT_BY), approveBy: value(APPROVE_BY), exemptDays: parseDays(value(EXEMPT_DAYS)) };
+    // The latest days off: the ones from tomorrow (changes start then), which is what the Config tab edits.
+    const off = await client.query<{ days: string }>('select days from checklist_days_off order by from_date desc limit 1');
+    return {
+      submitBy: value(SUBMIT_BY),
+      approveBy: value(APPROVE_BY),
+      exemptDays: parseDays(off.rows[0]?.days),
+      adminApproval: value(ADMIN_APPROVAL) !== 'off',
+    };
   }
 
   /** Admin: the whole config at once; approvals must close after the checklists do. */
-  async saveDeadlines(deadlines: Deadlines): Promise<Deadlines> {
-    const { submitBy, approveBy, exemptDays } = deadlines;
+  async saveDeadlines(deadlines: Omit<Deadlines, 'adminApproval'> & { adminApproval?: boolean }): Promise<Deadlines> {
+    const { submitBy, approveBy, exemptDays, adminApproval } = deadlines;
     if (submitBy && approveBy && approveBy <= submitBy) {
       const message = 'Approvals must close after the checklists close.';
       throw new HttpException({ code: ErrorCodes.VALIDATION, message, details: { message: [message] } }, HttpStatus.BAD_REQUEST);
@@ -64,7 +79,30 @@ export class ChecklistsService {
     try {
       await client.query('begin');
       const days = [...new Set(exemptDays)].sort((a, b) => a - b).join(',');
-      for (const [key, value] of [[SUBMIT_BY, submitBy], [APPROVE_BY, approveBy], [EXEMPT_DAYS, days]] as const) {
+      // Days off are dated: a change starts tomorrow, so today and the past keep the days off they had.
+      const latest = await client.query<{ days: string }>('select days from checklist_days_off order by from_date desc limit 1');
+      if ((latest.rows[0]?.days ?? '') !== days) {
+        await client.query(
+          `insert into checklist_days_off (from_date, days) values ($1, $2)
+           on conflict (from_date) do update set days = excluded.days`,
+          [addDays(todayInKolkata(), 1), days],
+        );
+      }
+      // Switching admin approval off: days the cluster manager already approved are final too, so they
+      // stay approved if it is switched back on.
+      if (adminApproval === false) {
+        await client.query(
+          `update record_approvals c set final = true
+           where c.level = 'cluster' and not c.final
+             and not exists (select 1 from record_approvals a where a.record_id = c.record_id and a.level = 'admin')`,
+        );
+      }
+      const pairs = [
+        [SUBMIT_BY, submitBy],
+        [APPROVE_BY, approveBy],
+        ...(adminApproval === undefined ? [] : [[ADMIN_APPROVAL, adminApproval ? 'on' : 'off'] as const]),
+      ] as const;
+      for (const [key, value] of pairs) {
         await client.query(
           `insert into settings (key, value) values ($1, $2)
            on conflict (key) do update set value = excluded.value`,

@@ -51,6 +51,19 @@ describe('BR-01 each persona resolves to exactly their scope', () => {
     expect(res.body.data.checklists).toEqual({ day: [], closing: null, deepclean: null });
   });
 
+  it('gap 17: a role with the Checklists menu off gets no checklists in bootstrap', async () => {
+    const cookie = await login(ctx, 'anjali');
+    const on = await ctx.http().get(`${API}/bootstrap`).set('Cookie', cookie).expect(200);
+    expect(on.body.data.checklists.day.length).toBeGreaterThan(0);
+    await ctx.db.query("delete from role_menus where role = 'manager' and menu = 'checklists'");
+    try {
+      const off = await ctx.http().get(`${API}/bootstrap`).set('Cookie', cookie).expect(200);
+      expect(off.body.data.checklists).toEqual({ day: [], closing: null, deepclean: null });
+    } finally {
+      await ctx.db.query("insert into role_menus (role, menu) values ('manager', 'checklists') on conflict do nothing");
+    }
+  });
+
   it('a manager allocated to a new salon sees it on the next request (scope is re-read live)', async () => {
     const cookie = await login(ctx, 'sneha');
     await ctx.db.query(`update salons set manager_id = 'm6' where id = 's5'`);
