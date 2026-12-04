@@ -78,6 +78,13 @@
       "when": 1796357785811,
       "tag": "0010_list_submissions",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796365239769,
+      "tag": "0011_record_approvals",
+      "breakpoints": true
     }
   ]
 }

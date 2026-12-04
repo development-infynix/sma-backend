@@ -43,6 +43,24 @@ export const recordListSubmissions = pgTable(
   (table) => [primaryKey({ columns: [table.recordId, table.listId] })],
 );
 
+/**
+ * The two approval levels of a submitted salon day: the cluster manager first, then admin
+ * (admin alone when the salon has no cluster manager). One row per level once approved.
+ */
+export const recordApprovals = pgTable(
+  'record_approvals',
+  {
+    recordId: text('record_id').notNull().references(() => records.id, { onDelete: 'cascade' }),
+    level: text('level').notNull(),
+    approvedAt: timestamp('approved_at', { withTimezone: true }).notNull().defaultNow(),
+    approvedBy: text('approved_by').notNull().references(() => users.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.recordId, table.level] }),
+    check('record_approvals_level_check', sql`${table.level} in ('cluster', 'admin')`),
+  ],
+);
+
 /** The day's items as they were when it started; `item_id` points at the original row. */
 export const recordItems = pgTable(
   'record_items',

@@ -7,6 +7,11 @@ import {
   IsBoolean,
   IsString,
   MaxLength,
+  IsInt,
+  IsOptional,
+  Matches,
+  Max,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
@@ -55,6 +60,29 @@ export class OrderDto {
 export class TickDto {
   @IsBoolean({ message: 'checked must be true or false.' })
   checked!: boolean;
+}
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** PUT /checklists/config (admin): India times (null means no limit) and weekdays off. */
+export class ConfigDto {
+  @IsOptional()
+  @Matches(CLOCK, { message: 'Use a time like 16:00.' })
+  submitBy!: string | null;
+
+  @IsOptional()
+  @Matches(CLOCK, { message: 'Use a time like 18:00.' })
+  approveBy!: string | null;
+
+  /** Weekdays with no checklist: 0 Sunday … 6 Saturday. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6, { message: 'At least one day a week needs a checklist.' })
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  @Max(6, { each: true })
+  exemptDays?: number[];
 }
 
 export class TickItemDto {

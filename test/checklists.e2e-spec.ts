@@ -4,6 +4,8 @@ import { API, createTestContext, login, ORIGIN, type TestContext } from './harne
 
 type Day = {
   status: string;
+  approval: string | null;
+  approvalOpen: boolean;
   done: number;
   total: number;
   managerName: string | null;
@@ -33,6 +35,7 @@ afterAll(async () => {
   await ctx?.close();
 });
 beforeEach(async () => {
+  await ctx.db.query("delete from settings where key in ('checklist_submit_by', 'checklist_approve_by', 'checklist_exempt_days')");
   await ctx.db.query('delete from records');
   await ctx.db.query("update salons set created_at = now() - interval '60 days'");
 });
@@ -178,6 +181,121 @@ describe('the salon day', () => {
     } finally {
       await ctx.db.query("insert into role_menus (role, menu) values ('manager', 'checklists')");
     }
+  });
+});
+
+describe('approvals', () => {
+  const approve = (cookie: string, salon = 's1', date = today) => send('post', `/records/${salon}/${date}/approve`, cookie);
+  const submitAll = async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+  };
+
+  it('cluster manager first, then admin; each once', async () => {
+    expect((await approve(rahul).expect(409)).body.error.code).toBe('CHECKLIST_INCOMPLETE');
+    await submitAll();
+    expect((await day()).approval).toBe('waiting_cluster');
+    expect((await approve(admin).expect(403)).body.error.message).toBe('The cluster manager approves first.');
+    await approve(anjali).expect(403);
+    await approve(nisha).expect(403);
+    await approve(await login(ctx, 'meera')).expect(403); // a salon manager of another cluster
+
+    const one = (await approve(rahul).expect(200)).body.data;
+    expect(one).toMatchObject({ approval: 'waiting_admin', clusterApprovedBy: 'Rahul Menon', adminApprovedAt: null });
+    expect((await approve(rahul).expect(409)).body.error.code).toBe('RECORD_LOCKED');
+    const two = (await approve(admin).expect(200)).body.data;
+    expect(two).toMatchObject({ approval: 'approved', adminApprovedBy: 'Head Office Admin' });
+    await approve(admin).expect(409);
+    await approve(rahul).expect(409);
+
+    const listed = (await get(`/records?from=${today}&to=${today}&salonIds=s1`, anjali).expect(200)).body.data[0];
+    expect(listed).toMatchObject({ approval: 'approved', clusterApprovedBy: 'Rahul Menon', adminApprovedBy: 'Head Office Admin' });
+  });
+
+  it('a salon without a cluster manager goes straight to admin', async () => {
+    await ctx.db.query("update salons set cluster_id = null where id = 's1'");
+    try {
+      await submitAll();
+      expect((await day()).approval).toBe('waiting_admin');
+      await approve(rahul).expect(403);
+      expect((await approve(admin).expect(200)).body.data.approval).toBe('approved');
+    } finally {
+      await ctx.db.query("update salons set cluster_id = 'c1' where id = 's1'");
+    }
+  });
+
+  it('a cluster manager cannot approve another cluster\'s salon', async () => {
+    const res = await ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN)
+      .send({ username: 'divya', password: 'Divya@1234' }).expect(200);
+    const divya = String(res.headers['set-cookie']?.[0] ?? '').split(';')[0]!;
+    await submitAll();
+    expect((await approve(divya).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
+    expect((await approve(rahul, 's4').expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
+  });
+});
+
+describe('deadlines', () => {
+  const put = (body: object, cookie = admin) => send('put', '/checklists/config', cookie, body);
+  const setBy = (key: string, value: string) =>
+    ctx.db.query('insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, value]);
+
+  it('admin sets them; managers read them; both must be times, approvals after checklists', async () => {
+    expect((await get('/checklists/config', anjali).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [] });
+    expect((await put({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6] }).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6] });
+    expect((await get('/checklists/config', rahul).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6] });
+    await put({ exemptDays: [0, 1, 2, 3, 4, 5, 6] }).expect(400);
+    await put({ exemptDays: [7] }).expect(400);
+    await put({ exemptDays: [1, 1] }).expect(400);
+    await put({ submitBy: '18:00', approveBy: '16:00' }).expect(400);
+    await put({ submitBy: '4pm' }).expect(400);
+    await put({ submitBy: '24:00' }).expect(400);
+    await put({ submitBy: '16:00' }, rahul).expect(403);
+    expect((await put({ submitBy: null, approveBy: null }).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [] });
+    await get('/checklists/config', nisha).expect(403);
+  });
+
+  it('after the checklist deadline nothing can be ticked or submitted, and the day is missed', async () => {
+    const [first] = await itemIds();
+    await tick(first!).expect(200);
+    await setBy('checklist_submit_by', '00:00');
+    const closed = await tick(first!, false).expect(409);
+    expect(closed.body.error).toMatchObject({ code: 'RECORD_LOCKED', message: 'Checklists closed at 12:00 am today.' });
+    await submitList('uniform').expect(409);
+    expect(await day()).toMatchObject({ status: 'missed', fillClosed: true, submitBy: '00:00' });
+  });
+
+  it('a weekday off has no checklist: not missed, nothing to fill', async () => {
+    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const yesterdayDay = new Date(`${yesterday}T00:00:00Z`).getUTCDay();
+    const [first] = await itemIds();
+    await tick(first!).expect(200); // started before it became a day off: the day off still wins
+    await setBy('checklist_exempt_days', [weekday, yesterdayDay].join(','));
+    expect((await tick(first!).expect(409)).body.error.message).toBe('There is no checklist today.');
+    expect(await day()).toMatchObject({ status: 'exempt', fillClosed: true });
+    expect((await day(rahul, 's1', yesterday)).status).toBe('exempt');
+    const rows = (await get(`/records?from=${yesterday}&to=${today}&salonIds=s1`, admin).expect(200)).body.data as Array<{ status: string }>;
+    expect(rows.map((row) => row.status)).toEqual(['exempt', 'exempt']);
+  });
+
+  it('approvals open only when the checklists close', async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+    await setBy('checklist_submit_by', '23:59');
+    expect((await day()).approvalOpen).toBe(false);
+    const early = await send('post', `/records/s1/${today}/approve`, rahul).expect(409);
+    expect(early.body.error.message).toBe('Approvals open at 11:59 pm, when the checklists close.');
+    await setBy('checklist_submit_by', '00:00');
+    expect((await day()).approvalOpen).toBe(true);
+    await send('post', `/records/s1/${today}/approve`, rahul).expect(200);
+  });
+
+  it('after the approvals deadline a submitted day cannot be approved', async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+    await setBy('checklist_approve_by', '00:00');
+    expect((await day()).approval).toBe('expired');
+    const late = await send('post', `/records/s1/${today}/approve`, rahul).expect(409);
+    expect(late.body.error.message).toBe('Approvals for this day closed at 12:00 am.');
   });
 });
 

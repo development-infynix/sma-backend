@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Put } from '@nestjs/common';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { CreateListDto, ItemTextDto, ListNameDto, OrderDto } from './checklist.dto.js';
+import { ConfigDto, CreateListDto, ItemTextDto, ListNameDto, OrderDto } from './checklist.dto.js';
 import { ChecklistsService } from './checklists.service.js';
 
 /** The day's checklists. Managers read them; only admin edits. Never staff (BR-42 lock). */
@@ -14,6 +14,23 @@ export class ChecklistsController {
   @Roles('admin', 'cluster', 'manager')
   list() {
     return this.checklists.list();
+  }
+
+  /** When the day's checklist closes, when its approvals close (India time), and weekdays off. */
+  @Get('config')
+  @Roles('admin', 'cluster', 'manager')
+  deadlines() {
+    return this.checklists.deadlines();
+  }
+
+  @Put('config')
+  @Roles('admin')
+  saveDeadlines(@Body() input: ConfigDto) {
+    return this.checklists.saveDeadlines({
+      submitBy: input.submitBy ?? null,
+      approveBy: input.approveBy ?? null,
+      exemptDays: input.exemptDays ?? [],
+    });
   }
 
   @Post()

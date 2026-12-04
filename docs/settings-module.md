@@ -26,7 +26,7 @@ behalf) are decided in `scope.md` and not built.
 | Salons: hours | opening and closing time per salon; Hours column and drawer row. Admin edits, others view | hours that differ by weekday; nothing uses the hours yet (no "late" calculation) |
 | Activity log (BR-41) | `settings_log`, `GET /settings/logs`, **Logs** button and drawer | a button for staff (to be discussed); logs of other modules |
 | Menu permissions (BR-42) | `role_menus`, `GET`/`PUT /permissions`, **Permissions** tab with a card per role | per-person exceptions (not wanted); screens of other modules for the extra roles |
-| Checklists (plain) | built 2026-12-03, its own module: `backend/docs/checklist-plan.md` | — |
+| Checklists (plain) | built 2026-12-03, its own module: `backend/docs/checklist-module.md` | — |
 | Staff accounts (BR-39) | role `staff`, one salon each; **Salons & Users** (`/salons`) for cluster managers, **Staff** (`/staff`) for salon managers | approvals (BR-38), on-behalf (BR-40) |
 | Salons: delete | `DELETE /salons/:id` archives (never a hard delete), **Delete** in the drawer footer, confirmed by an Alert | — |
 | Checklists, workflow settings | — | `/checklists` editor, `GET`/`PATCH /settings` |

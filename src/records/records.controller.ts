@@ -52,6 +52,13 @@ export class RecordsController {
     return this.records.tick(actor, salonId, date, itemId, input.checked);
   }
 
+  /** Cluster manager, then admin, approve a submitted day. */
+  @Post(':salonId/:date/approve')
+  @HttpCode(HttpStatus.OK)
+  approve(@CurrentActor() actor: Actor, @Param('salonId') salonId: string, @Param('date') date: string) {
+    return this.records.approve(actor, salonId, date);
+  }
+
   /** Each list is submitted on its own; the last one submits the day. */
   @Post(':salonId/:date/lists/:listId/submit')
   @HttpCode(HttpStatus.OK)

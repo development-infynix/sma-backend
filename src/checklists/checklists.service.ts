@@ -6,6 +6,20 @@ import { PG_POOL } from '../db/tokens.js';
 
 export type ChecklistItem = { id: string; text: string };
 export type Checklist = { id: string; name: string; items: ChecklistItem[] };
+/**
+ * Checklist config: India times (HH:MM) after which the day's checklist cannot change / be
+ * approved (null: no limit), and weekdays with no checklist (0 Sunday … 6 Saturday).
+ */
+export type Deadlines = { submitBy: string | null; approveBy: string | null; exemptDays: number[] };
+
+export const SUBMIT_BY = 'checklist_submit_by';
+export const APPROVE_BY = 'checklist_approve_by';
+export const EXEMPT_DAYS = 'checklist_exempt_days';
+
+/** "0,6" → [0, 6] */
+export function parseDays(value: string | null | undefined): number[] {
+  return (value ?? '').split(',').filter(Boolean).map(Number).filter((day) => day >= 0 && day <= 6).sort((a, b) => a - b);
+}
 
 /**
  * The salon day's checklists (lists of kind `day`). Admin edits them; edits apply to days
@@ -28,6 +42,43 @@ export class ChecklistsService {
        order by l.sort, l.id`,
     );
     return result.rows;
+  }
+
+  async deadlines(client: Pool | PoolClient = this.pool): Promise<Deadlines> {
+    const result = await client.query<{ key: string; value: string }>(
+      'select key, value from settings where key = any($1::text[])',
+      [[SUBMIT_BY, APPROVE_BY, EXEMPT_DAYS]],
+    );
+    const value = (key: string) => result.rows.find((row) => row.key === key)?.value || null;
+    return { submitBy: value(SUBMIT_BY), approveBy: value(APPROVE_BY), exemptDays: parseDays(value(EXEMPT_DAYS)) };
+  }
+
+  /** Admin: the whole config at once; approvals must close after the checklists do. */
+  async saveDeadlines(deadlines: Deadlines): Promise<Deadlines> {
+    const { submitBy, approveBy, exemptDays } = deadlines;
+    if (submitBy && approveBy && approveBy <= submitBy) {
+      const message = 'Approvals must close after the checklists close.';
+      throw new HttpException({ code: ErrorCodes.VALIDATION, message, details: { message: [message] } }, HttpStatus.BAD_REQUEST);
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      const days = [...new Set(exemptDays)].sort((a, b) => a - b).join(',');
+      for (const [key, value] of [[SUBMIT_BY, submitBy], [APPROVE_BY, approveBy], [EXEMPT_DAYS, days]] as const) {
+        await client.query(
+          `insert into settings (key, value) values ($1, $2)
+           on conflict (key) do update set value = excluded.value`,
+          [key, value ?? ''],
+        );
+      }
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return this.deadlines();
   }
 
   createList(name: string, items: string[]): Promise<Checklist[]> {
