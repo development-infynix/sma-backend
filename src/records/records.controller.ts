@@ -1,6 +1,6 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import type { Actor } from '../auth/actor.js';
-import { TickDto, TickManyDto } from '../checklists/checklist.dto.js';
+import { SubmitListDto, TickDto, TickManyDto } from '../checklists/checklist.dto.js';
 import { CurrentActor } from '../common/actor.decorator.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
@@ -16,7 +16,14 @@ export class RecordsController {
 
   @Get()
   list(@CurrentActor() actor: Actor, @Query() query: ListDaysDto) {
-    return this.records.listDays(actor, query.salonIds?.split(','), query.from, query.to, query.month);
+    const salonIds = query.salonIds?.split(',');
+    if (query.limit !== undefined || query.before !== undefined) {
+      if (query.from || query.to || query.month) {
+        throw new BadRequestException('Use limit and before, or from, to and month, not both.');
+      }
+      return this.records.pageDays(actor, salonIds, query.limit ?? 100, query.before);
+    }
+    return this.records.listDays(actor, salonIds, query.from, query.to, query.month);
   }
 
   @Get(':salonId/:date')
@@ -45,9 +52,16 @@ export class RecordsController {
     return this.records.tick(actor, salonId, date, itemId, input.checked);
   }
 
-  @Post(':salonId/:date/submit')
+  /** Each list is submitted on its own; the last one submits the day. */
+  @Post(':salonId/:date/lists/:listId/submit')
   @HttpCode(HttpStatus.OK)
-  submit(@CurrentActor() actor: Actor, @Param('salonId') salonId: string, @Param('date') date: string) {
-    return this.records.submit(actor, salonId, date);
+  submitList(
+    @CurrentActor() actor: Actor,
+    @Param('salonId') salonId: string,
+    @Param('date') date: string,
+    @Param('listId') listId: string,
+    @Body() input: SubmitListDto,
+  ) {
+    return this.records.submitList(actor, salonId, date, listId, input.items);
   }
 }

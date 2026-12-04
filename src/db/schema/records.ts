@@ -30,6 +30,19 @@ export const records = pgTable(
   ],
 );
 
+/** A list of a day that its manager submitted; it can no longer change. The day is submitted
+ * once every one of its lists is. */
+export const recordListSubmissions = pgTable(
+  'record_list_submissions',
+  {
+    recordId: text('record_id').notNull().references(() => records.id, { onDelete: 'cascade' }),
+    listId: text('list_id').notNull(),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
+    submittedBy: text('submitted_by').notNull().references(() => users.id),
+  },
+  (table) => [primaryKey({ columns: [table.recordId, table.listId] })],
+);
+
 /** The day's items as they were when it started; `item_id` points at the original row. */
 export const recordItems = pgTable(
   'record_items',

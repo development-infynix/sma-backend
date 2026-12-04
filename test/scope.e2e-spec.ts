@@ -36,7 +36,7 @@ const protectedRoutes: Array<['GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', strin
   ['GET', '/records/s1/2026-12-01'],
   ['PATCH', '/records/s1/2026-12-01/items'],
   ['PATCH', '/records/s1/2026-12-01/items/uniform-1'],
-  ['POST', '/records/s1/2026-12-01/submit'],
+  ['POST', '/records/s1/2026-12-01/lists/uniform/submit'],
   ['GET', '/permissions'],
   ['PUT', '/permissions/staff'],
   ['POST', '/auth/password'],

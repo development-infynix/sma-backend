@@ -21,7 +21,14 @@ export type DaySummary = {
   total: number;
 };
 
-export type DayList = { id: string; name: string; items: Array<{ id: string; text: string; checked: boolean }> };
+export type DayList = {
+  id: string;
+  name: string;
+  /** When its manager submitted this list; it is then locked. */
+  submittedAt: string | null;
+  submittedByName: string | null;
+  items: Array<{ id: string; text: string; checked: boolean }>;
+};
 export type Day = DaySummary & { submittedByName: string | null; lists: DayList[] };
 
 type DayRow = {
@@ -110,6 +117,37 @@ export class RecordsService {
     }));
   }
 
+  /**
+   * One page of salon days, newest first: as many whole days as fit in about `limit` cards for
+   * the salons shown (at least one day, at most MAX_RANGE_DAYS). `nextBefore` is the oldest day
+   * shown, to ask for the page before it, or null once the salons' first day is reached.
+   */
+  async pageDays(
+    actor: Actor,
+    chosen: string[] | undefined,
+    limit: number,
+    before?: string,
+  ): Promise<{ items: DaySummary[]; nextBefore: string | null }> {
+    const today = todayInKolkata();
+    if (before && !isDate(before)) throw this.invalid('Use a real date (YYYY-MM-DD).');
+    if (before && before > addDays(today, 1)) throw this.future();
+    for (const id of chosen ?? []) assertSalonAccess(actor, id);
+    const salonIds = chosen ? [...new Set(chosen)] : actor.salonIds;
+    const first = await this.pool.query<{ first: string | null }>(
+      `select min((created_at at time zone 'Asia/Kolkata')::date)::text as first
+       from salons where id = any($1::text[])`,
+      [salonIds],
+    );
+    const firstDay = first.rows[0]?.first ?? null;
+    const end = before ? addDays(before, -1) : today;
+    if (!firstDay || end < firstDay) return { items: [], nextBefore: null };
+    const days = Math.min(MAX_RANGE_DAYS, Math.max(1, Math.floor(limit / Math.max(salonIds.length, 1))));
+    const proposed = addDays(end, 1 - days);
+    const start = proposed > firstDay ? proposed : firstDay;
+    const items = await this.listDays(actor, salonIds, start, end);
+    return { items, nextBefore: start > firstDay ? start : null };
+  }
+
   async getDay(actor: Actor, salonId: string, date: string): Promise<Day> {
     this.checkDate(date);
     assertSalonAccess(actor, salonId);
@@ -123,6 +161,7 @@ export class RecordsService {
       await this.startDay(client, actor, salonId, date);
       const record = await this.lockDay(client, salonId, date);
       if (record.status === 'submitted') throw this.locked("Today's checklist is already submitted.");
+      await this.assertListsOpen(client, record.id, [itemId]);
       const updated = await client.query(
         'update record_items set checked = $3 where record_id = $1 and item_id = $2',
         [record.id, itemId, checked],
@@ -144,6 +183,7 @@ export class RecordsService {
       await this.startDay(client, actor, salonId, date);
       const record = await this.lockDay(client, salonId, date);
       if (record.status === 'submitted') throw this.locked("Today's checklist is already submitted.");
+      await this.assertListsOpen(client, record.id, items.map((item) => item.id));
       const updated = await client.query(
         `update record_items r set checked = x.checked
          from unnest($2::text[], $3::boolean[]) as x(item_id, checked)
@@ -160,35 +200,89 @@ export class RecordsService {
     });
   }
 
-  /** Submitting needs every item ticked and locks the day. */
-  async submit(actor: Actor, salonId: string, date: string): Promise<Day> {
+  /**
+   * Submits one list: its ticks (if sent) are saved first, then every item of it must be ticked.
+   * The list is then locked; when it is the day's last open list, the day is submitted too.
+   */
+  async submitList(
+    actor: Actor,
+    salonId: string,
+    date: string,
+    listId: string,
+    items: Array<{ id: string; checked: boolean }> = [],
+  ): Promise<Day> {
     this.checkFiller(actor, salonId, date);
     return this.inTransaction(async (client) => {
       await this.startDay(client, actor, salonId, date);
       const record = await this.lockDay(client, salonId, date);
       if (record.status === 'submitted') throw this.locked("Today's checklist is already submitted.");
-      const left = await client.query<{ missing: number; total: number }>(
-        `select count(*) filter (where not checked)::int as missing, count(*)::int as total
-         from record_items where record_id = $1`,
-        [record.id],
+      const list = await client.query<{ missing: number; total: number; submitted: boolean }>(
+        `select count(*) filter (where not checked)::int as missing, count(*)::int as total,
+                exists (select 1 from record_list_submissions where record_id = $1 and list_id = $2) as submitted
+         from record_items where record_id = $1 and list_id = $2`,
+        [record.id, listId],
       );
-      const { missing, total } = left.rows[0]!;
-      if (missing > 0 || total === 0) {
+      if (list.rows[0]!.total === 0) {
         throw new HttpException(
-          {
-            code: ErrorCodes.CHECKLIST_INCOMPLETE,
-            message: total === 0 ? 'There is nothing to tick yet.' : `Tick every item first (${missing} left).`,
-            details: { missing },
-          },
+          { code: ErrorCodes.NOT_FOUND, message: "That list is not on today's checklist. Reload to see the current one." },
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      if (list.rows[0]!.submitted) throw this.locked('This list is already submitted.');
+      if (items.length > 0) {
+        const saved = await client.query(
+          `update record_items r set checked = x.checked
+           from unnest($3::text[], $4::boolean[]) as x(item_id, checked)
+           where r.record_id = $1 and r.list_id = $2 and r.item_id = x.item_id`,
+          [record.id, listId, items.map((item) => item.id), items.map((item) => item.checked)],
+        );
+        if (saved.rowCount !== items.length) {
+          throw new HttpException(
+            { code: ErrorCodes.NOT_FOUND, message: 'Some items are not on this list. Reload to see the current one.' },
+            HttpStatus.NOT_FOUND,
+          );
+        }
+      }
+      const left = await client.query<{ missing: number }>(
+        'select count(*) filter (where not checked)::int as missing from record_items where record_id = $1 and list_id = $2',
+        [record.id, listId],
+      );
+      const { missing } = left.rows[0]!;
+      if (missing > 0) {
+        throw new HttpException(
+          { code: ErrorCodes.CHECKLIST_INCOMPLETE, message: `Tick every item first (${missing} left).`, details: { missing } },
           HttpStatus.CONFLICT,
         );
       }
       await client.query(
-        "update records set status = 'submitted', submitted_at = now(), submitted_by = $2 where id = $1",
+        'insert into record_list_submissions (record_id, list_id, submitted_by) values ($1, $2, $3)',
+        [record.id, listId, actor.id],
+      );
+      // The last list submits the day.
+      await client.query(
+        `update records set status = 'submitted', submitted_at = now(), submitted_by = $2
+         where id = $1
+           and not exists (
+             select 1 from (select distinct list_id from record_items where record_id = $1) l
+             where not exists (
+               select 1 from record_list_submissions s where s.record_id = $1 and s.list_id = l.list_id
+             )
+           )`,
         [record.id, actor.id],
       );
       return this.readDay(client, salonId, date);
     });
+  }
+
+  /** Items of a submitted list cannot change. */
+  private async assertListsOpen(client: PoolClient, recordId: string, itemIds: string[]): Promise<void> {
+    const closed = await client.query(
+      `select 1 from record_items i
+       join record_list_submissions s on s.record_id = i.record_id and s.list_id = i.list_id
+       where i.record_id = $1 and i.item_id = any($2::text[]) limit 1`,
+      [recordId, itemIds],
+    );
+    if (closed.rowCount) throw this.locked('That list is already submitted.');
   }
 
   /** Makes today's record with a copy of the current items, once (BR-05, BR-16). */
@@ -226,7 +320,8 @@ export class RecordsService {
       `select s.name as salon_name, r.status, m.name as manager_name, r.submitted_at,
               b.name as submitted_by_name,
               case when r.id is not null then (
-                select json_agg(json_build_object('id', x.list_id, 'name', x.list_name, 'items', x.items)
+                select json_agg(json_build_object('id', x.list_id, 'name', x.list_name, 'items', x.items,
+                                                  'submittedAt', ls.submitted_at, 'submittedByName', lb.name)
                                 order by x.list_sort, x.list_id)
                 from (
                   select list_id, list_name, list_sort,
@@ -235,8 +330,11 @@ export class RecordsService {
                   from record_items where record_id = r.id
                   group by list_id, list_name, list_sort
                 ) x
+                left join record_list_submissions ls on ls.record_id = r.id and ls.list_id = x.list_id
+                left join users lb on lb.id = ls.submitted_by
               ) when $2::date = $3::date then (
-                select json_agg(json_build_object('id', l.id, 'name', l.name, 'items', (
+                select json_agg(json_build_object('id', l.id, 'name', l.name, 'submittedAt', null,
+                                                  'submittedByName', null, 'items', (
                          select coalesce(json_agg(json_build_object('id', i.id, 'text', i.text, 'checked', false)
                                                   order by i.sort, i.id), '[]')
                          from list_items i where i.list_id = l.id

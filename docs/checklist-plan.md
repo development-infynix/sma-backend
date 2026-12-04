@@ -1,6 +1,6 @@
 # Checklist plan
 
-Status: **built 2026-12-03** (migration `0009_plain_checklist`, applied to the `.env` database). Tests: `backend/test/checklists.e2e-spec.ts` (15), `frontend/src/modules/checklists/checklists.spec.tsx` (7), `backend/src/common/dates.spec.ts` (3).
+Status: **built 2026-12-03; each list submitted on its own since 2026-12-04 (migration `0010_list_submissions`)** (migration `0009_plain_checklist`, applied to the `.env` database). Tests: `backend/test/checklists.e2e-spec.ts` (15), `frontend/src/modules/checklists/checklists.spec.tsx` (7), `backend/src/common/dates.spec.ts` (3).
 Calendar, tasks and requests are planned separately, later (client, 2026-12-03).
 
 ## Context

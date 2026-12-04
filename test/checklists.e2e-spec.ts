@@ -8,7 +8,7 @@ type Day = {
   total: number;
   managerName: string | null;
   submittedByName: string | null;
-  lists: Array<{ id: string; name: string; items: Array<{ id: string; text: string; checked: boolean }> }>;
+  lists: Array<{ id: string; name: string; submittedAt: string | null; submittedByName: string | null; items: Array<{ id: string; text: string; checked: boolean }> }>;
 };
 type Lists = Array<{ id: string; name: string; items: Array<{ id: string; text: string }> }>;
 
@@ -42,7 +42,18 @@ const send = (method: 'post' | 'patch' | 'put' | 'delete', path: string, cookie:
   ctx.http()[method](API + path).set('Origin', ORIGIN).set('Cookie', cookie).send(body);
 const tick = (item: string, checked = true, cookie = anjali, salon = 's1', date = today) =>
   send('patch', `/records/${salon}/${date}/items/${item}`, cookie, { checked });
-const submit = (cookie = anjali, salon = 's1', date = today) => send('post', `/records/${salon}/${date}/submit`, cookie);
+const submitList = (list: string, items: unknown[] = [], cookie = anjali, salon = 's1', date = today) =>
+  send('post', `/records/${salon}/${date}/lists/${list}/submit`, cookie, { items });
+/** Submits every list of the day, one by one (the last returns the submitted day). */
+const submit = async (cookie = anjali, salon = 's1', date = today) => {
+  const lists = (await get(`/records/${salon}/${date}`, cookie)).body.data?.lists as Array<{ id: string }> | undefined;
+  let last = await submitList(lists?.[0]?.id ?? 'uniform', [], cookie, salon, date);
+  for (const list of (lists ?? []).slice(1)) {
+    if (last.status !== 200) return last;
+    last = await submitList(list.id, [], cookie, salon, date);
+  }
+  return last;
+};
 const day = async (cookie = anjali, salon = 's1', date = today) => (await get(`/records/${salon}/${date}`, cookie).expect(200)).body.data as Day;
 const itemIds = async () => (await day()).lists.flatMap((list) => list.items.map((item) => item.id));
 const lists = async () => (await get('/checklists', admin).expect(200)).body.data as Lists;
@@ -64,14 +75,28 @@ describe('the salon day', () => {
     expect((await day()).done).toBe(0);
 
     for (const id of ids.slice(0, 21)) await tick(id).expect(200);
-    const early = await submit().expect(409);
+    const lists = (await day()).lists;
+    const last = lists.at(-1)!;
+    const early = await submitList(last.id).expect(409);
     expect(early.body.error).toMatchObject({ code: 'CHECKLIST_INCOMPLETE', details: { missing: 1 } });
 
-    await tick(ids[21]!).expect(200);
-    const done = (await submit().expect(200)).body.data as Day;
+    // Each list on its own: the first one locks only itself.
+    const one = (await submitList(lists[0]!.id).expect(200)).body.data as Day;
+    expect(one.status).toBe('in_progress');
+    expect(one.lists[0]).toMatchObject({ submittedByName: 'Anjali Krishnan' });
+    expect(one.lists[1]!.submittedAt).toBeNull();
+    expect((await tick(ids[0]!, false).expect(409)).body.error.code).toBe('RECORD_LOCKED');
+    expect((await submitList(lists[0]!.id).expect(409)).body.error.code).toBe('RECORD_LOCKED');
+    await tick(ids[6]!, false).expect(200);
+    await tick(ids[6]!).expect(200);
+
+    for (const list of lists.slice(1, -1)) await submitList(list.id).expect(200);
+    // The last list, its final tick sent with the submit: the day is submitted.
+    const done = (await submitList(last.id, [{ id: ids[21], checked: true }]).expect(200)).body.data as Day;
     expect(done).toMatchObject({ status: 'submitted', done: 22, total: 22, submittedByName: 'Anjali Krishnan' });
     expect((await tick(ids[0]!, false).expect(409)).body.error.code).toBe('RECORD_LOCKED');
-    expect((await submit().expect(409)).body.error.code).toBe('RECORD_LOCKED');
+    expect((await submit()).body.error.code).toBe('RECORD_LOCKED');
+    await submitList('nope').expect(409);
   });
 
   it('saves several ticks together, all or none', async () => {
@@ -86,8 +111,13 @@ describe('the salon day', () => {
     await many([{ id: ids[0], checked: 'yes' }]).expect(400);
     await many([{ id: ids[0], checked: true }], rahul).expect(403);
     await many(ids.map((id) => ({ id, checked: true }))).expect(200);
-    await submit().expect(200);
+    await submitList('uniform').expect(200);
     expect((await many([{ id: ids[0], checked: false }]).expect(409)).body.error.code).toBe('RECORD_LOCKED');
+    await many([{ id: ids[6], checked: false }]).expect(200);
+    await submitList('huddle', [{ id: 'uniform-1', checked: true }]).expect(404);
+    await submitList('huddle', [{ id: 'nope', checked: true }]).expect(404);
+    await submitList('nobody').expect(404);
+    await submitList('huddle', [{ id: ids[6], checked: 'x' }]).expect(400);
   });
 
   it('keeps the items a day started with when the lists change', async () => {
@@ -117,7 +147,7 @@ describe('the salon day', () => {
     const [first] = await itemIds();
     for (const cookie of [admin, rahul]) {
       expect((await tick(first!, true, cookie).expect(403)).body.error.code).toBe('FORBIDDEN');
-      await submit(cookie).expect(403);
+      expect((await submit(cookie)).status).toBe(403);
     }
     expect((await tick(first!, true, fathima).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
     expect((await tick(first!, true, anjali, 's1', yesterday).expect(409)).body.error.code).toBe('RECORD_LOCKED');
@@ -155,7 +185,7 @@ describe('days list', () => {
   it('shows each salon in scope per day: submitted, in progress, missed', async () => {
     const ids = await itemIds();
     for (const id of ids) await tick(id).expect(200);
-    await submit().expect(200);
+    expect((await submit()).status).toBe(200);
     await tick(ids[0]!, true, fathima, 's2').expect(200);
     await ctx.db.query(
       `insert into records (id, salon_id, date, manager_id) values ('old', 's1', $1, 'm1')`,
@@ -202,6 +232,36 @@ describe('days list', () => {
     await get(`/records?month=${month}&from=${previous}`, admin).expect(400);
     await get('/records?month=2026-13', admin).expect(400);
     await get('/records?month=2026-1', admin).expect(400);
+  });
+
+  it('pages about 100 cards at a time, newest first, back to the salons\' first day', async () => {
+    type Page = { items: Array<{ salonId: string; date: string }>; nextBefore: string | null };
+    const page = async (query: string, cookie = admin) => (await get(`/records?${query}`, cookie).expect(200)).body.data as Page;
+    // 5 salons: 20 days a page; the salons are 60 days old (set in beforeEach).
+    const one = await page('limit=100');
+    expect(one.items).toHaveLength(100);
+    expect(one.items[0]!.date).toBe(today);
+    expect(one.nextBefore).toBe(addDays(today, -19));
+    const two = await page(`limit=100&before=${one.nextBefore}`);
+    expect(two.items[0]!.date).toBe(addDays(today, -20));
+    expect(new Set([...one.items, ...two.items].map((row) => `${row.salonId}${row.date}`)).size).toBe(200);
+
+    // One salon: 92 days at most, then the first day ends it.
+    const own = await page('limit=100', anjali);
+    expect(own.items).toHaveLength(61);
+    expect(own.nextBefore).toBeNull();
+    const cluster = await page('limit=100&salonIds=s1,s2', rahul);
+    expect(cluster.items).toHaveLength(100);
+    const rest = await page(`limit=100&salonIds=s1,s2&before=${cluster.nextBefore}`, rahul);
+    expect(rest.items).toHaveLength(22);
+    expect(rest.nextBefore).toBeNull();
+    expect((await page(`limit=100&before=${addDays(today, -61)}`)).items).toEqual([]);
+
+    await get('/records?limit=100&month=2026-12', admin).expect(400);
+    await get('/records?limit=0', admin).expect(400);
+    await get('/records?limit=201', admin).expect(400);
+    await get('/records?limit=100&before=x', admin).expect(400);
+    await get('/records?limit=100&salonIds=s4', rahul).expect(403);
   });
 
   it('a salon has no days before it was created', async () => {

@@ -1,4 +1,5 @@
-import { IsOptional, Matches } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsInt, IsOptional, Matches, Max, Min } from 'class-validator';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -21,4 +22,19 @@ export class ListDaysDto {
   @IsOptional()
   @Matches(DATE, { message: 'to must be a date (YYYY-MM-DD).' })
   to?: string;
+
+  /**
+   * Paging: about this many cards (salon days) per page, the newest first. The page holds as
+   * many whole days as fit; `before` (the last page's `nextBefore`) continues it.
+   */
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+
+  @IsOptional()
+  @Matches(DATE, { message: 'before must be a date (YYYY-MM-DD).' })
+  before?: string;
 }

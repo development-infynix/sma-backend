@@ -66,6 +66,16 @@ export class TickItemDto {
   checked!: boolean;
 }
 
+/** POST /records/:salonId/:date/lists/:listId/submit: the list's ticks, saved before submitting. */
+export class SubmitListDto {
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ArrayUnique((item: TickItemDto) => item.id, { message: 'Each item can be sent once.' })
+  @ValidateNested({ each: true })
+  @Type(() => TickItemDto)
+  items: TickItemDto[] = [];
+}
+
 /** PATCH /records/:salonId/:date/items: several ticks saved together (one list's Save). */
 export class TickManyDto {
   @IsArray()
