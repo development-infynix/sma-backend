@@ -29,6 +29,36 @@ export function parseDays(value: string | null | undefined): number[] {
   return (value ?? '').split(',').filter(Boolean).map(Number).filter((day) => day >= 0 && day <= 6).sort((a, b) => a - b);
 }
 
+/** The latest days off (the ones from tomorrow): what the checklist Config tab and Reports settings edit. */
+export async function latestDaysOff(client: Pool | PoolClient): Promise<number[]> {
+  const off = await client.query<{ days: string }>('select days from checklist_days_off order by from_date desc limit 1');
+  return parseDays(off.rows[0]?.days);
+}
+
+/**
+ * Days off are dated and shared by checklists and reports (reports-plan.md D12): a change starts
+ * tomorrow, so today and past days keep the days off they had. Call inside a transaction.
+ */
+export async function writeDaysOff(client: PoolClient, exemptDays: number[]): Promise<void> {
+  const days = [...new Set(exemptDays)].sort((a, b) => a - b).join(',');
+  const latest = await client.query<{ days: string }>('select days from checklist_days_off order by from_date desc limit 1');
+  if ((latest.rows[0]?.days ?? '') === days) return;
+  await client.query(
+    `insert into checklist_days_off (from_date, days) values ($1, $2)
+     on conflict (from_date) do update set days = excluded.days`,
+    [addDays(todayInKolkata(), 1), days],
+  );
+}
+
+/** Whether a date is a day off, by the days off in force on it. */
+export async function isDayOff(client: Pool | PoolClient, date: string): Promise<boolean> {
+  const result = await client.query<{ days: string }>(
+    'select days from checklist_days_off where from_date <= $1 order by from_date desc limit 1',
+    [date],
+  );
+  return parseDays(result.rows[0]?.days).includes(new Date(`${date}T00:00:00Z`).getUTCDay());
+}
+
 /**
  * The salon day's checklists (lists of kind `day`). Admin edits them; edits apply to days
  * started afterwards, because each day keeps a copy of its items (BR-16). Every list keeps at
@@ -58,12 +88,10 @@ export class ChecklistsService {
       [[SUBMIT_BY, APPROVE_BY, ADMIN_APPROVAL]],
     );
     const value = (key: string) => result.rows.find((row) => row.key === key)?.value || null;
-    // The latest days off: the ones from tomorrow (changes start then), which is what the Config tab edits.
-    const off = await client.query<{ days: string }>('select days from checklist_days_off order by from_date desc limit 1');
     return {
       submitBy: value(SUBMIT_BY),
       approveBy: value(APPROVE_BY),
-      exemptDays: parseDays(off.rows[0]?.days),
+      exemptDays: await latestDaysOff(client),
       adminApproval: value(ADMIN_APPROVAL) !== 'off',
     };
   }
@@ -78,16 +106,7 @@ export class ChecklistsService {
     const client = await this.pool.connect();
     try {
       await client.query('begin');
-      const days = [...new Set(exemptDays)].sort((a, b) => a - b).join(',');
-      // Days off are dated: a change starts tomorrow, so today and the past keep the days off they had.
-      const latest = await client.query<{ days: string }>('select days from checklist_days_off order by from_date desc limit 1');
-      if ((latest.rows[0]?.days ?? '') !== days) {
-        await client.query(
-          `insert into checklist_days_off (from_date, days) values ($1, $2)
-           on conflict (from_date) do update set days = excluded.days`,
-          [addDays(todayInKolkata(), 1), days],
-        );
-      }
+      await writeDaysOff(client, exemptDays);
       // Switching admin approval off: days the cluster manager already approved are final too, so they
       // stay approved if it is switched back on.
       if (adminApproval === false) {

@@ -17,6 +17,7 @@ export const MENUS = [
   'incentives',
   'salons',
   'checklists',
+  'reports',
 ] as const;
 export type Menu = (typeof MENUS)[number];
 

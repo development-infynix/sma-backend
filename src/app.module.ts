@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { AuthModule } from './auth/auth.module.js';
 import { HealthController } from './health/health.controller.js';
@@ -8,13 +8,20 @@ import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { DatabaseModule } from './db/database.module.js';
 import { ChecklistsModule } from './checklists/checklists.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 import { SalonsModule } from './salons/salons.module.js';
 import { SettingsLogModule } from './settings-log/settings-log.module.js';
 import { UsersModule } from './users/users.module.js';
+import { StorageModule } from '@nestjs/storage';
+import { storageOptions } from './storage/storage.options.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, cache: true }),
+    StorageModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => storageOptions(config),
+    }),
     DatabaseModule,
     AuthModule,
     UsersModule,
@@ -22,6 +29,7 @@ import { UsersModule } from './users/users.module.js';
     SettingsLogModule,
     PermissionsModule,
     ChecklistsModule,
+    ReportsModule,
   ],
   controllers: [HealthController],
   providers: [

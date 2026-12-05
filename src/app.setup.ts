@@ -2,6 +2,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
 import { allowedOrigins } from './config/origins.js';
 
 /**
@@ -13,6 +14,12 @@ export async function configureApp(app: NestFastifyApplication): Promise<void> {
   const config = app.get(ConfigService);
 
   await app.register(helmet);
+  await app.register(multipart, {
+    limits: {
+      fileSize: 10 * 1024 * 1024,
+      files: 1,
+    },
+  });
   app.setGlobalPrefix('api/v1');
   app.enableCors({
     origin: allowedOrigins(config.get<string>('CORS_ORIGINS')),
