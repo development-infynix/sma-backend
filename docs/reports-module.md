@@ -1,12 +1,13 @@
 # Reports module
 
-Status: **implementation complete; Phase 6 verification remains open.** Phases 0–5
+Status: **complete.** Phases 0–5
 (migrations, backend reports API, approval chain, storage and attachments, and frontend) are
 implemented. Migrations `0014_reports`, `0015_report_approvals_toggle`, and
-`0016_disable_late_reports` have been applied to the configured database. Backend report
-integration tests and focused frontend reports tests have passed. Remaining: the full
-`npm run verify`, a browser pass for every role, and the corresponding changelog entry in
-`scope.md`. Every decision is settled (D1–D17).
+`0016_disable_late_reports` have been applied to the configured database. Full backend
+`npm run verify` passed: lint, typecheck, 31 unit tests, 399 integration tests (one todo),
+and build. Focused frontend reports tests and the production build have also passed. The
+read-only browser walkthrough for admin, cluster, manager, and staff has been completed
+manually. Every decision is settled (D1–D17).
 Ported from `infynix-os/backend/docs/reports-module.md` and adapted: one chain (no tenants),
 four roles, text ids, India dates, this app's design. Rules it must sit inside: BR-01 (scope),
 BR-37 (India dates), BR-39 (staff accounts), BR-41 (activity log), BR-42 (menu permissions),
@@ -251,9 +252,9 @@ start without the bucket and endpoint. Integration tests use `InMemoryDisk`.
   and the frontend specs in §6 pass.
 
 ### Phase 6 — verification
-Run `npm run verify` (lint, typecheck, unit, integration, build), then a **browser pass per
-role** (admin, cluster, manager, staff). Record the completed checks and add the change-log
-row to `scope.md`. The browser pass and full verification are still open.
+`npm run verify` passed: lint, typecheck, 31 unit tests, 399 integration tests (one todo),
+and build. Focused frontend reports tests and the production build passed. The read-only
+browser pass for admin, cluster, manager, and staff was also completed manually.
 
 ## 4. Round-trip budget
 

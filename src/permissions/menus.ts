@@ -1,6 +1,6 @@
 import type { Role } from '../auth/actor.js';
 
-/** Every sidebar menu the admin can give a role (BR-42), in display order. Settings is admin only. */
+/** Every sidebar menu the admin can give a role (BR-42), in display order. Settings is role-specific. */
 export const MENUS = [
   'dashboard',
   'today',
@@ -15,7 +15,6 @@ export const MENUS = [
   'notices',
   'records',
   'incentives',
-  'salons',
   'checklists',
   'reports',
 ] as const;
@@ -29,7 +28,7 @@ export type MenuRole = (typeof MENU_ROLES)[number];
 export const LOCKED_MENUS: Record<MenuRole, readonly Menu[]> = {
   cluster: [],
   manager: [],
-  staff: ['staff', 'salons', 'checklists'],
+  staff: ['staff', 'checklists'],
 };
 
 export function isMenuRole(value: string): value is MenuRole {

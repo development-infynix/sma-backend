@@ -23,7 +23,7 @@ figures or deep cleaning for now; those can be added later.
 
 ## What it does
 - One **Checklists** menu for admin, cluster managers and salon managers. **Staff:** never, hard block in Permissions
-  (locked off like Staff and Salons & Users).
+  (locked off like the Staff menu).
 - **Salon manager, Today:** a card per list (name, "3 left" / "All ticked, ready to submit" / "Submitted", progress
   bar, "2 of 5 ticked"). A card opens its drawer:
   - **Every tick saves as it is made**, one at a time and in order; a tick that fails goes back with the reason. Tick all

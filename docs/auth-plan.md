@@ -82,7 +82,7 @@ type Actor = {
 
 ## 4. Enforcement — every request
 
-1. **Route policy** — `@Roles('admin','cluster')` on the controller method, and `@Menus('staff','salons')`: the role needs one of these menus (BR-42; admin passes). Both checked by `RolesGuard`.
+1. **Route policy** — `@Roles('admin','cluster')` on the controller method. User management in `/settings` is hard-coded for cluster managers; salon managers need the `staff` menu. `RolesGuard` checks role; the controller checks the manager menu.
 2. **Scope guard** — `assertSalonAccess(actor, salonId)` at the top of the service for any `:salonId` in the path → `403 OUT_OF_SCOPE` (never 404, per BR-01).
 3. **Query narrowing** — every list passes `scopeSalonIds(actor)` into `where salon_id = ANY($1)`.
 
@@ -138,7 +138,7 @@ Notes that matter when implementing:
 
 ## 6. Menu / navigation access
 
-Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-42). The table below is the **default**: admin can turn any menu except Settings on or off per role (`role_menus`), but never Staff or Salons & Users for staff. A menu that is off is not shown, its address redirects to the landing page, and its API answers 403. Of the screens built so far only accounts and the managers' log have an API; each new one must declare `@Menus`.
+Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-42), plus role-specific hard-coded Settings views. Admin can turn the 15 registered permission menus on or off per role (`role_menus`); Settings is not a permission, and Staff / Checklists are locked off for staff. A menu that is off is not shown, its address redirects to the landing page, and its API answers 403.
 
 | Route | Screen | admin | cluster | manager | staff |
 |---|---|---|---|---|---|
@@ -155,10 +155,9 @@ Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-
 | `/deepclean` | Deep cleaning | ✓ queue + schedule | ✓ verification | ✓ fill | – |
 | `/contests` | Contests | ✓ all + create | ✓ verify + cluster | ✓ entries | – |
 | `/incentives` | Incentives + CSV | ✓ | ✓ | – | – |
-| `/salons` | Salons; cluster: Salons & Users | ✓ + allocation | ✓ own salons (view), managers (view), staff | – | – |
-| `/staff` | Staff | – (Settings → Users) | – (`/salons` → Users tab) | ✓ own staff | – |
+| `/settings` | Settings; cluster: Salons & Staffs | ✓ | ✓ scoped users and salons | – | – |
+| `/staff` | Staff | – (Settings → Users) | optional, with Staff menu | ✓ own staff | – |
 | `/checklists` | Checklists: days, and the editor for admin | ✓ + editor | ✓ own salons | ✓ today + past days | – (locked) |
-| `/settings` | Settings | ✓ | – | – | – |
 
 Bottom tabs (mobile): `admin` → Dashboard, Approvals, Sales, Notices, More; `cluster` → Dashboard, Approvals, Sales, Tasks, More; `manager` → Today, Sales, Inbox, Tasks, More; `staff` → Tasks, Inbox.
 

@@ -12,8 +12,8 @@ export class SettingsLogController {
 
   @Get()
   list(@CurrentActor() actor: Actor, @Query() query: ListLogDto) {
-    // Managers open the log from Staff or Salons & Users (BR-42); staff only ever see their own.
-    if (actor.role !== 'staff') assertMenu(actor, 'staff', 'salons');
+    // Cluster managers use the hard-coded Settings view; salon managers need Staff.
+    if (actor.role === 'manager') assertMenu(actor, 'staff');
     return this.log.list(actor, query.before, query.limit ?? 50);
   }
 }
