@@ -1,7 +1,12 @@
-# Reports plan
+# Reports module
 
-Status: **building.** Phase 0 (migration `0014_reports`, applied to the `.env` database), Phase 1 (`src/reports/`: file, read, edit, delete, settings, people), Phase 2 (approval chain), Phase 3 (S3/in-memory storage wiring), Phase 4 (byte-sniffed uploads, signed links, and file cleanup), and Phase 5 (reports route, cards, drawer, form, settings, people and approval UI) are done 2026-12-05. Backend `test/reports.e2e-spec.ts` has 26 passing tests; frontend reports specs pass. Next: Phase 6, verification. Every decision settled (D1–D17).
-Migration `0016_disable_late_reports` adds the default-off late-submission setting; it is committed but has not been applied to the configured database.
+Status: **implementation complete; Phase 6 verification remains open.** Phases 0–5
+(migrations, backend reports API, approval chain, storage and attachments, and frontend) are
+implemented. Migrations `0014_reports`, `0015_report_approvals_toggle`, and
+`0016_disable_late_reports` have been applied to the configured database. Backend report
+integration tests and focused frontend reports tests have passed. Remaining: the full
+`npm run verify`, a browser pass for every role, and the corresponding changelog entry in
+`scope.md`. Every decision is settled (D1–D17).
 Ported from `infynix-os/backend/docs/reports-module.md` and adapted: one chain (no tenants),
 four roles, text ids, India dates, this app's design. Rules it must sit inside: BR-01 (scope),
 BR-37 (India dates), BR-39 (staff accounts), BR-41 (activity log), BR-42 (menu permissions),
@@ -156,10 +161,10 @@ default `false`). Days off: the shared `checklist_days_off`.
 | `POST /reports/:id/approve` | the tier whose turn it is, in scope | 403 out of turn, 409 already approved |
 
 ### 2.7 Frontend
-- Route `/_authed/reports` (`page`, `date`, `userId`, `salonId` in the URL); sidebar entry;
-  `landingRoute` candidate.
+- Route `/_authed/reports`; its loader fetches the first 100 reports and settings. The Reports
+  page fetches later report batches on demand. Sidebar entry; `landingRoute` candidate.
 - **Bar** (on top; only the cards scroll, as Checklists): person filter (admin, cluster,
-  manager),   salon picker (admin, cluster), date button (today, Reset), **New report**
+  manager), salon picker (admin, cluster), date button (all dates or a specific date), **New report**
   (filers; disabled after the due time when late submissions are disabled), settings button
   (admin). Icon-only below 960px, as Checklists.
 - **Cards**: `role-card` on `--surface`, 1–4 columns; date, filed by, works count, submitted
@@ -173,6 +178,9 @@ default `false`). Days off: the shared `checklist_days_off`.
   attachment with a Link / Upload switch, Submit; editing only within the 15 minutes.
 - **Settings drawer (admin)**: the checkpoint progress bar per filing role, the due time, the
   shared days off.
+- **Loading more**: the server returns up to 100 reports per request; **Load more** appends the
+  next batch to the existing list. Changing a date, person, or salon filter starts again at the
+  first batch.
 
 ### 2.8 Not in v1
 Remarks, reject / send back, admin editing or deleting, back-filled reports, per-person
@@ -239,14 +247,13 @@ start without the bucket and endpoint. Integration tests use `InMemoryDisk`.
 - Reuse: `defaultcomponents/toast.tsx`, `alert.tsx`, `loader.tsx`, `date-button.tsx`,
   `empty-state.tsx`; design rules in `frontend/design/design.md`.
 - **Done when:** grid, drawer, new/edit form and the admin's checkpoints work at 360 px and
-  1440 px, the cards area scrolls while the bar and pagination stay put, and the frontend
-  specs in §6 pass.
+  1440 px, the cards area scrolls while the bar stays put, Load more appends up to 100 reports,
+  and the frontend specs in §6 pass.
 
 ### Phase 6 — verification
-`npm run verify` (lint, typecheck, unit, integration, build), then a **browser pass per role**
-(admin, cluster, manager, staff) — the step still open as gap 12 of `settings-module.md`.
-Then rename this file to `reports-module.md` (as `checklist-module.md`), mark it built with the
-migration date and test counts, and add the change-log row to `scope.md`.
+Run `npm run verify` (lint, typecheck, unit, integration, build), then a **browser pass per
+role** (admin, cluster, manager, staff). Record the completed checks and add the change-log
+row to `scope.md`. The browser pass and full verification are still open.
 
 ## 4. Round-trip budget
 
@@ -314,6 +321,5 @@ drawer, empty states, keyboard paths.
 
 ## 8. Definition of done
 
-`npm run verify` green, migrations applied to the `.env` database, every role walked once in
-a browser, this doc renamed to `reports-module.md` and marked built, and
-D11–D17 built as written.
+`npm run verify` green, migrations applied to the configured database, every role walked once
+in a browser, the `scope.md` change-log row added, and D11–D17 built as written.
