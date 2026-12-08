@@ -1,6 +1,6 @@
 # Calendar module
 
-Status: **Phases 0–4 done** (migration `0018_calendar` applied; `calendar` menu replaces `tasks` and `notices`; the backend for tasks, meetings and announcements, with History, the background job and announcement images, 36 integration tests; the Calendar screen with month grid, day list, filters, event drawer, forms and 11 frontend tests). Next: Phase 5, verification (browser walk per role).
+Status: **Phases 0–5 done.** Backend `verify` passed; frontend lint, typecheck, build and the 13 calendar tests passed. The per-role browser walk was skipped at the product owner's request. Not built: followups, calendar notifications.
 **meetings** and **announcements**. Followups are held. Adapted from the ExploreWings calendar plan
 (`explorewings/docs/calendar-module.md`), fitted to one salon chain: four roles plus salon scope,
 India time only, and text ids.
@@ -15,7 +15,7 @@ permissions), one round trip per statement, no query inside a loop.
 |---|---|
 | D1 | One **Calendar** module covers tasks, meetings and announcements: one table, one screen, **one `calendar` menu**. It replaces the placeholder `tasks` and `notices` menus. Staff land on `/calendar`. |
 | D2 | **Followups are held.** They are not in the schema or the API until they are picked up again. |
-| D3 | **Task assignment goes down the chain.** Admin can assign to anyone, a cluster manager to their salons' managers and staff, a salon manager to their salon's staff, and staff only to themselves. Everyone may also assign a task to themselves. One assignee per task. |
+| D3 | **Task assignment goes down the chain.** Admin can assign to anyone except another admin, a cluster manager to their salons' managers and staff, a salon manager to their salon's staff, and staff only to themselves. Everyone may also assign a task to themselves. One assignee per task. |
 | D4 | **Who sees a task:** the creator, the assignee, and everyone above the assignee: the manager of the assignee's salon, that salon's cluster manager, and admin. This is the same rule as Reports D11. |
 | D5 | **Tasks are fully featured:** review with reject, **hold** until a date, **cancel requests**, **extension requests**, and **Failed** when the deadline passes. Every step goes into the task's **History tab**. |
 | D6 | **Failed** is set by a background job when an open task's deadline passes, and logged. The creator (or admin) recovers it with a new deadline, by reassigning it, by approving a pending extension, or by cancelling it. |
@@ -39,21 +39,23 @@ permissions), one round trip per statement, no query inside a loop.
 | Type | When it shows on the grid | Status stored | Shown as |
 |---|---|---|---|
 | `task` | The deadline day | §2.3 | The status; `Assigned (n+1)` after a reject; `Extension requested` while one is pending |
-| `meeting` | Its start day (one slot) | `scheduled`, `cancelled` | `Upcoming` / `Live` / `Ended` / `Cancelled`, worked out when read |
+| `meeting` | Every India day it covers (one, unless it runs past midnight) | `scheduled`, `cancelled` | `Upcoming` / `Live` / `Ended` / `Cancelled`, worked out when read |
 | `announcement` | Every India day from start to end | `scheduled`, `cancelled` | Same as meetings |
 
 ### 2.2 Who does what
 | | Admin | Cluster manager | Salon manager | Staff |
 |---|---|---|---|---|
 | Use Calendar | always | `calendar` menu | `calendar` menu | `calendar` menu |
-| Assign a task to | anyone, or self | own salons' managers and staff, or self | own salon's staff, or self | self |
+| Assign a task to | anyone but another admin, or self | own salons' managers and staff, or self | own salon's staff, or self | self |
 | See tasks | all | own, and those of people below in their salons | own, and those of their salon's staff | own |
 | Create a meeting | yes | yes | yes | no |
 | Post an announcement | all salons or chosen ones | own salons | own salon | no |
 | Act on a task | as creator on any task (**S**) | as creator or assignee | as creator or assignee | as assignee (or creator of their own) |
 
-Access is `@Roles(...)` + `@Menus('calendar')` in `RolesGuard`. The finer rules live in one
-`calendar.policy.ts` (visibility, assignment scope and `permissions`), used by every endpoint.
+Access is `@Roles(...)` + `@Menus('calendar')` in `RolesGuard`. The finer rules are SQL fragments
+in `calendar.service.ts`, shared by every endpoint: `VISIBLE` (visibility), `ASSIGNABLE` (D3),
+`INVITABLE` (meeting members) and `TASK_SALON` (D13); `toEvent()` works out `permissions` from the
+transition rules in `task-transitions.ts`.
 
 ### 2.3 Tasks
 
@@ -141,7 +143,7 @@ hold, a cancelled task ends on the cancel. The log is written in the same statem
   deleted. Cancelling keeps it on the grid, marked Cancelled.
 
 ### 2.6 Announcements
-- Fields: title, description, `startDate`, `endDate` (India dates, 1–31 days), optional image,
+- Fields: title, description (required for an announcement), `startDate`, `endDate` (India dates, 1–31 days), optional image,
   and the audience (`all`, admin only, or a list of salon ids within the poster's scope).
 - `all` means every salon, now and in future. A salon list is kept as it was set (a snapshot).
 - **Who sees it:** admin, the poster, everyone whose salon is in the audience, and the cluster
@@ -183,7 +185,9 @@ calendar_events(
   updated_at timestamptz not null default now(),
   check (/* status per type */),
   check (/* task: assignee + priority set; meeting: location set; announcement: audience set */),
-  check (/* on_hold ⇔ hold_until set; cancel_requested ⇔ previous_status set */)
+  check (/* on_hold ⇔ hold_until set; cancel_requested ⇔ previous_status set */),
+  check (/* extension_until and extension_reason set together */),
+  check (/* image_key, image_name and image_content_type set together */)
 )
 calendar_meeting_members(event_id text references calendar_events(id) on delete cascade,
                          user_id text references users(id) on delete cascade,
@@ -203,7 +207,7 @@ a partial index `(ends_at) where status in ('assigned','in_progress')` for the j
 ### 2.8 API (`/api/v1/calendar`)
 | Route | Who | Notes |
 |---|---|---|
-| `GET /calendar?from&to&type&status&assigneeId&mine` | all, narrowed | `from`/`to` are India dates, at most 62 days apart; no paging; capped at 2000 rows with `truncated: true`. Visibility is ANDed with every filter. |
+| `GET /calendar?from&to&type&status&assigneeId&mine` | all, narrowed | `from`/`to` are India dates, covering at most 62 days counting both ends (61 apart); no paging; capped at 2000 rows with `truncated: true`. Visibility is ANDed with every filter. |
 | `GET /calendar/:id` | in scope | 404 for an event the caller cannot see |
 | `GET /calendar/:id/history?page` | in scope | 20 per page, newest first, plus `hasMore` |
 | `GET /calendar/people?q&purpose=task\|meeting&selected` | creators | Assignee or member picker, searched on the server; `selected` first |
@@ -219,26 +223,35 @@ Errors: 400 validation / `INVALID_TRANSITION`; 403 visible but not allowed; 404 
 invisible; 409 the status changed.
 
 ### 2.9 Frontend
-- Route `/_authed/calendar`. Its loader fetches the current month.
-- **Desktop (≥960px):** a day panel on the left (the selected day's events, newest change first,
-  plus **New** with a menu for Task, Meeting and Announcement, showing only what the role may
-  create) and the month grid on the right, with a dot per type and multi-day announcement bars.
-  **Mobile:** the month on top; tapping a day opens the day drawer.
-- Filters: type, status, **Mine** (assigned to me or created by me), and a person filter (admin,
-  cluster, manager).
-- **Event drawer:** **Details** and **History** tabs. Action buttons come only from
-  `permissions.actions`. An action with fields opens a small form inline: the reject note, the
-  hold date and reason, the cancel reason, the extension date and reason.
-- **New/edit drawer:** one form per type. Task: title, description, assignee (picker scoped by D3),
-  deadline, priority. Meeting: title, start, duration, location, members. Announcement: title,
-  description, date range, audience, image.
-- As built (v1), after the explorewings calendar: **Schedule** on the left (the chosen day's
-  cards, latest change first, with Refresh and **New**) and the month on the right (a full-height
-  bordered grid, one dot per type, and a date switcher: the date goes to today, arrows change
-  month). Both stop at 85dvh. Picking a date is the only filter: no type, status, Mine or person
-  filters. On a phone the month fills the screen and tapping a day opens the schedule in a drawer.
-- Every drawer closes on Escape. Reuse `toast`, `alert`, `loader`, `date-button` and `empty-state`;
-  design rules are in `frontend/design/design.md`.
+As built (v1), after the explorewings calendar. Files: `src/api/calendar.ts` and
+`src/modules/calendar/`: `calendar-page.tsx` (page, month grid, schedule lane, New menu),
+`event-drawer.tsx` (details, status change, History, footer), `event-form.tsx` (one form, all
+three types, plus the image field), `people-picker.tsx` and `labels.ts`.
+- Route `/_authed/calendar`. Its loader fetches the current month; a month change or Refresh
+  loads that month again (one request).
+- **Desktop (≥960px):** **Schedule** on the left (the chosen day's cards, latest change first,
+  with Refresh and **New**; New offers only what the role may create) and the month on the right
+  (a full-height bordered grid with one dot per type on every day an event covers, and a date
+  switcher: the date, as "Tue, 8 Dec 2026", goes to today; the arrows change month). Both stop at
+  85dvh. **Phone:** the month at its natural height (52px rows); tapping any day, the chosen one
+  included, opens that day's schedule in a drawer.
+- **No filters:** picking a date is the only one. No type, status, Mine or person filters, and no
+  multi-day announcement bars (dots instead). The API still takes `type`, `status`,
+  `assigneeId` and `mine`.
+- **Event drawer:** **Details** and **History** tabs. Status changes come only from
+  `permissions.actions`, picked from an **Action** dropdown (the app's ui-sdk Select) in an
+  "Update status" card; picking one shows its fields (reject note, hold date and reason, cancel
+  reason, extension date and reason, new assignee) and a confirm button, and nothing changes until
+  it is pressed. **Edit** and **Delete** sit in a footer fixed to the foot of the drawer. A 409
+  shows the event as it now stands.
+- **New/edit form:** task: title, description, assignee (picker scoped by D3), deadline,
+  priority. Meeting: title, description, start, duration, location, members. Announcement: title,
+  message (required), date range, salons (a folding list; a new announcement starts with every
+  salon the poster may reach: "All salons" for admin), and an image (a drop zone, then a preview
+  with Replace and Remove).
+- Every drawer closes on Escape. Reuses `toast`, `alert`, `loader` and `empty-state`; dates are
+  picked with native date and datetime inputs (India time) and the ui-sdk Calendar for the month.
+  Design rules are in `frontend/design/design.md`.
 
 ### 2.10 Not in v1
 Followups (D2), notifications (D11, the next module), comments and attachments on tasks, recurring
@@ -263,8 +276,8 @@ Each phase ends green on `npm run verify`.
   a staff login lands on `/calendar`.
 
 ### Phase 1: tasks
-- `src/calendar/`: `calendar.controller.ts`, `calendar.service.ts`, `calendar.policy.ts`,
-  `task-transitions.ts`, `calendar.dto.ts`, `calendar.module.ts`.
+- `src/calendar/`: `calendar.controller.ts`, `calendar.service.ts` (with the scope fragments),
+  `task-transitions.ts`, `settle.ts`, `calendar.dto.ts`, `calendar.module.ts`.
 - Visibility as one SQL fragment; list, get, create, edit, actions (the full §2.3 matrix),
   delete, people, history; the log written in the same statement as each change.
 - **Done when:** the §5 task and history blocks pass.
@@ -280,9 +293,7 @@ Each phase ends green on `npm run verify`.
 - **Done when:** the §5 meeting and announcement blocks pass.
 
 ### Phase 4: frontend
-- `src/api/calendar.ts`, `src/modules/calendar/`: `calendar-page.tsx`, `month-grid.tsx`,
-  `day-panel.tsx`, `event-drawer.tsx`, `event-history.tsx`, `task-actions.tsx`,
-  `task-form.tsx`, `meeting-form.tsx`, `announcement-form.tsx`, `people-picker.tsx`.
+- `src/api/calendar.ts`, `src/modules/calendar/`: the five files listed in §2.9.
 - **Done when:** month navigation, day select, each form, every task action from `permissions`,
   and History work at 360px and 1440px; the frontend specs in §5 pass.
 
@@ -291,12 +302,13 @@ Full `npm run verify`, frontend tests and build, a browser walk for each role, a
 change-log row.
 
 ## 4. Round-trip budget
-At most 4 statements per request after the session guard. No query inside a loop. Storage calls
-stay outside the transaction.
+At most 4 statements per request after the session guard, except where the table says otherwise.
+No query inside a loop. The counts are SQL statements, not storage calls: storage calls stay
+outside the transaction and are listed separately.
 
 | Endpoint | Statements |
 |---|---|
-| `GET /calendar` | events in range, with members and permission inputs as JSON (1) |
+| `GET /calendar` | events in range, with members and permission inputs as JSON (1), plus one storage call per announcement with an image, to sign its link (no SQL) |
 | `GET /calendar/:id/history` | one page + `hasMore` (1) |
 | `POST /calendar` (task) | one statement: assignee check, insert and log in CTEs (1) |
 | `POST /calendar/:id/actions`, `PATCH /calendar/:id` | begin, settle this task (an ended hold or a passed deadline, + log), lock-select, update (+ log in a CTE), commit (5; reassign adds the assignee lookup) |
