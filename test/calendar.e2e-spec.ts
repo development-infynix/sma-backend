@@ -672,6 +672,17 @@ describe('notices (announcements without dates)', () => {
     await send('delete', `/calendar/${n.id}`, rahul).expect(200);
   });
 
+  it('deleting a revoked notice deletes its image from storage', async () => {
+    const image = (await upload(anjali, 'apron.png', PNG).expect(201)).body.data as { key: string };
+    const n = (await notice(anjali, { imageKey: image.key }).expect(201)).body.data as Event;
+    expect(n.image).toMatchObject({ name: 'apron.png' });
+    expect(disk().keys()).toContain(image.key);
+    await send('post', `/calendar/${n.id}/actions`, anjali, { action: 'revoke', from: 'published' }).expect(200);
+    expect(disk().keys()).toContain(image.key);
+    await send('delete', `/calendar/${n.id}`, anjali).expect(200);
+    expect(disk().keys()).not.toContain(image.key);
+  });
+
   it('a dated announcement is an event, as before', async () => {
     const a = (await announce(anjali, { audienceSalonIds: ['s1'] }).expect(201)).body.data as Event & { kind: string };
     expect(a).toMatchObject({ kind: 'event', status: 'scheduled', phase: 'live' });

@@ -1,6 +1,6 @@
 # Calendar module
 
-Status: **Phases 0–5 done** (last updated 2026-12-08), plus **notices** (§2.6.1, migration `0019_calendar_notices`, applied to the real database 2026-12-08). Backend calendar integration tests 39/39; frontend calendar tests 15/15, lint, typecheck and build pass. The per-role browser walk was skipped at the product owner's request. Open items are in §6.
+Status: **Phases 0–5 done** (last updated 2026-12-08), plus **notices** (§2.6.1, migration `0019_calendar_notices`, applied to the real database 2026-12-08). Backend calendar integration tests 40/40; frontend calendar tests 15/15, lint, typecheck and build pass. The per-role browser walk was skipped at the product owner's request. Open items are in §6.
 **meetings** and **announcements**. Followups are held. Adapted from the ExploreWings calendar plan
 (`explorewings/docs/calendar-module.md`), fitted to one salon chain: four roles plus salon scope,
 India time only, and text ids.
@@ -152,7 +152,9 @@ hold, a cancelled task ends on the cancel. The log is written in the same statem
   managers of those salons.
 - Image: one JPEG, PNG or WebP ≤2 MB, sniffed from the bytes. It uses the existing storage and the
   Reports file checks, moved to a shared helper. It is served as a 15-minute signed link, and the
-  stored image is deleted when it is replaced or the announcement is deleted.
+  stored image is deleted when it is replaced or removed (after the edit commits) and when the
+  announcement, notice or event, is deleted (right after the row is removed; revoking or
+  cancelling keeps it). Storage deletes are best effort: a failure is logged and the row change stands.
 - Edit, cancel and delete: the poster or admin. An ended announcement can only be deleted.
 - Responses carry `phase` (`upcoming` / `live` / `ended`, null once cancelled) next to the stored
   `status` (`scheduled` / `cancelled`); a cancel is `POST /calendar/:id/actions { action: 'cancel', from: 'scheduled' }`.
@@ -170,7 +172,7 @@ events). A **notice**:
   { action: 'revoke', from: 'published', reason? }`, by the poster or admin; the reason shows as
   "Revoked because". There is no re-publish: post a new notice.
 - Edit (title, message, salons, image) by the poster or admin while published; dates are a 400.
-- Delete only once revoked (a 400 `INVALID_TRANSITION` before that).
+- Delete only once revoked (a 400 `INVALID_TRANSITION` before that); its image is deleted with it.
 
 ### 2.7 Data
 ```sql
@@ -383,8 +385,8 @@ validation; the New menu per role; mobile day drawer.
 - **Browser walk not done.** Layout, phone view, image field, salon list and the status dropdown are
   covered by unit tests and builds only.
 - **Unused uploads stay in storage.** An image uploaded and then replaced before saving, or left
-  behind by a cancelled form, is never deleted. A cleanup job for `calendar/` keys no event holds
-  would close it.
+  behind by a cancelled form, is never deleted; nor is a file whose best-effort delete failed (it
+  is only logged). A cleanup job for `calendar/` keys no event holds would close both.
 - **Admin cannot assign a task to another admin** (`ASSIGNABLE`, `u.role <> 'admin'`). Kept as
   built; a one-line change if wanted.
 - **Not built:** followups (D2), calendar notifications (D11), and the type, status, Mine and
