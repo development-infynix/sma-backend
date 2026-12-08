@@ -1,4 +1,3 @@
-# Auth plan — backend
 
 Status: M2 is built, and so are the `staff` role and accounts (BR-39), the activity log (BR-41) and menu permissions (BR-42, 2026-12-03). BR-38 and BR-40 are **not built**. Where this file and `scope.md` differ, `scope.md` wins.
 Target: M2 (built); staff in M3 item 7.

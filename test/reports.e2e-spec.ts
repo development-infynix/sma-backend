@@ -326,6 +326,12 @@ describe('people filter', () => {
     expect(cluster).not.toContain('m4');
     expect(await names(rahul, '?q=%25')).toEqual([]); // % is searched for, not a wildcard
     expect(await names(anjali, '?q=zzz&selected=st1')).toEqual(['st1']);
+    // selected comes first and survives a full page; the page never exceeds limit.
+    const full = (await get('/reports/people?limit=1&selected=st1', anjali).expect(200)).body.data as Array<{ id: string }>;
+    expect(full.map((person) => person.id)).toEqual(['st1']);
+    const two = (await get('/reports/people?limit=2&selected=st1', rahul).expect(200)).body.data as Array<{ id: string }>;
+    expect(two).toHaveLength(2);
+    expect(two[0]!.id).toBe('st1');
     await get('/reports/people', nisha).expect(403);
   });
 });
@@ -376,6 +382,22 @@ describe('file attachments', () => {
     expect(disk.keys()).toContain(uploaded.key);
     await send('delete', `/reports/${report.id}`, nisha).expect(200);
     expect(disk.keys()).not.toContain(uploaded.key);
+  });
+
+  it('keeps the stored file when only the works are edited', async () => {
+    const uploaded = (await upload(nisha, 'kept.txt', Buffer.from('A\nB\n')).expect(201)).body.data;
+    const report = (await file(nisha, {
+      reports: ['Saved a sheet'],
+      attachmentMode: 'file',
+      attachmentKey: uploaded.key,
+    }).expect(201)).body.data as Report;
+    const disk = ctx.app.get(Storage).disk('files') as InMemoryDisk;
+    const edited = (await send('patch', `/reports/${report.id}`, nisha, {
+      reports: ['Saved a sheet', 'Checked it twice'],
+      attachmentMode: 'keep',
+    }).expect(200)).body.data as Report;
+    expect(edited.attachment?.type).toBe('file');
+    expect(disk.keys()).toContain(uploaded.key);
   });
 });
 

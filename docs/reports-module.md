@@ -68,15 +68,23 @@ salon scope. `reports` joins `MENUS` (backend and frontend lists must match, BR-
   filing still accepts only today, and editing cannot change the report date.
 - **One per person per day.** `unique (created_by, report_date)`; a duplicate is a 409 from the
   insert itself, never check-then-insert.
+- **Salon.** A report keeps the salon it was filed for: the filer's own (a salon manager's first,
+  if they have several); a cluster manager's report carries none. A filer with no salon —
+  unassigned, or their salon archived — files against none, so every tier but admin is
+  `skipped` at filing and only the author and admin can see the report.
 - **Works.** 1–100, each 1–5000 characters after trimming.
 - **Attachment.** At most one: a link (`http`/`https`, ≤2048) or a file, never both (a check
   constraint pins the shape). Modes `none` / `url` / `file`, plus `keep` on edit. A link sent
   with mode `none` is a 400.
 - **Files.** One file ≤10 MB: PDF, JPEG/PNG/WebP/GIF/HEIC, Word, Excel, PowerPoint, CSV, text.
-  The type comes from the bytes (signature), the extension only picks within the family. Key
-  `reports/<user>/<uuid>.<ext>`; the file's own name never becomes part of a key. Responses
-  carry a 15-minute signed link, never the key. Replacing, removing or deleting a report deletes
-  the stored file after the database change commits (best effort, logged).
+  The type comes from the bytes (signature) and the extension must name that same type (a PNG
+  named `.jpg` is a 415); the extension only picks within a family (`.doc`/`.xls`/`.ppt`). Key
+  `reports/<user>/<uuid>.<ext>`; the file's own name never becomes part of a key. Every report
+  response carries a 15-minute signed link. The key itself comes back only from
+  `POST /reports/files`, to the person who uploaded it, and filing accepts a key only under that
+  person's own `reports/<user>/` prefix. Replacing, removing or deleting a report deletes
+  the stored file after the database change commits (best effort, logged). Editing with `keep`
+  never touches the stored file.
 - **Edit.** Only the author, within 15 minutes of submitting, judged by the database clock in the
   statement that acts; then the report is read-only. Admin cannot. `edited_at` is stamped when
   the works or the attachment change.
@@ -98,8 +106,8 @@ the roles above them, in order, **cut from the tail**: never a gap, never zero c
 | Salon manager | cluster manager · cluster manager → admin | both |
 | Cluster manager | admin (fixed) | admin |
 
-The settings screen is one progress bar of checkpoints per filing role; admin moves where the
-chain ends.
+The settings screen offers the allowed chains per filing role as a radio group — each option
+previewed as a dot-and-line graphic — so admin chooses where each chain ends.
 - **Sign-off only:** a report is never withheld or sent back; approvals record who and when.
 - **In order:** a tier's checkpoint opens when the one below is done.
 - **An edit after an approval clears every approval** on that report.
@@ -152,33 +160,51 @@ default `false`). Days off: the shared `checklist_days_off`.
 |---|---|---|
 | `GET /reports?page&limit&date&userId&salonId` | all, narrowed | Page + total in one statement, newest first, 100 a page |
 | `GET /reports/settings` | all | Approvals toggle, chains, due time, late-submission toggle, days off, plus `today`, `todayIsOffDay`, `submittedToday`, `editWindowMinutes` |
-| `PATCH /reports/settings` | admin | Approvals toggle + chains + due time + late-submission toggle + days off (into `checklist_days_off`, from tomorrow); 400 on a configured chain with a gap |
-| `GET /reports/people?q&limit&selected` | admin, cluster, manager | Person filter, server-side search, `selected` always included |
+| `PATCH /reports/settings` | admin | Approvals toggle + chains (`chainStaff`/`chainManager`/`chainCluster`, also accepted as `reportChain*`) + due time + late-submission toggle + days off (into `checklist_days_off`, from tomorrow); 400 on a configured chain with a gap |
+| `GET /reports/people?q&limit&selected` | admin, cluster, manager | Person filter, server-side search; `selected` first and always included; at most `limit` rows (≤50, default 20) |
 | `POST /reports/files` | filers | Multipart, ≤10 MB; 413 too large, 415 wrong type |
 | `GET /reports/:id` | in scope | 404 for a report the caller may not see |
 | `POST /reports` | cluster, manager, staff | `{ date, reports: string[] }`; date must be today; 409 already filed, 400 off day / bad link / after cutoff when late submissions are disabled; admin 403 |
-| `PATCH /reports/:id` | author, ≤15 min | `{ date, reports: string[] }`; date cannot change; stamps `edited_at`, clears approvals when content changed |
+| `PATCH /reports/:id` | author, ≤15 min | `{ date, reports: string[] }`; `reports` is required even when only the attachment changes; date cannot change; stamps `edited_at`, clears approvals when content changed |
 | `DELETE /reports/:id` | author, ≤15 min | Removes the stored file |
 | `POST /reports/:id/approve` | the tier whose turn it is, in scope | 403 out of turn, 409 already approved |
 
+A report: `id`, `date`, `reports` (the works), `createdBy`, `createdByName`, `createdByRole`,
+`salonId`, `salonName`, `submittedAt`, `editedAt`, `late`, `editable`, `deletable`,
+`editableUntil`, `attachment` (`null`, `{ type: 'url', url }`, or
+`{ type: 'file', url, name, size, contentType }`), and `chain` — one
+`{ level, position, skipped, approvedAt, approvedBy }` per step, `approvedBy` the approver's
+**name** (the drawer reads "Approved by Meera at 10:30"; the card names the role). The server
+computes `editable`, `deletable` and `editableUntil` from its own clock, so no client recomputes
+the 15 minutes. A page is `{ items, total, page, limit }`. Settings answers the three chains
+both flat (`chainStaff`…) and as `chains: { staff, manager, cluster }`.
+
+The codes matter to the UI as much as the statuses: `VALIDATION` 400, `FORBIDDEN` 403,
+`NOT_FOUND` 404, `CONFLICT` 409 (already filed, already approved), `RECORD_LOCKED` 409 — the
+15-minute window has passed and the report is read-only, not missing — `DAY_NOT_ELIGIBLE` 400
+(a day off), `FILE_TOO_LARGE` 413.
+
 ### 2.7 Frontend
 - Route `/_authed/reports`; its loader fetches the first 100 reports and settings. The Reports
-  page fetches later report batches on demand. Sidebar entry; `landingRoute` candidate.
+  page fetches later report batches on demand. Sidebar entry for every role, but not a
+  `landingRoute`: that returns `/calendar`, `/today` or `/dashboard`, so `/reports` is only ever
+  the fallback when a role's usual first screen is unavailable.
 - **Bar** (on top; only the cards scroll, as Checklists): person filter (admin, cluster,
-  manager), salon picker (admin, cluster), date button (all dates or a specific date), **New report**
-  (filers; disabled after the due time when late submissions are disabled), settings button
-  (admin). Icon-only below 960px, as Checklists.
-- **Cards**: `role-card` on `--surface`, 1–4 columns; date, filed by, works count, submitted
-  time, Edited, Late in `--bad`, and the chain state in coral ("Submitted", "Approved by Salon
-  manager", …).
-- **Drawer (view)**: report details, the attachment as a link or a download, numbered works,
-  and the **vertical approval line** (as the checklist Approval tab): filer, then each
-  checkpoint done with name and time, "Skipped: no cluster manager", or waiting, with
-  **Approve** for whoever's turn it is.
+  manager), salon picker (admin, cluster), date button (all dates or a specific date), **New
+  report** (filers; disabled on a day off, once today's report is filed, and after the due time
+  while late submissions are disabled), settings button (admin). Icon-only below 960px, as
+  Checklists.
+- **Cards**: `role-card` on `--surface`, as many columns as fit at 260 px each (no cap); date,
+  filed by, works count, submitted time, Edited, Late in `--bad`, and the chain state in coral
+  ("Submitted", "Approved by Salon manager", …).
+- **Drawer (view)**: report details (including "Filed by"), the attachment as a link or a
+  download, numbered works, and the **vertical approval line** (as the checklist Approval tab,
+  without its leading filer step): each checkpoint done with name and time, "Skipped: no cluster
+  manager", or waiting, with **Approve** for whoever's turn it is.
 - **Drawer (new / edit)**: numbered work rows (Enter adds, Backspace on an empty row removes),
-  attachment with a Link / Upload switch, Submit; editing only within the 15 minutes.
-- **Settings drawer (admin)**: the checkpoint progress bar per filing role, the due time, the
-  shared days off.
+  attachment as a None / Link / Upload choice, Submit; editing only within the 15 minutes.
+- **Settings drawer (admin)**: the allowed chains per filing role as radio groups, each option
+  previewed as a dot-and-line graphic; the due time; the shared days off.
 - **Loading more**: the server returns up to 100 reports per request; **Load more** appends the
   next batch to the existing list. Changing a date, person, or salon filter starts again at the
   first batch.
@@ -205,15 +231,16 @@ against a throwaway schema, so dev data is untouched.
   database, `GET /bootstrap` still passes.
 
 ### Phase 1 — read and write a report
-- `src/reports/reports.repository.ts` (raw SQL, one shared column list, page+total in one
-  statement, writes returning the full report through a CTE), `reports.service.ts`,
-  `reports.controller.ts`, `reports.module.ts`, `dto/`.
+- `src/reports/reports.service.ts` (raw SQL inline — no separate repository; one shared column
+  list, page+total in one statement), `reports.controller.ts`, `reports.module.ts`,
+  `reports.dto.ts`, `chain.ts`.
 - Routes: list, `GET /:id`, create, update, delete, settings GET/PATCH, people. Guards per
   §2.6, D10 and D15.
-- Scope from D11: `scopeSalonIds(actor)` in SQL, `assertSalonAccess` for any `:salonId`.
+- Scope from D11: `actor.salonIds` in the SQL visibility clause. A `salonId` filter outside the
+  caller's scope returns an empty list (not `OUT_OF_SCOPE`); `assertSalonAccess` is not used.
 - **Done when:** a staff member files, a duplicate is 409, a future or off-day date is 400,
-  an impossible date is **400 not 500** (use `isDate` from `src/common/dates.ts`; add a
-  `weekdayOf` helper there, it does not exist yet), and the
+  an impossible date is **400 not 500** (`isDate` from `src/common/dates.ts`; the weekday of a
+  day off is worked out inside `isDayOff`, no `weekdayOf` helper), and the
   tests in §6 (first block) pass.
 
 ### Phase 2 — the chain
@@ -235,7 +262,9 @@ start without the bucket and endpoint. Integration tests use `InMemoryDisk`.
 ### Phase 4 — attachments (needs Phase 3)
 - `POST /reports/files` → 10 MB cap, byte-sniffed types, key under
   `reports/<user>/<uuid>.<ext>`, client name never in the key.
-- Signed 15-minute download links in every response; the key never leaves the server.
+- Signed 15-minute download links in every report response. The key is returned only by
+  `POST /reports/files`, to the person who uploaded it; filing accepts a key only under that
+  person's own `reports/<user>/` prefix.
 - Delete the stored file after the row changes commit (best effort, logged).
 - **Done when:** someone else's key is 400, a 10 MB + 1 byte upload is 413, a renamed binary
   is 415, and the file is gone from storage after `DELETE /reports/:id`.
@@ -243,10 +272,12 @@ start without the bucket and endpoint. Integration tests use `InMemoryDisk`.
 ### Phase 5 — frontend
 - `src/api/reports.ts`, `src/routes/_authed/reports.tsx` (`@Menus('reports')`),
   `src/modules/reports/`: `reports-page.tsx`, `report-card.tsx`, `report-drawer.tsx`,
-  `report-form.tsx`, `report-chain.tsx` (the vertical progress line), `report-settings-drawer.tsx`
-  (the checkpoint progressbar), `people-filter.tsx`, plus empty states.
-- Reuse: `defaultcomponents/toast.tsx`, `alert.tsx`, `loader.tsx`, `date-button.tsx`,
-  `empty-state.tsx`; design rules in `frontend/design/design.md`.
+  `report-form.tsx`, `reports-chain.tsx` (the vertical approval line), `report-settings-drawer.tsx`
+  (the chain choices per role), `people-filter.tsx`, `salon-filter.tsx`, `report-filter.tsx`;
+  empty states are inline in `reports-page.tsx`.
+- Reuse: `alert.tsx`, `loader.tsx`, `date-button.tsx`; toasts come from the module's own
+  `@/lib/toast` (`createToaster` from `@ui-sdk/react/toast`) — `defaultcomponents/toast.tsx`
+  only mounts the `<Toaster/>`. Design rules in `frontend/design/design.md`.
 - **Done when:** grid, drawer, new/edit form and the admin's checkpoints work at 360 px and
   1440 px, the cards area scrolls while the bar stays put, Load more appends up to 100 reports,
   and the frontend specs in §6 pass.
@@ -258,17 +289,18 @@ browser pass for admin, cluster, manager, and staff was also completed manually.
 
 ## 4. Round-trip budget
 
-Target ≤4 statements per request. No query inside a loop; storage
-calls outside the transaction.
+The original target was ≤4 statements per request. The code as built is over it on the write
+paths; storage calls stay outside the transaction. Statements after the session guard:
 
-| Endpoint | Statements |
+| Endpoint | As built |
 |---|---|
-| `GET /reports` | begin, session guard, page+total, commit |
-| `GET /reports/:id` | begin, session guard, select, commit |
-| `POST /reports` | begin, session guard, settings+today, insert (+steps), commit |
-| `PATCH /reports/:id` | begin, session guard, lock+update (clears steps in the same statement), commit |
-| `POST /reports/:id/approve` | begin, session guard, update step in place, commit |
-| `GET/PATCH /reports/settings` | begin, session guard, settings (+ the shared days off), commit |
+| `GET /reports` | page+total (1) |
+| `GET /reports/:id` | select (1) |
+| `POST /reports` | day off, settings, salon allocation, then begin, insert, insert steps, reselect, commit (8) |
+| `PATCH /reports/:id` | begin, lock-select, update, clear approvals (if changed), reselect, commit (up to 6) |
+| `POST /reports/:id/approve` | begin, next step, own-tier check, update step, reselect, commit (6) |
+| `GET /reports/settings` | settings, days off, today-is-off (3) |
+| `PATCH /reports/settings` | begin, one upsert per changed key (chains upserted in a loop), days off, commit, then GET |
 
 ## 5. Where it plugs in
 
@@ -276,12 +308,12 @@ calls outside the transaction.
 |---|---|
 | Menu key | `src/permissions/menus.ts`, `frontend/src/lib/menus.ts` |
 | Route guard | `src/common/roles.guard.ts` (`@Roles` + `@Menus`) |
-| Scope | `src/common/scope.ts` (`scopeSalonIds`, `assertSalonAccess`) |
-| India dates | `src/common/dates.ts` (`todayInKolkata`, `isDate`, `weekdayOf`) |
+| Scope | `actor.salonIds` inside the service's `VISIBLE` SQL clause (`src/common/scope.ts` not used) |
+| India dates | `src/common/dates.ts` (`todayInKolkata`, `isDate`) |
 | Errors + envelope | `src/common/http-exception.filter.ts`, `envelope.interceptor.ts` |
-| Paging | `src/common/pagination.ts` |
+| Paging | `src/reports/reports.service.ts` (`page`/`limit` inline, 100 a page; the shared `src/common/pagination.ts` is offset-based and unused here) |
 | Activity log (BR-41) | `src/settings-log/settings-log.service.ts` — not used by reports in v1 (only authors change their own reports, D15) |
-| Sidebar and landing | `frontend/src/modules/shell/app-shell.tsx`, `frontend/src/lib/menus.ts` (`landingRoute`) |
+| Sidebar | `frontend/src/modules/shell/app-shell.tsx`, `frontend/src/lib/menus.ts` (sidebar order; `landingRoute` never returns `/reports`) |
 
 ## 6. Test matrix
 
@@ -289,8 +321,8 @@ Backend `test/reports.e2e-spec.ts`:
 
 - **Filing:** one per person per day (409), trimming, bounds, `forbiddenNonWhitelisted`,
   future date, off day, impossible date (400, never 500), `page`/`limit`/`userId` 400.
-- **Scope:** staff 404 for someone else's, manager 403, cross-salon `OUT_OF_SCOPE`,
-  list narrowed to `scopeSalonIds`.
+- **Scope:** staff 404 for someone else's, manager 403, list narrowed to the caller's salons
+  (an out-of-scope `salonId` filter returns an empty list).
 - **Late:** after the due time; changing the due time re-judges. Late submissions remain allowed
   and tagged when the toggle is off; when on, new creates are rejected after the cutoff, existing
   reports retain their late state and their author edit window. Only today can be filed (D14).
@@ -299,13 +331,15 @@ Backend `test/reports.e2e-spec.ts`:
 - **Chain:** snapshot at filing, `skipped` when nobody is allocated, out-of-turn 403, double
   approve 409, edit clearing approvals, toggle persistence/on-off behavior, and no existing report
   mutation when settings change.
-- **Attachments:** own key only, 413/415, signed link shape, file deleted with the report.
-- **People:** `selected` first, search escaped, staff refused.
+- **Attachments:** own key only, 413/415, signed link shape, file deleted with the report, file
+  kept when only the works are edited (`keep`).
+- **People:** `selected` first and kept on a full page, never more than `limit`, search escaped,
+  staff refused.
 
 Frontend `src/modules/reports/*.spec.tsx`: cards and their states, drawer per role, due-time
-cutoff disabling the New report action while a page remains open, the
-progressbar with a skipped tier, new/edit form with heading alerts, the admin checkpoint
-drawer, empty states, keyboard paths.
+cutoff disabling the New report action while a page remains open, chain states with a skipped
+tier, new/edit form with heading alerts, the admin chain-choice drawer, empty states, keyboard
+paths.
 
 ## 7. Traps not to repeat (from the source module's review)
 
@@ -320,7 +354,21 @@ drawer, empty states, keyboard paths.
 5. Days off live in one place (`checklist_days_off`): the Reports settings must write the same
    dated table as the checklist Config tab, never a copy (D12).
 
-## 8. Definition of done
+## 8. Known gaps (left as is)
+
+- A page past the end answers `total: 0` (`count(*) over ()` has no row to ride on).
+- Attaching a file key already used by an earlier report hits the `attachment_key` unique
+  constraint and answers the "already filed today" 409.
+- Approving a report filed with Approvals disabled (no steps) answers 409 "already fully approved".
+- `approve` settles the 409s before it checks the caller's scope, so an approver outside the
+  report's salons learns it exists and is finished instead of getting the 403 they would expect.
+- Deleting a user leaves their reports with `created_by` null: only admin can see them, and
+  `unique (created_by, report_date)` stops applying to them, since nulls are distinct.
+- `today` for filing comes from the Node clock (`todayInKolkata()`); the late cutoff and the
+  15-minute window use the database clock (D10).
+- A salon manager with several salons files against `actor.salonIds[0]`.
+
+## 9. Definition of done
 
 `npm run verify` green, migrations applied to the configured database, every role walked once
 in a browser, the `scope.md` change-log row added, and D11–D17 built as written.

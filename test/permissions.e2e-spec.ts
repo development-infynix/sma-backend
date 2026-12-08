@@ -2,9 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'approvals', 'notices', 'records', 'incentives', 'checklists'],
-  manager: ['today', 'sales', 'notifications', 'tasks', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
-  staff: ['notifications', 'tasks'],
+  cluster: ['dashboard', 'sales', 'notifications', 'calendar', 'deepclean', 'contests', 'approvals', 'records', 'incentives', 'checklists'],
+  manager: ['today', 'sales', 'notifications', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
+  staff: ['notifications', 'calendar'],
 };
 
 let ctx: TestContext;
@@ -35,36 +35,36 @@ const save = (role: string, menus: unknown, cookie = admin) =>
 describe('BR-42 menu permissions', () => {
   it('start as the menus each role had, in the migration', async () => {
     const rows = await ctx.db.query<{ role: string; n: number }>('select role, count(*)::int as n from role_menus group by role order by role');
-    expect(rows.rows).toEqual([{ role: 'cluster', n: 11 }, { role: 'manager', n: 9 }, { role: 'staff', n: 2 }]);
+    expect(rows.rows).toEqual([{ role: 'cluster', n: 10 }, { role: 'manager', n: 9 }, { role: 'staff', n: 2 }]);
     expect((await get('/permissions', admin).expect(200)).body.data).toEqual(DEFAULTS);
   });
 
   it('only admin reads or changes them', async () => {
     for (const cookie of [cluster, manager, staff]) {
       expect((await get('/permissions', cookie).expect(403)).body.error.code).toBe('FORBIDDEN');
-      await save('staff', ['tasks', 'dashboard'], cookie).expect(403);
+      await save('staff', ['calendar', 'dashboard'], cookie).expect(403);
     }
     expect((await get('/permissions', admin)).body.data).toEqual(DEFAULTS);
   });
 
   it.each([
-    ['admin', ['tasks']],
-    ['nobody', ['tasks']],
+    ['admin', ['calendar']],
+    ['nobody', ['calendar']],
     ['manager', []],
     ['manager', ['settings']],
-    ['manager', ['tasks', 'tasks']],
-    ['manager', 'tasks'],
+    ['manager', ['calendar', 'calendar']],
+    ['manager', 'calendar'],
     ['manager', undefined],
-    ['staff', ['tasks', 'staff']],
-    ['staff', ['tasks', 'salons']],
-    ['staff', ['tasks', 'checklists']],
+    ['staff', ['calendar', 'staff']],
+    ['staff', ['calendar', 'salons']],
+    ['staff', ['calendar', 'checklists']],
   ])('refuses %s %j and changes nothing', async (role, menus) => {
     await save(role, menus).expect(400);
     expect((await get('/permissions', admin)).body.data).toEqual(DEFAULTS);
   });
 
   it('refuses extra fields', async () => {
-    await ctx.http().put(`${API}/permissions/staff`).set('Origin', ORIGIN).set('Cookie', admin).send({ menus: ['tasks'], role: 'admin' }).expect(400);
+    await ctx.http().put(`${API}/permissions/staff`).set('Origin', ORIGIN).set('Cookie', admin).send({ menus: ['calendar'], role: 'admin' }).expect(400);
   });
 
   it('are part of the signed-in person, and change on the next request', async () => {
@@ -117,8 +117,8 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('are logged for admin only, and not when nothing changed', async () => {
-    await save('staff', ['tasks', 'notifications']).expect(200);
-    await save('staff', ['tasks', 'contests']).expect(200);
+    await save('staff', ['calendar', 'notifications']).expect(200);
+    await save('staff', ['calendar', 'contests']).expect(200);
     const items = (await get('/settings/logs', admin)).body.data.items;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
@@ -133,9 +133,9 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('two saves at once leave one of them whole', async () => {
-    await Promise.all([save('staff', ['tasks', 'sales']), save('staff', ['history', 'contests'])]);
+    await Promise.all([save('staff', ['calendar', 'sales']), save('staff', ['history', 'contests'])]);
     const result = (await get('/permissions', admin)).body.data.staff;
-    expect([['sales', 'tasks'], ['contests', 'history']]).toContainEqual(result);
+    expect([['sales', 'calendar'], ['contests', 'history']]).toContainEqual(result);
   });
 
   it('add no statement to a request', async () => {
