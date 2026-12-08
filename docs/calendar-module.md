@@ -1,6 +1,6 @@
 # Calendar module
 
-Status: **Phases 0–5 done.** Backend `verify` passed; frontend lint, typecheck, build and the 13 calendar tests passed. The per-role browser walk was skipped at the product owner's request. Not built: followups, calendar notifications.
+Status: **Phases 0–5 done** (last updated 2026-12-08). Backend `verify` passed (31 unit, 436 integration tests); frontend lint, typecheck and build pass, with 13 calendar tests. The per-role browser walk was skipped at the product owner's request, so the screen is checked by tests and builds only. Open items are in §6.
 **meetings** and **announcements**. Followups are held. Adapted from the ExploreWings calendar plan
 (`explorewings/docs/calendar-module.md`), fitted to one salon chain: four roles plus salon scope,
 India time only, and text ids.
@@ -235,23 +235,38 @@ three types, plus the image field), `people-picker.tsx` and `labels.ts`.
   switcher: the date, as "Tue, 8 Dec 2026", goes to today; the arrows change month). Both stop at
   85dvh. **Phone:** the month at its natural height (52px rows); tapping any day, the chosen one
   included, opens that day's schedule in a drawer.
+- **Schedule cards:** the title, the type with its dot, two or three detail lines with icons
+  (task: due time, assignee, salon; meeting: time, place, people; announcement: dates, salons),
+  and the status as a squarer badge (4px corners) in the bottom-right corner. Cancelled titles
+  are struck through. Depth follows design.md §5: the lane is a recessed track (as the Settings
+  tabs), the cards are raised clay (`--clay-card`, `--clay-raised` on hover, `--clay-pressed`
+  when pressed).
+- **Type marks:** task coral (`--accent`), meeting blue (`--info`), announcement ochre (`--warn`).
 - **No filters:** picking a date is the only one. No type, status, Mine or person filters, and no
   multi-day announcement bars (dots instead). The API still takes `type`, `status`,
   `assigneeId` and `mine`.
-- **Event drawer:** **Details** and **History** tabs. Status changes come only from
-  `permissions.actions`, picked from an **Action** dropdown (the app's ui-sdk Select) in an
-  "Update status" card; picking one shows its fields (reject note, hold date and reason, cancel
-  reason, extension date and reason, new assignee) and a confirm button, and nothing changes until
-  it is pressed. **Edit** and **Delete** sit in a footer fixed to the foot of the drawer. A 409
-  shows the event as it now stands.
+- **Event drawer:** **Details** and **History** tabs, the tab track inset 16px like the cards.
+  Details opens with a **Status** card: its heading and the current status as plain coloured text
+  (no fill, no header band). Under it, only when `permissions.actions` is not empty, an **Action**
+  dropdown (the app's ui-sdk Select) lists what the caller may do; picking one shows its fields
+  (reject note, hold date and reason, cancel reason, extension date and reason, new assignee) with
+  **Clear** and a confirm button named after the action (red for reject, cancel and decline).
+  Nothing changes until it is pressed. The details card below has no Status row. **Edit** and
+  **Delete** sit in a footer fixed to the foot of the drawer, on both tabs, for those allowed. A
+  409 shows the event as it now stands, with a toast.
 - **New/edit form:** task: title, description, assignee (picker scoped by D3), deadline,
   priority. Meeting: title, description, start, duration, location, members. Announcement: title,
   message (required), date range, salons (a folding list; a new announcement starts with every
-  salon the poster may reach: "All salons" for admin), and an image (a drop zone, then a preview
-  with Replace and Remove).
+  salon the poster may reach: "All salons" for admin), and an image (a drop zone for a click or a
+  dropped file, checked for type and 2 MB before upload; then a preview with Replace and Remove;
+  removing a saved image happens on save, with **Keep it** to undo).
 - Every drawer closes on Escape. Reuses `toast`, `alert`, `loader` and `empty-state`; dates are
   picked with native date and datetime inputs (India time) and the ui-sdk Calendar for the month.
   Design rules are in `frontend/design/design.md`.
+- **Opening the screen:** the signed-in context (`/auth/me`, `/bootstrap`) is cached per tab in
+  `src/api/auth-context.ts` and checked again in the background on each navigation, so the
+  calendar's own loader (and its spinner) starts as soon as the menu is clicked. This is app-wide,
+  not calendar code; see `scope.md`.
 
 ### 2.10 Not in v1
 Followups (D2), notifications (D11, the next module), comments and attachments on tasks, recurring
@@ -345,3 +360,14 @@ Backend `test/calendar.e2e-spec.ts`:
 Frontend `src/modules/calendar/*.spec.tsx`: grid with multi-day announcements; actions only from
 `permissions`; each action's inline fields required; History paging and labels; each form's
 validation; the New menu per role; mobile day drawer.
+
+## 6. Open items
+- **Browser walk not done.** Layout, phone view, image field, salon list and the status dropdown are
+  covered by unit tests and builds only.
+- **Unused uploads stay in storage.** An image uploaded and then replaced before saving, or left
+  behind by a cancelled form, is never deleted. A cleanup job for `calendar/` keys no event holds
+  would close it.
+- **Admin cannot assign a task to another admin** (`ASSIGNABLE`, `u.role <> 'admin'`). Kept as
+  built; a one-line change if wanted.
+- **Not built:** followups (D2), calendar notifications (D11), and the type, status, Mine and
+  person filters (dropped from the screen by the owner; the API keeps them).
