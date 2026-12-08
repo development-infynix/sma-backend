@@ -54,8 +54,10 @@ export type CalendarEvent = {
   cancelReason: string | null;
   remarks: string | null;
   extension: { until: string; reason: string } | null;
-  /** Meetings and announcements: upcoming, live or ended while scheduled; null when cancelled, and for tasks. */
+  /** Meetings and event announcements: upcoming, live or ended while scheduled; null otherwise. */
   phase: 'upcoming' | 'live' | 'ended' | null;
+  /** An announcement's kind: `notice` (no dates; published or revoked) or `event` (dated). Null for tasks and meetings. */
+  kind: AnnouncementKind | null;
   location: string | null;
   members: Person[] | null;
   audience: { all: boolean; salons: Array<{ id: string; name: string }> } | null;
@@ -65,12 +67,15 @@ export type CalendarEvent = {
   permissions: {
     canEdit: boolean;
     canDelete: boolean;
-    actions: Array<{ action: TaskAction; label: string; fields: Partial<Record<ActionField, 'required' | 'optional'>> }>;
+    actions: Array<{ action: EventActionName; label: string; fields: Partial<Record<ActionField, 'required' | 'optional'>> }>;
   };
 };
 
-/** Meetings and announcements are `scheduled` or `cancelled`; they share the column with tasks. */
-type Status = TaskStatus | 'scheduled';
+/** Meetings and event announcements are `scheduled` or `cancelled`; notices `published` or `revoked`. One column with tasks. */
+type Status = TaskStatus | 'scheduled' | 'published' | 'revoked';
+export type AnnouncementKind = 'notice' | 'event';
+/** A task step, or `cancel` / `revoke` for the other types. */
+export type EventActionName = TaskAction | 'revoke';
 
 type Row = {
   id: string;
@@ -99,6 +104,7 @@ type Row = {
   extensionUntil: Date | null;
   extensionReason: string | null;
   phase: CalendarEvent['phase'];
+  kind: AnnouncementKind | null;
   location: string | null;
   audienceAll: boolean | null;
   audienceSalons: Array<{ id: string; name: string }>;
@@ -123,7 +129,7 @@ const COLUMNS = `e.id, e.type, e.title, e.description, ${EFFECTIVE_STATUS} as st
        case when e.type <> 'task' and e.status = 'scheduled' then
          case when now() < e.starts_at then 'upcoming' when now() < e.ends_at then 'live' else 'ended' end
        end as phase,
-       e.location, e.audience_all as "audienceAll",
+       e.kind, e.location, e.audience_all as "audienceAll",
        (select coalesce(json_agg(json_build_object('id', x.id, 'name', x.name) order by x.name), '[]'::json)
         from salons x where x.id = any(e.audience_salon_ids)) as "audienceSalons",
        case when e.type = 'meeting' then
@@ -199,7 +205,7 @@ type LogEntry = { action: string; from: string | null; to: string | null; note: 
 const CREATE_FIELDS: Record<EventType, readonly string[]> = {
   task: ['type', 'title', 'description', 'assigneeId', 'deadline', 'priority'],
   meeting: ['type', 'title', 'description', 'startsAt', 'durationMinutes', 'location', 'memberIds'],
-  announcement: ['type', 'title', 'description', 'startDate', 'endDate', 'audienceAll', 'audienceSalonIds', 'imageKey'],
+  announcement: ['type', 'kind', 'title', 'description', 'startDate', 'endDate', 'audienceAll', 'audienceSalonIds', 'imageKey'],
 };
 const EDIT_FIELDS: Record<EventType, readonly string[]> = {
   task: ['title', 'description', 'deadline', 'priority'],
@@ -223,8 +229,9 @@ export type CreateInput = {
   audienceAll?: boolean;
   audienceSalonIds?: string[];
   imageKey?: string;
+  kind?: AnnouncementKind;
 };
-export type EditInput = Partial<Omit<CreateInput, 'type' | 'description'>> & { description?: string | null; removeImage?: boolean };
+export type EditInput = Partial<Omit<CreateInput, 'type' | 'description' | 'kind'>> & { description?: string | null; removeImage?: boolean };
 
 /** A step's work: the saved row, and stored files to delete once it commits. */
 type Work = (client: PoolClient, row: Row, who: Set<Who>, dbNow: Date, later: string[]) => Promise<Row>;
@@ -454,14 +461,14 @@ export class CalendarService {
   async act(
     actor: Actor,
     id: string,
-    input: { action: TaskAction; from: Status } & Partial<Record<ActionField, string>>,
+    input: { action: EventActionName; from: Status } & Partial<Record<ActionField, string>>,
   ): Promise<CalendarEvent> {
     return this.inEvent(actor, id, async (client, row, who, dbNow) => {
       if (row.type !== 'task') return this.cancelScheduled(client, actor, row, who, input);
       if (row.status !== input.from) {
         throw conflict(`This task is now ${statusLabel(row.status)}.`, toEvent(row, actor));
       }
-      const rule = ruleFor(input.action);
+      const rule = ruleFor(input.action as TaskAction);
       const pending = row.extensionUntil !== null;
       if (rule.extension === true && !pending) throw conflict('There is no pending extension request.', toEvent(row, actor));
       if (rule.extension === false && pending) throw invalid('An extension request is already pending.');
@@ -646,21 +653,43 @@ export class CalendarService {
     return this.get(actor, id);
   }
 
-  /** An announcement (§2.6, D10, D18): to all salons (admin) or chosen salons in scope; starts today or later. */
+  /**
+   * An announcement (§2.6, D10, D18): to all salons (admin) or chosen salons in scope. An event runs
+   * on India dates from today on; a notice has no dates: it is published now and shows on that day.
+   */
   private async createAnnouncement(actor: Actor, input: CreateInput): Promise<CalendarEvent> {
     if (actor.role === 'staff') throw forbidden('Staff do not post announcements.');
+    const kind: AnnouncementKind = input.kind ?? 'event';
     const title = cleanTitle(input.title);
     const description = cleanText(input.description);
     if (!description) throw invalid('An announcement needs a description.');
-    const dates = announcementDates(input.startDate!, input.endDate!, true);
+    if (kind === 'notice' && (input.startDate !== undefined || input.endDate !== undefined)) {
+      throw invalid('A notice has no start or end date.');
+    }
+    const dates = kind === 'event' ? announcementDates(input.startDate!, input.endDate!, true) : null;
     const audience = await this.audience(actor, input.audienceAll, input.audienceSalonIds);
     const image = input.imageKey ? await this.ownImage(actor, input.imageKey) : null;
     const id = randomUUID();
+    if (!dates) {
+      await this.pool.query(
+        `with ins as (
+           insert into calendar_events (id, type, kind, title, description, status, starts_at, ends_at, created_by,
+                                        audience_all, audience_salon_ids, image_key, image_name, image_content_type)
+           values ($1, 'announcement', 'notice', $2, $3, 'published', now(), now(), $4, $5, $6, $7, $8, $9)
+           returning id
+         )
+         insert into calendar_event_log (event_id, actor_id, action, to_status)
+         select id, $4, 'created', 'published' from ins`,
+        [id, title, description, actor.id, audience.all, audience.salonIds,
+          image?.key ?? null, image?.name ?? null, image?.contentType ?? null],
+      );
+      return this.get(actor, id);
+    }
     await this.pool.query(
       `with ins as (
-         insert into calendar_events (id, type, title, description, status, starts_at, ends_at, created_by,
+         insert into calendar_events (id, type, kind, title, description, status, starts_at, ends_at, created_by,
                                       audience_all, audience_salon_ids, image_key, image_name, image_content_type)
-         values ($1, 'announcement', $2, $3, 'scheduled',
+         values ($1, 'announcement', 'event', $2, $3, 'scheduled',
                  ($4::date::timestamp at time zone 'Asia/Kolkata'),
                  (($5::date + 1)::timestamp at time zone 'Asia/Kolkata') - interval '1 millisecond',
                  $6, $7, $8, $9, $10, $11)
@@ -725,8 +754,14 @@ export class CalendarService {
 
   /** Edits an announcement (§2.6): by the poster or admin, while scheduled and not ended. */
   private async editAnnouncement(client: PoolClient, actor: Actor, row: Row, who: Set<Who>, input: EditInput, later: string[]): Promise<Row> {
-    if (!who.has('C') && !who.has('S')) throw forbidden('Only the person who posted this announcement can change it.');
-    scheduledAndOpen(row, 'announcement');
+    const notice = row.kind === 'notice';
+    if (!who.has('C') && !who.has('S')) throw forbidden(`Only the person who posted this ${notice ? 'notice' : 'announcement'} can change it.`);
+    if (notice) {
+      if (row.status !== 'published') throw transition('This notice is revoked: it can only be deleted.');
+      if (input.startDate !== undefined || input.endDate !== undefined) throw invalid('A notice has no start or end date.');
+    } else {
+      scheduledAndOpen(row, 'announcement');
+    }
     if (input.imageKey && input.removeImage) throw invalid('Send a new image or remove it, not both.');
     const set: Change = {};
     const changes: Record<string, unknown> = {};
@@ -742,7 +777,7 @@ export class CalendarService {
     const [startBefore, endBefore] = [indiaDate(row.startsAt), indiaDate(row.endsAt)];
     const start = input.startDate ?? startBefore;
     const end = input.endDate ?? endBefore;
-    if (start !== startBefore || end !== endBefore) {
+    if (!notice && (start !== startBefore || end !== endBefore)) {
       const dates = announcementDates(start, end, start !== startBefore);
       if (end < todayInKolkata()) throw invalid('An announcement must still be running.');
       set.starts_at = new Date(`${dates.start}T00:00:00+05:30`).toISOString();
@@ -772,14 +807,29 @@ export class CalendarService {
     return this.write(client, actor, row.id, set, [{ action: 'edited', from: null, to: null, note: null, meta: { changes } }]);
   }
 
-  /** Cancels a meeting (its creator) or an announcement (its poster or admin), only before it ends (D18). */
+  /**
+   * Cancels a meeting (its creator) or an event announcement (its poster or admin), only before it
+   * ends (D18); or revokes a notice (its poster or admin), once and for good.
+   */
   private async cancelScheduled(
     client: PoolClient,
     actor: Actor,
     row: Row,
     who: Set<Who>,
-    input: { action: TaskAction; from: Status } & Partial<Record<ActionField, string>>,
+    input: { action: EventActionName; from: Status } & Partial<Record<ActionField, string>>,
   ): Promise<Row> {
+    if (row.kind === 'notice') {
+      if (input.action !== 'revoke') throw transition('A notice can only be revoked.');
+      if (row.status !== input.from) throw conflict(`This notice is now ${row.status}.`, toEvent(row, actor));
+      const extra = Object.keys(input).filter((key) => !['action', 'from', 'reason'].includes(key) && input[key as ActionField] !== undefined);
+      if (extra.length) throw invalid(`Revoking does not take ${extra.join(', ')}.`);
+      if (!scheduledOwner(row, who)) throw forbidden('Only the person who posted this notice can revoke it.');
+      if (row.status !== 'published') throw transition('This notice is already revoked.');
+      const reason = input.reason?.trim() || null;
+      return this.write(client, actor, row.id, { status: 'revoked', cancel_reason: reason }, [
+        { action: 'revoke', from: 'published', to: 'revoked', note: reason },
+      ]);
+    }
     const noun = row.type === 'meeting' ? 'meeting' : 'announcement';
     if (input.action !== 'cancel') throw transition(`A ${noun} can only be cancelled.`);
     if (row.status !== input.from) throw conflict(`This ${noun} is now ${row.status}.`, toEvent(row, actor));
@@ -793,7 +843,10 @@ export class CalendarService {
     ]);
   }
 
-  /** Deletes an event (P9): a task by its creator or admin while assigned or cancelled; a meeting by its creator; an announcement by its poster or admin. */
+  /**
+   * Deletes an event (P9): a task by its creator or admin once cancelled; a meeting by its creator;
+   * an event announcement by its poster or admin; a notice by its poster or admin once revoked.
+   */
   async remove(actor: Actor, id: string): Promise<{ id: string }> {
     const result = await this.pool.query<{ imageKey: string | null }>(
       `delete from calendar_events e
@@ -801,7 +854,8 @@ export class CalendarService {
          and ((e.type = 'task' and ($2::text = 'admin' or e.created_by = $1::text)
                and ${EFFECTIVE_STATUS} in (${DELETABLE_STATUSES.map((status) => `'${status}'`).join(', ')}))
            or (e.type = 'meeting' and e.created_by = $1::text)
-           or (e.type = 'announcement' and ($2 = 'admin' or e.created_by = $1::text)))
+           or (e.type = 'announcement' and ($2 = 'admin' or e.created_by = $1::text)
+               and (e.kind <> 'notice' or e.status = 'revoked')))
        returning e.image_key as "imageKey"`,
       [actor.id, actor.role, id],
     );
@@ -811,10 +865,13 @@ export class CalendarService {
       return { id };
     }
     const event = await this.get(actor, id);
-    if (event.type !== 'task' || (event.createdBy?.id !== actor.id && actor.role !== 'admin')) {
-      throw forbidden(`Only the person who created this ${event.type} can delete it.`);
+    if (event.kind === 'notice' && (event.createdBy?.id === actor.id || actor.role === 'admin')) {
+      throw transition('Only a revoked notice can be deleted. Revoke it first.');
     }
-    throw transition('A task can be deleted only before work starts, or once it is cancelled. Cancel it first.');
+    if (event.type !== 'task' || (event.createdBy?.id !== actor.id && actor.role !== 'admin')) {
+      throw forbidden(`Only the person who created this ${event.kind ?? event.type} can delete it.`);
+    }
+    throw transition('Only a cancelled task can be deleted. Cancel it first.');
   }
 
   /** An announcement image (§2.6): JPEG, PNG or WebP up to 2 MB, typed from its bytes, stored under the uploader. */
@@ -1004,6 +1061,15 @@ function toEvent(row: Row, actor: Actor): CalendarEvent {
       canDelete: owner && DELETABLE_STATUSES.includes(status),
       actions: allowedRules(state, who).map((rule) => ({ action: rule.action, label: rule.label, fields: fieldsOf(rule, who) })),
     };
+  } else if (row.kind === 'notice') {
+    // A notice: edit and revoke while published; delete only once revoked (revoking is final).
+    const owner = scheduledOwner(row, who);
+    const published = row.status === 'published';
+    permissions = {
+      canEdit: owner && published,
+      canDelete: owner && !published,
+      actions: owner && published ? [{ action: 'revoke', label: 'Revoke notice', fields: { reason: 'optional' } }] : [],
+    };
   } else {
     const owner = scheduledOwner(row, who);
     const open = row.status === 'scheduled' && row.phase !== 'ended';
@@ -1030,10 +1096,11 @@ function toEvent(row: Row, actor: Actor): CalendarEvent {
     rejectCount: row.rejectCount,
     // A hold whose date has passed reads as over, before the job writes it down.
     hold: row.status === 'on_hold' && row.holdUntil ? { until: row.holdUntil.toISOString(), reason: row.holdReason } : null,
-    cancelReason: row.status === 'cancel_requested' || row.status === 'cancelled' ? row.cancelReason : null,
+    cancelReason: ['cancel_requested', 'cancelled', 'revoked'].includes(row.status) ? row.cancelReason : null,
     remarks: row.remarks,
     extension: row.extensionUntil ? { until: row.extensionUntil.toISOString(), reason: row.extensionReason ?? '' } : null,
     phase: row.phase,
+    kind: row.kind,
     location: row.location,
     members: row.members,
     audience: row.type === 'announcement' ? { all: Boolean(row.audienceAll), salons: row.audienceSalons } : null,

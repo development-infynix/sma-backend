@@ -40,6 +40,8 @@ export const calendarEvents = pgTable(
     location: text('location'),
 
     // Announcement
+    /** An announcement's kind: `notice` (no dates; published or revoked) or `event` (dated). Null otherwise. */
+    kind: text('kind'),
     audienceAll: boolean('audience_all'),
     audienceSalonIds: text('audience_salon_ids').array(),
     imageKey: text('image_key'),
@@ -67,19 +69,21 @@ export const calendarEvents = pgTable(
       'calendar_events_status_check',
       sql`(${table.type} = 'task' and ${table.status} in
              ('assigned', 'in_progress', 'on_review', 'on_hold', 'cancel_requested', 'completed', 'cancelled', 'failed'))
-       or (${table.type} in ('meeting', 'announcement') and ${table.status} in ('scheduled', 'cancelled'))`,
+       or (${table.type} = 'meeting' and ${table.status} in ('scheduled', 'cancelled'))
+       or (${table.type} = 'announcement' and ${table.kind} = 'event' and ${table.status} in ('scheduled', 'cancelled'))
+       or (${table.type} = 'announcement' and ${table.kind} = 'notice' and ${table.status} in ('published', 'revoked'))`,
     ),
     // Each type carries its own columns and none of the others'. (assignee_id may be null only
     // after the user row itself is deleted; accounts are deactivated, not deleted.)
     check(
       'calendar_events_shape_check',
-      sql`(${table.type} = 'task' and ${table.priority} in ('low', 'normal', 'high')
+      sql`(${table.type} = 'task' and ${table.priority} in ('low', 'normal', 'high') and ${table.kind} is null
             and ${table.location} is null and ${table.audienceAll} is null and ${table.audienceSalonIds} is null
             and ${table.imageKey} is null)
-       or (${table.type} = 'meeting' and ${table.location} is not null and ${table.assigneeId} is null
+       or (${table.type} = 'meeting' and ${table.location} is not null and ${table.assigneeId} is null and ${table.kind} is null
             and ${table.priority} is null and ${table.audienceAll} is null and ${table.audienceSalonIds} is null
             and ${table.imageKey} is null)
-       or (${table.type} = 'announcement' and ${table.audienceAll} is not null
+       or (${table.type} = 'announcement' and ${table.kind} in ('notice', 'event') and ${table.audienceAll} is not null
             and (${table.audienceAll} or coalesce(cardinality(${table.audienceSalonIds}), 0) > 0)
             and ${table.assigneeId} is null and ${table.priority} is null and ${table.location} is null)`,
     ),

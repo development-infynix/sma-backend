@@ -164,7 +164,7 @@ describe('the reviewed workflow', () => {
   it('start, submit, reject (note required), resubmit, approve; each step logged', async () => {
     let t = await task(anjali, 'st1');
     expect(actions(t)).toEqual(['cancel', 'hold', 'reassign']);
-    expect(t.permissions).toMatchObject({ canEdit: true, canDelete: true });
+    expect(t.permissions).toMatchObject({ canEdit: true, canDelete: false });
     const seen = (await get(`/calendar/${t.id}`, nisha).expect(200)).body.data as Event;
     expect(actions(seen)).toEqual(['hold', 'request_cancel', 'request_extension', 'start']);
     expect(seen.permissions).toMatchObject({ canEdit: false, canDelete: false });
@@ -384,17 +384,18 @@ describe('reassign, edit and delete', () => {
     expect((await send('patch', `/calendar/${t.id}`, anjali, { title: 'Late change' }).expect(400)).body.error.code).toBe('INVALID_TRANSITION');
   });
 
-  it('deletes only before work starts or once cancelled, by the creator', async () => {
+  it('deletes only once cancelled, by the creator', async () => {
     const fresh = await task(anjali, 'st1');
-    await send('delete', `/calendar/${fresh.id}`, nisha).expect(403);
-    await send('delete', `/calendar/${fresh.id}`, fathima).expect(404);
-    await send('delete', `/calendar/${fresh.id}`, anjali).expect(200);
-    await get(`/calendar/${fresh.id}`, anjali).expect(404);
-
-    const started = await step(nisha, await task(anjali, 'st1'), 'start');
+    expect((await send('delete', `/calendar/${fresh.id}`, anjali).expect(400)).body.error.code).toBe('INVALID_TRANSITION');
+    const started = await step(nisha, fresh, 'start');
     expect((await send('delete', `/calendar/${started.id}`, anjali).expect(400)).body.error.code).toBe('INVALID_TRANSITION');
+
     const cancelled = await step(anjali, started, 'cancel');
+    expect(cancelled.permissions.canDelete).toBe(true);
+    await send('delete', `/calendar/${cancelled.id}`, nisha).expect(403);
+    await send('delete', `/calendar/${cancelled.id}`, fathima).expect(404);
     await send('delete', `/calendar/${cancelled.id}`, anjali).expect(200);
+    await get(`/calendar/${cancelled.id}`, anjali).expect(404);
   });
 });
 
@@ -625,5 +626,55 @@ describe('announcements (D10, D18)', () => {
     expect(disk().keys()).toContain(second.key);
     await send('delete', `/calendar/${a.id}`, anjali).expect(200);
     expect(disk().keys()).not.toContain(second.key);
+  });
+});
+
+describe('notices (announcements without dates)', () => {
+  const notice = (cookie: string, extra: object = {}) =>
+    send('post', '/calendar', cookie, {
+      type: 'announcement', kind: 'notice', title: 'Uniform rule', description: 'Black aprons from today.', audienceSalonIds: ['s1'], ...extra,
+    });
+
+  it('is published now, shows on its publish day, and takes no dates', async () => {
+    const n = (await notice(anjali).expect(201)).body.data as Event & { kind: string };
+    expect(n).toMatchObject({ type: 'announcement', kind: 'notice', status: 'published', phase: null });
+    expect(n.permissions).toEqual({
+      canEdit: true, canDelete: false, actions: [{ action: 'revoke', label: 'Revoke notice', fields: { reason: 'optional' } }],
+    });
+    const on = async (day: string) =>
+      ((await get(`/calendar?from=${day}&to=${day}`, nisha).expect(200)).body.data.items as Event[]).map((e) => e.id);
+    expect(await on(today)).toContain(n.id);
+    expect(await on(addDays(today, 1))).not.toContain(n.id);
+    await get(`/calendar/${n.id}`, fathima).expect(404);
+
+    await notice(anjali, { startDate: today, endDate: today }).expect(400);
+    await notice(nisha).expect(403);
+    await notice(anjali, { description: ' ' }).expect(400);
+    await send('patch', `/calendar/${n.id}`, anjali, { endDate: addDays(today, 2) }).expect(400);
+    expect((await history(anjali, n.id))[0]).toMatchObject({ action: 'created', toStatus: 'published' });
+  });
+
+  it('the poster or admin edits it while published; revoke is final; only a revoked notice is deleted', async () => {
+    const n = (await notice(rahul).expect(201)).body.data as Event;
+    await send('patch', `/calendar/${n.id}`, anjali, { title: 'Mine' }).expect(403);
+    await send('patch', `/calendar/${n.id}`, admin, { title: 'Uniform rule (updated)' }).expect(200);
+
+    expect((await send('delete', `/calendar/${n.id}`, rahul).expect(400)).body.error.code).toBe('INVALID_TRANSITION');
+    await act(anjali, n, 'revoke').expect(403);
+    await act(rahul, n, 'cancel').expect(400);
+    const revoked = (await send('post', `/calendar/${n.id}/actions`, rahul, { action: 'revoke', from: 'published', reason: 'Wrong salon' }).expect(200)).body.data as Event;
+    expect(revoked).toMatchObject({ status: 'revoked', cancelReason: 'Wrong salon', permissions: { canEdit: false, canDelete: true, actions: [] } });
+    expect((await history(rahul, n.id))[0]).toMatchObject({ action: 'revoke', fromStatus: 'published', toStatus: 'revoked', note: 'Wrong salon' });
+
+    await send('post', `/calendar/${n.id}/actions`, rahul, { action: 'revoke', from: 'published' }).expect(409);
+    await send('patch', `/calendar/${n.id}`, rahul, { title: 'Again' }).expect(400);
+    await send('delete', `/calendar/${n.id}`, anjali).expect(403);
+    await send('delete', `/calendar/${n.id}`, rahul).expect(200);
+  });
+
+  it('a dated announcement is an event, as before', async () => {
+    const a = (await announce(anjali, { audienceSalonIds: ['s1'] }).expect(201)).body.data as Event & { kind: string };
+    expect(a).toMatchObject({ kind: 'event', status: 'scheduled', phase: 'live' });
+    await announce(anjali, { audienceSalonIds: ['s1'], kind: 'event', startDate: undefined }).expect(400);
   });
 });

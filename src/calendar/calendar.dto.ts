@@ -25,6 +25,7 @@ const MOMENT_MESSAGE = 'Use a date and time like 2026-12-12T18:00:00+05:30.';
 export const EVENT_TYPES = ['task', 'meeting', 'announcement'] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 export const PRIORITIES = ['low', 'normal', 'high'] as const;
+export const ANNOUNCEMENT_KINDS = ['notice', 'event'] as const;
 
 /** POST /calendar. Each type takes its own fields; the service refuses another type's fields (§2.8). */
 export class CreateEventDto {
@@ -76,12 +77,16 @@ export class CreateEventDto {
   @Matches(ID, { each: true, message: 'memberIds must be user ids.' })
   memberIds?: string[];
 
-  // Announcement
-  @ValidateIf((o: CreateEventDto) => o.type === 'announcement')
+  // Announcement: a dated `event` (the default) or a `notice`, which has no dates.
+  @IsOptional()
+  @IsIn(ANNOUNCEMENT_KINDS, { message: 'kind must be notice or event.' })
+  kind?: (typeof ANNOUNCEMENT_KINDS)[number];
+
+  @ValidateIf((o: CreateEventDto) => o.type === 'announcement' && o.kind !== 'notice')
   @Matches(DATE, { message: 'startDate must be a date (YYYY-MM-DD).' })
   startDate?: string;
 
-  @ValidateIf((o: CreateEventDto) => o.type === 'announcement')
+  @ValidateIf((o: CreateEventDto) => o.type === 'announcement' && o.kind !== 'notice')
   @Matches(DATE, { message: 'endDate must be a date (YYYY-MM-DD).' })
   endDate?: string;
 
@@ -176,12 +181,12 @@ export class UpdateEventDto {
 
 /** POST /calendar/:id/actions: one workflow step. `from` is the status the caller saw (409 if it moved on). */
 export class EventActionDto {
-  @IsIn(TASK_ACTIONS, { message: 'Unknown action.' })
-  action!: TaskAction;
+  @IsIn([...TASK_ACTIONS, 'revoke'], { message: 'Unknown action.' })
+  action!: TaskAction | 'revoke';
 
-  /** A task status, or `scheduled` for a meeting or an announcement. */
-  @IsIn([...TASK_STATUSES, 'scheduled'], { message: 'from must be the status you saw.' })
-  from!: (typeof TASK_STATUSES)[number] | 'scheduled';
+  /** A task status; `scheduled` for a meeting or an event; `published` for a notice. */
+  @IsIn([...TASK_STATUSES, 'scheduled', 'published'], { message: 'from must be the status you saw.' })
+  from!: (typeof TASK_STATUSES)[number] | 'scheduled' | 'published';
 
   @IsOptional()
   @IsString()

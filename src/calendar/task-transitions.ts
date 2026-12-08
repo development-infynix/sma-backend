@@ -24,8 +24,8 @@ export const OPEN_STATUSES: readonly TaskStatus[] = ['assigned', 'in_progress', 
 /** A task can be edited (title, description, deadline, priority) in these statuses, by C or S. */
 export const EDITABLE_STATUSES: readonly TaskStatus[] = ['assigned', 'in_progress', 'on_hold', 'failed'];
 
-/** A task can be deleted only before work starts, or once cancelled. */
-export const DELETABLE_STATUSES: readonly TaskStatus[] = ['assigned', 'cancelled'];
+/** A task can be deleted only once cancelled: anything else keeps its record (cancel first to remove a mistake). */
+export const DELETABLE_STATUSES: readonly TaskStatus[] = ['cancelled'];
 
 export const TASK_ACTIONS = [
   'start',

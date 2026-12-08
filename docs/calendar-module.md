@@ -1,6 +1,6 @@
 # Calendar module
 
-Status: **Phases 0–5 done** (last updated 2026-12-08). Backend `verify` passed (31 unit, 436 integration tests); frontend lint, typecheck and build pass, with 13 calendar tests. The per-role browser walk was skipped at the product owner's request, so the screen is checked by tests and builds only. Open items are in §6.
+Status: **Phases 0–5 done** (last updated 2026-12-08), plus **notices** (§2.6.1, migration `0019_calendar_notices`, applied to the real database 2026-12-08). Backend calendar integration tests 39/39; frontend calendar tests 15/15, lint, typecheck and build pass. The per-role browser walk was skipped at the product owner's request. Open items are in §6.
 **meetings** and **announcements**. Followups are held. Adapted from the ExploreWings calendar plan
 (`explorewings/docs/calendar-module.md`), fitted to one salon chain: four roles plus salon scope,
 India time only, and text ids.
@@ -40,7 +40,8 @@ permissions), one round trip per statement, no query inside a loop.
 |---|---|---|---|
 | `task` | The deadline day | §2.3 | The status; `Assigned (n+1)` after a reject; `Extension requested` while one is pending |
 | `meeting` | Every India day it covers (one, unless it runs past midnight) | `scheduled`, `cancelled` | `Upcoming` / `Live` / `Ended` / `Cancelled`, worked out when read |
-| `announcement` | Every India day from start to end | `scheduled`, `cancelled` | Same as meetings |
+| `announcement`, kind `event` | Every India day from start to end | `scheduled`, `cancelled` | Same as meetings |
+| `announcement`, kind `notice` | The day it was published | `published`, `revoked` | `Published` / `Revoked` |
 
 ### 2.2 Who does what
 | | Admin | Cluster manager | Salon manager | Staff |
@@ -110,7 +111,8 @@ Actors: **A** is the assignee, **C** the creator, **S** admin, and **sys** the b
 - **Edit** (`PATCH`: title, description, deadline, priority): by C or S while the task is
   `assigned`, `in_progress`, `on_hold` or `failed`. A new future deadline on a `failed` task
   returns it to `assigned`. The assignee never edits fields; they only act.
-- **Delete:** by C or S, only while the task is `assigned` (not yet started) or `cancelled`.
+- **Delete:** by C or S, only once the task is `cancelled`. Every other status keeps its record
+  (a reject, a reassign, a failure); a task made by mistake is cancelled first, then deleted.
   Otherwise, cancel it first.
 - **Self-assigned tasks** skip review, cancel requests and extension requests. The owner simply
   edits the deadline, holds the task, or cancels it.
@@ -157,6 +159,19 @@ hold, a cancelled task ends on the cancel. The log is written in the same statem
 - Edits: `PATCH` with `imageKey` (a new upload, the old file is deleted after the commit) or
   `removeImage: true`. Uploads go to `POST /calendar/files`, stored as `calendar/<user>/<uuid>.<ext>`.
 
+#### 2.6.1 Notices (owner-confirmed 2026-12-08)
+An announcement is one of two kinds, chosen with **Notice** / **Event** tabs when it is created and
+fixed after. An **event** is everything in §2.6 above, unchanged (existing announcements became
+events). A **notice**:
+- Has no start or end date. It is published when posted and shows on that India day (its
+  `starts_at` and `ends_at` are the publish moment). A description is required, as for events.
+- Same posters, salons, visibility and optional image as an event.
+- Statuses: `published`, then `revoked`. Revoking is final: `POST /calendar/:id/actions
+  { action: 'revoke', from: 'published', reason? }`, by the poster or admin; the reason shows as
+  "Revoked because". There is no re-publish: post a new notice.
+- Edit (title, message, salons, image) by the poster or admin while published; dates are a 400.
+- Delete only once revoked (a 400 `INVALID_TRANSITION` before that).
+
 ### 2.7 Data
 ```sql
 calendar_events(
@@ -179,11 +194,12 @@ calendar_events(
   -- meeting
   location text,
   -- announcement
+  kind text,                                         -- 'notice' or 'event'; null for tasks and meetings
   audience_all boolean, audience_salon_ids text[],
   image_key text unique, image_name text, image_content_type text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  check (/* status per type */),
+  check (/* status per type: events scheduled/cancelled, notices published/revoked */),
   check (/* task: assignee + priority set; meeting: location set; announcement: audience set */),
   check (/* on_hold ⇔ hold_until set; cancel_requested ⇔ previous_status set */),
   check (/* extension_until and extension_reason set together */),
@@ -232,8 +248,8 @@ three types, plus the image field), `people-picker.tsx` and `labels.ts`.
 - **Desktop (≥960px):** **Schedule** on the left (the chosen day's cards, latest change first,
   with Refresh and **New**; New offers only what the role may create) and the month on the right
   (a full-height bordered grid with one dot per type on every day an event covers, and a date
-  switcher: the date, as "Tue, 8 Dec 2026", goes to today; the arrows change month). Both stop at
-  85dvh. **Phone:** the month at its natural height (52px rows); tapping any day, the chosen one
+  switcher: the date, as "Tue, 8 Dec 2026", goes to today; the arrows change month). Both fill
+  the main area exactly (window − 64px top bar − padding), so the window never scrolls. **Phone:** the month at its natural height (52px rows); tapping any day, the chosen one
   included, opens that day's schedule in a drawer.
 - **Schedule cards:** the title, the type with its dot, two or three detail lines with icons
   (task: due time, assignee, salon; meeting: time, place, people; announcement: dates, salons),
@@ -242,6 +258,8 @@ three types, plus the image field), `people-picker.tsx` and `labels.ts`.
   tabs), the cards are raised clay (`--clay-card`, `--clay-raised` on hover, `--clay-pressed`
   when pressed).
 - **Type marks:** task coral (`--accent`), meeting blue (`--info`), announcement ochre (`--warn`).
+  Cards and the drawer name an announcement by its kind, **Notice** or **Event**; a notice card
+  shows its publish time and salons.
 - **No filters:** picking a date is the only one. No type, status, Mine or person filters, and no
   multi-day announcement bars (dots instead). The API still takes `type`, `status`,
   `assigneeId` and `mine`.
@@ -256,7 +274,7 @@ three types, plus the image field), `people-picker.tsx` and `labels.ts`.
   409 shows the event as it now stands, with a toast.
 - **New/edit form:** task: title, description, assignee (picker scoped by D3), deadline,
   priority. Meeting: title, description, start, duration, location, members. Announcement: title,
-  message (required), date range, salons (a folding list; a new announcement starts with every
+  message (required), date range (events only; **Notice** / **Event** tabs at the top on create, Notice first), salons (a folding list; a new announcement starts with every
   salon the poster may reach: "All salons" for admin), and an image (a drop zone for a click or a
   dropped file, checked for type and 2 MB before upload; then a preview with Replace and Remove;
   removing a saved image happens on save, with **Keep it** to undo).

@@ -134,6 +134,13 @@
       "when": 1796714029784,
       "tag": "0018_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796728596684,
+      "tag": "0019_calendar_notices",
+      "breakpoints": true
     }
   ]
 }
