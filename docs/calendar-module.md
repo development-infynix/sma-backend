@@ -1,6 +1,6 @@
 # Calendar module
 
-Status: **Phases 0–5 done** (last updated 2026-12-08), plus **notices** (§2.6.1, migration `0019_calendar_notices`, applied to the real database 2026-12-08). Backend calendar integration tests 40/40; frontend calendar tests 15/15, lint, typecheck and build pass. The per-role browser walk was skipped at the product owner's request. Open items are in §6.
+Status: **Phases 0–5 done** (last updated 2026-12-09), plus **notices** (§2.6.1, migration `0019_calendar_notices`, applied to the real database 2026-12-08). Backend calendar integration tests 40/40; frontend calendar tests 15/15, lint, typecheck and build pass. The product owner has checked it in the browser. Open items are in §6.
 **meetings** and **announcements**. Followups are held. Adapted from the ExploreWings calendar plan
 (`explorewings/docs/calendar-module.md`), fitted to one salon chain: four roles plus salon scope,
 India time only, and text ids.
@@ -382,12 +382,11 @@ Frontend `src/modules/calendar/*.spec.tsx`: grid with multi-day announcements; a
 validation; the New menu per role; mobile day drawer.
 
 ## 6. Open items
-- **Browser walk not done.** Layout, phone view, image field, salon list and the status dropdown are
-  covered by unit tests and builds only.
 - **Unused uploads stay in storage.** An image uploaded and then replaced before saving, or left
   behind by a cancelled form, is never deleted; nor is a file whose best-effort delete failed (it
   is only logged). A cleanup job for `calendar/` keys no event holds would close both.
 - **Admin cannot assign a task to another admin** (`ASSIGNABLE`, `u.role <> 'admin'`). Kept as
   built; a one-line change if wanted.
-- **Not built:** followups (D2), calendar notifications (D11), and the type, status, Mine and
+- **Followups (D2)** come after the Sales module.
+- **Not built:** calendar notifications (D11), and the type, status, Mine and
   person filters (dropped from the screen by the owner; the API keeps them).
