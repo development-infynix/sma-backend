@@ -1,6 +1,7 @@
 # Sales module, slice 1: Targets and Payments
 
-Status: **built** (2026-12-09): slice 1, Targets and Payments. The revenue view comes in a later slice
+Status: **built** (2026-12-09): slice 1, Targets and Payments. Screens as built in §2.2 and §2.3
+(salon and payment cards, per-salon target drawer, docked total). The revenue view comes in a later slice
 and will read these tables.
 
 The Sales menu gets two tabs first: **Targets** (admin sets each salon's monthly service and product
@@ -30,13 +31,13 @@ will read these tables.
 | S9 | **Tab permissions:** admin turns each Sales tab on or off per role in Settings › Permissions, as switches under the Sales menu. |
 | S10 | **Default tab access** (the migration): cluster and salon managers get Sales with **Targets and Payments**; staff get Sales with **Payments only**. |
 | S11 | **Payment date:** today by default. Staff, salon and cluster managers may choose today or any of the **7 days before it** (8 dates in all); admin any past date. Never a future date. The same window applies when an edit changes the date. |
-| S12 | **Payments are cancelled, never deleted on their own.** A payment is **Paid** or **Cancelled**. Cancelling (with an optional reason) keeps it in the table, marked Cancelled and struck through, and leaves it out of every total. A cancelled payment cannot be edited or un-cancelled; record a new one instead. Cancelling follows S8. The one way a payment is deleted is with its client (S15). |
+| S12 | **Payments are cancelled, never deleted on their own.** A payment is **Paid** or **Cancelled**. Cancelling (with an optional reason) keeps it in the list, marked Cancelled, muted, with its total struck through, and leaves it out of every total. A cancelled payment cannot be edited or un-cancelled; record a new one instead. Cancelling follows S8. The one way a payment is deleted is with its client (S15). |
 | S13 | **The client: pick or add.** The record drawer has two options: **Pick from clients** (search by name or phone, server-side) or **Add new client** (name plus phone or email). Adding creates the client in the Clients directory with the usual duplicate rules; a duplicate is offered for picking instead. The picker shows name and phone to everyone who records payments, even where the Clients menu is off (owner-confirmed, §7, V15). |
 | S14 | **One bill, one payment, split.** A payment carries both a **service** and a **product** amount; either may be zero, not both. |
 | S15 | **Deleting a client deletes their payments.** `payments.client_id` cascades. Every Clients delete confirmation (one client, a selection, an import's clients) warns with the number of payments that go too, when there are any: "3 payments are recorded for this client. Deleting the client deletes them and their history too." Their `payment_activity_log` rows cascade with them. |
 | S16 | **Staff never get Targets.** `sales:targets` is locked for staff in Permissions, like Staff and Checklists (BR-39 style). |
 | S17 | **Targets closing day.** Admin sets a day of the month (1–28, default 5) in the Sales settings. A month's targets can be set or changed **until the end of that day of the same month** (India time); after it they are read-only for everyone. Future months are always open. |
-| S18 | **Copy from last month** is offered only while the chosen month has **no targets at all** and is still open. It fills every live salon from the previous month; archived salons are skipped. |
+| S18 | **Import from last month, per salon** (owner, revised 2026-12-09). Each salon's target drawer offers **Import** while the month is open and that salon had a target last month; it fills the drawer's two fields and saves only with **Save**. The first plan, one bulk **Copy from last month** for every salon while the month is empty, was dropped from the screen; its endpoint stays (§2.5) unused. |
 
 ## 2. The module
 
@@ -56,46 +57,65 @@ the person also has Sales.
 
 ### 2.2 Targets
 
-- **Month selector:** this month by default; earlier months to look back; the next two months to
-  set ahead.
-- **Cards, one per salon:** salon name, manager, **Service** target, **Product** target and the
-  total. A salon with no target row shows "No target set". Saving `0` in both fields **deletes** the
-  row, so "no target" is always the absence of a row, and S18's "no targets at all" means no rows for
-  the month.
-  - **Admin:** while the month is open (S17), each card has two rupee fields that save when a field
-    loses focus, with a toast. Once closed, the cards are read-only with "Closed on 5 March".
-    **Copy from <last month>** shows only as S18 allows. Cards are grouped under each cluster, with
-    the cluster's total at the head of the group; salons with no cluster come last. A gear button
-    opens the **Sales settings** drawer (closing day), in the style of the Reports settings drawer.
-  - **Cluster manager:** their cluster's total card first, then their salons' cards, view only.
-  - **Salon manager:** their salon's card, view only.
-  - Archived salons never show.
+- **Bar:** the month menu (this month by default; earlier months to look back; the next two months
+  to set ahead). Its foot, and the button's tooltip, say **"Targets open until 5 Dec"** or
+  **"Targets closed on 5 Dec"** (S17). Admin also gets a gear button that opens the **Sales
+  settings** drawer (closing day), in the style of the Reports settings drawer.
+- **Cards, one per salon,** grouped under each cluster with the group's head showing the number of
+  salons and their total ("3 salons · ₹12,00,000 target"); salons with no cluster come last.
+  Archived salons never show.
+  - A card shows the salon, its manager, the month's **total** as the lead figure, then the
+    **Service** and **Product** split under a hairline. A chevron marks that it opens.
+  - A salon with no target row is a dashed, unfilled card: "+ Set target" for admin while the month
+    is open, "No target set" otherwise.
+  - Saving `0` in both fields **deletes** the row, so "no target" is always the absence of a row.
+  - When the month has no target rows and the viewer cannot set any, the page shows one empty state
+    ("No targets for December 2026") instead of the cards.
+- **A card opens the salon's target drawer:**
+  - **Admin, month open:** the month's card with two rupee fields (grouped as ₹6,00,000 when not
+    being typed in) and a live total; the **last month** card with its figures and an **Import**
+    button in its head (S18; "Imported" once the fields match); a **Salon** card (manager, cluster,
+    targets open until / closed on). **Cancel** and **Save** in the footer; Save is enabled only
+    when a figure changed, and toasts.
+  - **Everyone else, or a closed month:** the same cards read-only.
+  - The drawer shows one centred loader until last month's figures arrive, then everything at once.
+- **Who sees which cards:** admin, every live salon; cluster manager, their salons; salon manager,
+  their salon. All but admin are view only.
 - **Amounts:** whole rupees, `0` to `99,99,99,999` (999,999,999), `en-IN` grouping (₹6,00,000).
   Payments use the same cap.
 
 ### 2.3 Payments
 
-- **Table:** Date · Client (name and phone) · Salon (admin and cluster only) · Service · Product ·
-  Total · Method · Status · Recorded by. 100 a page, newest first. Cancelled rows stay, muted and
-  struck through, with "Cancelled" as their status. The **footer totals** service, product and total
-  for the matching **paid** payments, across all pages. Cancelled payments never count, whatever the
-  status filter shows.
-- **Filters:** month (this month by default), salon (admin and cluster), method, status (Paid by
-  default, Cancelled, All). Search by client name or phone in the same modal style as Clients.
-- **Record payment** (primary button): a drawer with:
-  - **Client** (S13): **Pick from clients** (a search box, name or phone, server-side after a pause)
-    or **Add new client** (name, phone, email; saved to Clients together with the payment; a
-    duplicate shows the existing client to pick).
-  - **Salon** (cluster: one of theirs; admin: any live salon; others: fixed and shown). A staff
-    member or salon manager with no salon sees "You are not allocated to a salon yet." and cannot
-    record.
-  - **Date** (S11), **Service ₹**, **Product ₹** (at least one above zero), **Method** (Cash, UPI,
-    Card), **Note** (optional, 500 characters).
-- **A row opens a drawer:** Details (everything above, recorded by and when, and the cancel reason)
-  and History (created, edited with what changed, cancelled), using the shared History timeline.
-  **Edit** and **Cancel payment** show while S8 allows and the payment is paid; cancelling asks for
-  confirmation and an optional reason.
-- Phone: each row becomes a card (client and total on top, date, method and recorder below).
+- **Bar** (one row of keys, as design.md's bar): **Search** (modal, name or phone, within the
+  month, in the Clients search style), a **filter funnel** (Salon for admin and cluster with more
+  than one salon; Status: Paid by default, Cancelled, Paid and cancelled; Method: any, Cash, UPI,
+  Card), the **month** menu and **+ Payment** (record).
+- **Cards, one per payment,** at every width (a grid on desktop, one column on phones), 100 a page,
+  newest first. A card shows the client's name and phone, the **total**, the date (and the salon
+  for admin and cluster) and the status as plain text: **Paid** in the success colour,
+  **Cancelled** muted. A cancelled card is muted with only its total struck through. Every other
+  detail is in the drawer the card opens.
+- **Footer:** docked to the bottom of the screen at every width (from the sidebar's edge on
+  desktop): the count ("2 payments", with the pager when there is more than one page) and the
+  month's **total** of the matching **paid** payments across all pages, labelled "Paid" when
+  cancelled payments are also shown. Cancelled payments never count; when only cancelled payments
+  are shown, the footer shows just the count.
+- **Empty:** "No payments in December 2026" with the payments illustration, or "No payments match"
+  when the filters hide everything.
+- **Record payment:** a drawer with:
+  - **Client** (S13): tabs **Pick from clients** (a search box, name or phone, server-side after a
+    pause; skeleton rows while it loads) or **Add new client** (name, then phone and email; saved
+    to Clients together with the payment; a duplicate shows the existing client to pick).
+  - **Salon** (cluster: one of theirs; admin: any live salon; shown, not chosen, when there is only
+    one). A staff member or salon manager with no salon sees "You are not allocated to a salon
+    yet." and cannot record.
+  - **Date** (S11) and **Method** (Cash, UPI, Card) side by side; **Service ₹** and **Product ₹**
+    (at least one above zero) with a live total; **Note** (optional, 500 characters).
+- **A card opens the payment drawer:** Details (payment, amounts, recorded by and when, and the
+  cancel reason) and History (created, edited with what changed, cancelled), using the shared
+  History timeline. **Edit** and **Cancel payment** show while S8 allows and the payment is paid;
+  cancelling asks for confirmation and an optional reason.
+- **Phones:** the bar's tabs and four keys scale down to share one row down to 360px.
 
 ### 2.4 Data
 
@@ -167,7 +187,7 @@ payment_activity_log
 | PATCH | `/sales/settings` | admin | `{targetCloseDay}` 1–28 |
 | GET | `/sales/targets?month=` | `sales:targets` | the caller's live salons with that month's targets, manager and cluster names, plus `open`, `closesOn` and `hasAny` (the month has at least one target row); one statement |
 | PUT | `/sales/targets/:salonId/:month` | admin | `{service, product}`; upsert, or delete the row when both are `0`; `409` once the month is closed ("March targets closed on 5 March.") |
-| POST | `/sales/targets/copy` | admin | `{month}`; only while open and empty (S18), else `409`; one statement; `{copied}` |
+| POST | `/sales/targets/copy` | admin | `{month}`; only while open and empty, else `409`; one statement; `{copied}`. Built, not used by the screen since S18 was revised |
 | GET | `/sales/payments` | `sales:payments` | `month`, `salonId?`, `method?`, `status?`, `q?`, `page`; page + count + paid-only totals from one statement |
 | GET | `/sales/payments/clients?q=` | `sales:payments` | the client picker: name and phone, 20 matches. Declared before `/:id` |
 | GET | `/sales/payments/:id` | `sales:payments` | one payment |
@@ -192,9 +212,14 @@ Clients additions for S15:
 
 - `/_authed/sales` becomes the Sales screen: the Settings tab layout with **Payments** and
   **Targets** (only the tabs the person has; the first allowed one opens).
-- `src/api/sales.ts`, `src/modules/sales/`: `sales-page.tsx`, `targets-panel.tsx` (cards),
-  `sales-settings-drawer.tsx` (closing day), `payments-panel.tsx` (table, filters, totals),
-  `payment-drawer.tsx` (record, details, history), `client-picker.tsx`.
+- `src/api/sales.ts`, `src/modules/sales/`: `sales-page.tsx` (tabs and the bar the panels portal
+  into), `filters.tsx` (month menu, filter funnel), `targets-panel.tsx` (salon cards),
+  `target-drawer.tsx` (a salon's target, import from last month), `sales-settings-drawer.tsx`
+  (closing day), `payments-panel.tsx` (payment cards, docked total), `payment-search.tsx` (search
+  modal), `payment-drawer.tsx` (record, details, history), `client-picker.tsx` (search with
+  skeleton rows), `labels.ts`.
+- Shared: `EmptyState` gains the `payments` and `targets` illustrations; `Loader` gains `small`;
+  any drawer body holding only a loader centres it.
 - Settings › Permissions: under the Sales switch, two indented switches, **Targets** and
   **Payments**, disabled while Sales is off; staff's Targets is locked with its reason.
 - Clients: the three delete confirmations add the S15 warning.
@@ -217,7 +242,7 @@ figures, cluster stretch targets, refunds, receipts and printing, payment gatewa
 
 ### Phase 1: targets API and tab, with Sales settings
 ### Phase 2: payments API
-### Phase 3: payments tab (table, drawer, client picker, history)
+### Phase 3: payments tab (cards, drawer, client picker, history)
 ### Phase 4: Clients delete warnings (S15)
 `paymentCount` in the Clients API and the warning in the three confirmations.
 
@@ -246,16 +271,17 @@ guard), and only on the way to the 409.
 
 - **Permissions:** a tab switched off hides the tab and refuses its API; a tab saved while Sales is
   off is dropped; Sales on with no tab is refused; staff can never get Targets; the defaults (S10).
-- **Targets:** admin sets, clears with 0/0 and copies; copy only while empty and open, archived
-  salons skipped, an empty source month copies nothing; edits refused after the closing day (India
-  time, the day itself still open) and allowed for future months; the closing day saved by admin
-  only; cluster sees only their salons and the right total; a manager only theirs; archived salons
-  never listed; another role cannot write.
+- **Targets:** admin sets, clears with 0/0 and imports last month in a salon's drawer; the copy
+  endpoint only while empty and open, archived salons skipped, an empty source month copies
+  nothing; edits refused after the closing day (India time, the day itself still open) and allowed
+  for future months; the closing day saved by admin only; cluster sees only their salons and the
+  right total; a manager only theirs; archived salons never listed; another role cannot write.
 - **Payments:**
   - each role records in its own salon only; a cluster manager cannot pick another cluster's salon
     (`403 OUT_OF_SCOPE`); an unallocated staff member or manager is refused;
   - amounts: one zero accepted, both zero refused (DTO and database); method validated;
-  - date window per role (S11), including the 7th day before today and refusing the 8th; a future date refused; re-checked when an edit changes the date;
+  - date window per role (S11), including the 7th day before today and refusing the 8th; a future
+    date refused; re-checked when an edit changes the date;
   - a new client is created with the payment; a duplicate is refused with the existing client named
     and nothing saved; a concurrent duplicate is the same 409;
   - the recorder edits and cancels on the same India day and is refused after midnight; admin any
