@@ -255,5 +255,6 @@ rules; the delete flows' progress.
 
 ## 6. Open items
 - **Browser walk** for each role, at 360px and 1440px (phase 4).
-- **A selection does not survive a reload**: ticked rows on other pages are kept while the screen
-  is open, and cleared after a delete.
+- **Selection** (admin) is kept in the browser tab's session storage: it survives a reload and
+  paging, is cleared by Clear, after a delete, or when the tab closes, and is never loaded for
+  another role.
