@@ -163,20 +163,23 @@ duplicate.
 
 ### 2.7 Frontend
 Files: `src/api/clients.ts` and `src/modules/clients/`: `clients-page.tsx` (tabs, toolbar, table,
-cards, paging), `client-drawer.tsx` (the add drawer, and the client drawer: Details / History,
+cards, paging), `search-dialog.tsx` (the search modal), `client-drawer.tsx` (the add drawer, and the client drawer: Details / History,
 inline edit, delete), `client-form.tsx` (add and edit: name, phone, email, custom fields),
 `import-wizard.tsx` (the four steps and the batched upload), `sheet.ts` (reading the file, guessing
 columns, batching), `imports-panel.tsx` (the cards and their delete flow) and `labels.ts`.
 - Route `/_authed/clients`; its loader fetches the first page. Tab, search, page and filter are
   screen state, not in the URL.
-- **Clients tab:** search (300 ms debounce, back to page 1), an import filter (All clients, or one
-  import), and **Add** (Form, or Import for admin). Desktop: a table of Name, Phone, Email, Added
+- **Clients tab:** a **Search** button (a key like Add) opens a search modal: typed text goes to
+  `GET /clients?q=` after a 300 ms pause; ↑/↓ and Enter, or a click, open the client's drawer. Then
+  an import filter (All clients, or one import) and **Add** (Form, or Import for admin). Desktop: a table of Name, Phone, Email, Added
   (date and salon) and View. Phone: one card per client. 100 a page with the shared pager.
 - **Admin selection:** a tick per row; ticked rows replace Add with a red **Delete (N)**, sent 100
   ids a request with a progress bar in the confirmation. The selection survives paging.
-- **Imports tab:** one card per import: name, file name, live client count, "212 added · 9
-  already clients · 3 skipped", status and date. **View clients** opens the Clients tab filtered to
-  it; **Delete** (admin) runs the card flow in §2.4.
+- **Imports tab:** one card per import, in the Checklists day-card pattern: name, status as
+  coloured text top right, date · by, a 6px bar splitting the file's rows into added (coral),
+  already clients (grey) and skipped (red) with the numbers under it ("212 of 224 rows added ·
+  9 already clients · 3 skipped"), then "N clients now" (live) and, for admin, a quiet trash tool.
+  The whole card opens its clients in the Clients tab; **Delete** (admin) runs the card flow in §2.4.
 - **Drawer:** **Details** (phone, email, added by / at / when, source, custom fields) and
   **History** (§2.3). Edit and Delete in a footer, for those allowed. Edit is inline in the drawer;
   a 409 shows its message under the field it names.
