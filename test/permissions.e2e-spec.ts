@@ -2,9 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'notifications', 'calendar', 'deepclean', 'contests', 'approvals', 'records', 'incentives', 'checklists'],
-  manager: ['today', 'sales', 'notifications', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
-  staff: ['notifications', 'calendar'],
+  cluster: ['dashboard', 'sales', 'calendar', 'deepclean', 'contests', 'approvals', 'incentives', 'checklists'],
+  manager: ['sales', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
+  staff: ['calendar'],
 };
 
 let ctx: TestContext;
@@ -70,17 +70,17 @@ describe('BR-42 menu permissions', () => {
   it('are part of the signed-in person, and change on the next request', async () => {
     expect((await get('/auth/me', manager)).body.data.menus).toEqual(DEFAULTS.manager);
     expect((await get('/auth/me', admin)).body.data.menus).toEqual([]);
-    const saved = await save('manager', ['records', 'today']).expect(200);
-    expect(saved.body.data).toEqual(['today', 'records']);
-    expect((await get('/auth/me', manager)).body.data.menus).toEqual(['today', 'records']);
-    expect((await get('/bootstrap', manager)).body.data.user.menus).toEqual(['today', 'records']);
+    const saved = await save('manager', ['reports', 'sales']).expect(200);
+    expect(saved.body.data).toEqual(['sales', 'reports']);
+    expect((await get('/auth/me', manager)).body.data.menus).toEqual(['sales', 'reports']);
+    expect((await get('/bootstrap', manager)).body.data.user.menus).toEqual(['sales', 'reports']);
     const signedIn = await ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN).send({ username: 'anjali', password: 'Anjali@1234' }).expect(200);
-    expect(signedIn.body.data.user.menus).toEqual(['today', 'records']);
+    expect(signedIn.body.data.user.menus).toEqual(['sales', 'reports']);
     expect((await get('/auth/me', cluster)).body.data.menus).toEqual(DEFAULTS.cluster);
   });
 
   it('with Staff off, salon managers cannot use accounts or the log', async () => {
-    await save('manager', ['today']).expect(200);
+    await save('manager', ['sales']).expect(200);
     expect((await get('/users', manager).expect(403)).body.error.message).toBe('You do not have access to this menu.');
     await get('/settings/logs', manager).expect(403);
     const write = (method: 'post' | 'patch', path: string, body: object) =>
@@ -111,13 +111,13 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('every menu on gives staff no account access', async () => {
-    await save('staff', ['dashboard', 'today', 'sales', 'approvals', 'records']).expect(200);
+    await save('staff', ['dashboard', 'sales', 'approvals', 'incentives']).expect(200);
     await get('/users', staff).expect(403);
     await get('/permissions', staff).expect(403);
   });
 
   it('are logged for admin only, and not when nothing changed', async () => {
-    await save('staff', ['calendar', 'notifications']).expect(200);
+    await save('staff', ['calendar', 'reports']).expect(200);
     await save('staff', ['calendar', 'contests']).expect(200);
     const items = (await get('/settings/logs', admin)).body.data.items;
     expect(items).toHaveLength(1);
@@ -125,7 +125,7 @@ describe('BR-42 menu permissions', () => {
       action: 'permissions_changed',
       subjectName: 'staff',
       byMe: true,
-      changes: [{ field: 'menusOn', to: 'contests' }, { field: 'menusOff', to: 'notifications' }],
+      changes: [{ field: 'menusOn', to: 'contests' }, { field: 'menusOff', to: 'reports' }],
     });
     for (const cookie of [cluster, manager, staff]) {
       expect((await get('/settings/logs', cookie)).body.data.items).toEqual([]);

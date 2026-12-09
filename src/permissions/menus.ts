@@ -3,16 +3,13 @@ import type { Role } from '../auth/actor.js';
 /** Every sidebar menu the admin can give a role (BR-42), in display order. Settings is role-specific. */
 export const MENUS = [
   'dashboard',
-  'today',
   'sales',
-  'notifications',
   'calendar',
   'deepclean',
   'contests',
   'history',
   'staff',
   'approvals',
-  'records',
   'incentives',
   'checklists',
   'reports',
