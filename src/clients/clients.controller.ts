@@ -11,6 +11,7 @@ import {
   ImportBatchDto,
   ListClientsDto,
   PageDto,
+  PaymentCountDto,
   UpdateClientDto,
 } from './clients.dto.js';
 import { ClientsService } from './clients.service.js';
@@ -51,6 +52,14 @@ export class ClientsController {
   @HttpCode(HttpStatus.OK)
   removeMany(@Body() input: DeleteClientsDto) {
     return this.clients.removeMany(input.ids);
+  }
+
+  /** How many payments a selection has, for the delete warnings (S15). */
+  @Post('payment-count')
+  @Roles('admin')
+  @HttpCode(HttpStatus.OK)
+  paymentCount(@Body() input: PaymentCountDto) {
+    return this.clients.paymentCount(input.ids);
   }
 
   @Patch(':id')

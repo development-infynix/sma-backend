@@ -18,6 +18,8 @@ export type ClientImport = {
   skippedCount: number;
   /** The clients still linked to it, counted now. */
   clientCount: number;
+  /** The payments recorded for them; deleting the import's clients deletes these too (S15). */
+  paymentCount: number;
   createdBy: { id: string; name: string } | null;
   createdAt: string;
   updatedAt: string;
@@ -33,6 +35,7 @@ type Row = Omit<ClientImport, 'createdBy' | 'createdAt' | 'updatedAt'> & {
 const COLUMNS = `i.id, i.name, i.file_name as "fileName", i.status, i.row_count as "rowCount",
        i.added_count as "addedCount", i.duplicate_count as "duplicateCount", i.skipped_count as "skippedCount",
        (select count(*)::int from clients c where c.import_id = i.id) as "clientCount",
+       (select count(*)::int from payments p join clients c on c.id = p.client_id where c.import_id = i.id) as "paymentCount",
        i.created_by as "createdById", u.name as "createdByName", i.created_at as "createdAt", i.updated_at as "updatedAt"`;
 const JOINS = 'left join users u on u.id = i.created_by';
 
@@ -214,6 +217,7 @@ function toImport(row: Row): ClientImport {
     duplicateCount: row.duplicateCount,
     skippedCount: row.skippedCount,
     clientCount: row.clientCount,
+    paymentCount: row.paymentCount,
     createdBy: row.createdById ? { id: row.createdById, name: row.createdByName ?? 'Someone' } : null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),

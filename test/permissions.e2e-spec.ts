@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'deepclean', 'contests', 'approvals', 'incentives', 'checklists'],
-  manager: ['sales', 'clients', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
+  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'deepclean', 'contests', 'approvals', 'incentives', 'checklists', 'sales:targets', 'sales:payments'],
+  manager: ['sales', 'clients', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists', 'sales:targets', 'sales:payments'],
   staff: ['calendar'],
 };
 
@@ -35,7 +35,7 @@ const save = (role: string, menus: unknown, cookie = admin) =>
 describe('BR-42 menu permissions', () => {
   it('start as the menus each role had, in the migration', async () => {
     const rows = await ctx.db.query<{ role: string; n: number }>('select role, count(*)::int as n from role_menus group by role order by role');
-    expect(rows.rows).toEqual([{ role: 'cluster', n: 9 }, { role: 'manager', n: 8 }, { role: 'staff', n: 1 }]);
+    expect(rows.rows).toEqual([{ role: 'cluster', n: 11 }, { role: 'manager', n: 10 }, { role: 'staff', n: 1 }]);
     expect((await get('/permissions', admin).expect(200)).body.data).toEqual(DEFAULTS);
   });
 
@@ -58,6 +58,9 @@ describe('BR-42 menu permissions', () => {
     ['staff', ['calendar', 'staff']],
     ['staff', ['calendar', 'salons']],
     ['staff', ['calendar', 'checklists']],
+    ['staff', ['sales:targets']],
+    ['manager', ['sales']],
+    ['manager', ['sales:payments']],
   ])('refuses %s %j and changes nothing', async (role, menus) => {
     await save(role, menus).expect(400);
     expect((await get('/permissions', admin)).body.data).toEqual(DEFAULTS);
@@ -70,17 +73,17 @@ describe('BR-42 menu permissions', () => {
   it('are part of the signed-in person, and change on the next request', async () => {
     expect((await get('/auth/me', manager)).body.data.menus).toEqual(DEFAULTS.manager);
     expect((await get('/auth/me', admin)).body.data.menus).toEqual([]);
-    const saved = await save('manager', ['reports', 'sales']).expect(200);
-    expect(saved.body.data).toEqual(['sales', 'reports']);
-    expect((await get('/auth/me', manager)).body.data.menus).toEqual(['sales', 'reports']);
-    expect((await get('/bootstrap', manager)).body.data.user.menus).toEqual(['sales', 'reports']);
+    const saved = await save('manager', ['reports', 'sales', 'sales:payments']).expect(200);
+    expect(saved.body.data).toEqual(['sales', 'reports', 'sales:payments']);
+    expect((await get('/auth/me', manager)).body.data.menus).toEqual(['sales', 'reports', 'sales:payments']);
+    expect((await get('/bootstrap', manager)).body.data.user.menus).toEqual(['sales', 'reports', 'sales:payments']);
     const signedIn = await ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN).send({ username: 'anjali', password: 'Anjali@1234' }).expect(200);
-    expect(signedIn.body.data.user.menus).toEqual(['sales', 'reports']);
+    expect(signedIn.body.data.user.menus).toEqual(['sales', 'reports', 'sales:payments']);
     expect((await get('/auth/me', cluster)).body.data.menus).toEqual(DEFAULTS.cluster);
   });
 
   it('with Staff off, salon managers cannot use accounts or the log', async () => {
-    await save('manager', ['sales']).expect(200);
+    await save('manager', ['sales', 'sales:payments']).expect(200);
     expect((await get('/users', manager).expect(403)).body.error.message).toBe('You do not have access to this menu.');
     await get('/settings/logs', manager).expect(403);
     const write = (method: 'post' | 'patch', path: string, body: object) =>
@@ -111,7 +114,7 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('every menu on gives staff no account access', async () => {
-    await save('staff', ['dashboard', 'sales', 'approvals', 'incentives']).expect(200);
+    await save('staff', ['dashboard', 'sales', 'sales:payments', 'approvals', 'incentives']).expect(200);
     await get('/users', staff).expect(403);
     await get('/permissions', staff).expect(403);
   });
@@ -133,9 +136,9 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('two saves at once leave one of them whole', async () => {
-    await Promise.all([save('staff', ['calendar', 'sales']), save('staff', ['history', 'contests'])]);
+    await Promise.all([save('staff', ['calendar', 'sales', 'sales:payments']), save('staff', ['history', 'contests'])]);
     const result = (await get('/permissions', admin)).body.data.staff;
-    expect([['sales', 'calendar'], ['contests', 'history']]).toContainEqual(result);
+    expect([['sales', 'calendar', 'sales:payments'], ['contests', 'history']]).toContainEqual(result);
   });
 
   it('add no statement to a request', async () => {

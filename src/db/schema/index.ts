@@ -7,3 +7,4 @@ export * from './records.js';
 export * from './reports.js';
 export * from './calendar.js';
 export * from './clients.js';
+export * from './sales.js';

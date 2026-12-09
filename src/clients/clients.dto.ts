@@ -85,6 +85,15 @@ export class DeleteClientsDto {
   ids!: string[];
 }
 
+/** POST /clients/payment-count: a selection, up to 1,000 ids (S15). */
+export class PaymentCountDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Choose at least one client.' })
+  @ArrayMaxSize(1000, { message: 'Count at most 1,000 clients at a time.' })
+  @Matches(ID, { each: true, message: 'ids must be client ids.' })
+  ids!: string[];
+}
+
 /** POST /client-imports. */
 export class CreateImportDto {
   @IsString()

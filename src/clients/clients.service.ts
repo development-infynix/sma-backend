@@ -84,11 +84,24 @@ export class ClientsService {
     };
   }
 
-  async get(id: string): Promise<Client> {
-    const result = await this.pool.query<Row>(`select ${COLUMNS} from clients c ${JOINS} where c.id = $1`, [id]);
+  async get(id: string): Promise<Client & { paymentCount: number }> {
+    const result = await this.pool.query<Row & { paymentCount: number }>(
+      `select ${COLUMNS}, (select count(*)::int from payments p where p.client_id = c.id) as "paymentCount"
+       from clients c ${JOINS} where c.id = $1`,
+      [id],
+    );
     const row = result.rows[0];
     if (!row) throw missing();
-    return toClient(row);
+    return { ...toClient(row), paymentCount: row.paymentCount };
+  }
+
+  /** How many payments the given clients have, for the delete warnings (S15). One statement. */
+  async paymentCount(ids: string[]): Promise<{ count: number }> {
+    const result = await this.pool.query<{ count: number }>(
+      'select count(*)::int as count from payments where client_id = any($1::text[])',
+      [ids],
+    );
+    return { count: result.rows[0]!.count };
   }
 
   /** A client's History tab (§2.3), newest first, 20 a page. */

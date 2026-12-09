@@ -1,4 +1,4 @@
-import type { Menu } from '../permissions/menus.js';
+import type { PermissionKey } from '../permissions/menus.js';
 
 export type Role = 'admin' | 'cluster' | 'manager' | 'staff';
 
@@ -8,8 +8,8 @@ export type Actor = {
   role: Role;
   salonIds: string[];
   clusterSalonIds: string[];
-  /** The sidebar menus their role has (BR-42); empty for admin, who has them all. */
-  menus: Menu[];
+  /** The menus and tabs their role has (BR-42); empty for admin, who has them all. */
+  menus: PermissionKey[];
 };
 
 export function isRole(value: string): value is Role {

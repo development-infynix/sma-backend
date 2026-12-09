@@ -4,7 +4,7 @@ import type { Actor } from '../auth/actor.js';
 import { ErrorCodes } from '../common/codes.js';
 import { PG_POOL } from '../db/tokens.js';
 import { SettingsLogService } from '../settings-log/settings-log.service.js';
-import { isMenuRole, LOCKED_MENUS, orderMenus, type Menu, type MenuRole } from './menus.js';
+import { isMenuRole, isTabKey, LOCKED_MENUS, orderMenus, TAB_PARENT, TABS, type MenuRole, type PermissionKey } from './menus.js';
 
 /**
  * BR-42: which sidebar menus each role has. Read on every request by the session guard, so
@@ -17,20 +17,28 @@ export class PermissionsService {
     private readonly log: SettingsLogService,
   ) {}
 
-  async list(): Promise<Record<MenuRole, Menu[]>> {
+  async list(): Promise<Record<MenuRole, PermissionKey[]>> {
     const result = await this.pool.query<{ role: string; menu: string }>('select role, menu from role_menus');
     const of = (role: MenuRole) =>
       orderMenus(result.rows.filter((row) => row.role === role).map((row) => row.menu));
     return { cluster: of('cluster'), manager: of('manager'), staff: of('staff') };
   }
 
-  async save(actor: Actor, role: string, menus: Menu[]): Promise<Menu[]> {
+  async save(actor: Actor, role: string, menus: PermissionKey[]): Promise<PermissionKey[]> {
     if (!isMenuRole(role)) throw this.invalid('Choose cluster manager, salon manager or staff.');
-    if (menus.some((menu) => LOCKED_MENUS[role].includes(menu))) {
+    // A menu's tabs are dropped with the menu; a menu with tabs cannot stay on with none of them.
+    const kept = menus.filter((key) => !isTabKey(key) || menus.includes(TAB_PARENT[key]));
+    for (const [menu, tabs] of Object.entries(TABS)) {
+      if (kept.includes(menu as PermissionKey) && !tabs.some((tab) => kept.includes(tab))) {
+        throw this.invalid('Turn on at least one Sales tab.');
+      }
+    }
+    if (kept.some((menu) => LOCKED_MENUS[role].includes(menu))) {
       throw this.invalid('Staff cannot have that menu.');
     }
+    if (!kept.length) throw this.invalid('Leave at least one menu on.');
 
-    const wanted = orderMenus(menus);
+    const wanted = orderMenus(kept);
     const client = await this.pool.connect();
     try {
       await client.query('begin');

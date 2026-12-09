@@ -11,6 +11,7 @@ import { ClientsModule } from './clients/clients.module.js';
 import { ChecklistsModule } from './checklists/checklists.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { SalesModule } from './sales/sales.module.js';
 import { SalonsModule } from './salons/salons.module.js';
 import { SettingsLogModule } from './settings-log/settings-log.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -34,6 +35,7 @@ import { storageOptions } from './storage/storage.options.js';
     ReportsModule,
     CalendarModule,
     ClientsModule,
+    SalesModule,
   ],
   controllers: [HealthController],
   providers: [
