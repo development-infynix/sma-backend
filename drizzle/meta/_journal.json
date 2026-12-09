@@ -148,6 +148,13 @@
       "when": 1796728656684,
       "tag": "0020_remove_placeholder_menus",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796795383600,
+      "tag": "0021_clients",
+      "breakpoints": true
     }
   ]
 }

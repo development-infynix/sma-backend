@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'calendar', 'deepclean', 'contests', 'approvals', 'incentives', 'checklists'],
-  manager: ['sales', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
+  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'deepclean', 'contests', 'approvals', 'incentives', 'checklists'],
+  manager: ['sales', 'clients', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists'],
   staff: ['calendar'],
 };
 
@@ -35,7 +35,7 @@ const save = (role: string, menus: unknown, cookie = admin) =>
 describe('BR-42 menu permissions', () => {
   it('start as the menus each role had, in the migration', async () => {
     const rows = await ctx.db.query<{ role: string; n: number }>('select role, count(*)::int as n from role_menus group by role order by role');
-    expect(rows.rows).toEqual([{ role: 'cluster', n: 10 }, { role: 'manager', n: 9 }, { role: 'staff', n: 2 }]);
+    expect(rows.rows).toEqual([{ role: 'cluster', n: 9 }, { role: 'manager', n: 8 }, { role: 'staff', n: 1 }]);
     expect((await get('/permissions', admin).expect(200)).body.data).toEqual(DEFAULTS);
   });
 
@@ -117,7 +117,7 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('are logged for admin only, and not when nothing changed', async () => {
-    await save('staff', ['calendar', 'reports']).expect(200);
+    await save('staff', ['calendar']).expect(200);
     await save('staff', ['calendar', 'contests']).expect(200);
     const items = (await get('/settings/logs', admin)).body.data.items;
     expect(items).toHaveLength(1);
@@ -125,7 +125,7 @@ describe('BR-42 menu permissions', () => {
       action: 'permissions_changed',
       subjectName: 'staff',
       byMe: true,
-      changes: [{ field: 'menusOn', to: 'contests' }, { field: 'menusOff', to: 'reports' }],
+      changes: [{ field: 'menusOn', to: 'contests' }],
     });
     for (const cookie of [cluster, manager, staff]) {
       expect((await get('/settings/logs', cookie)).body.data.items).toEqual([]);

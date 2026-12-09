@@ -4,6 +4,7 @@ import type { Role } from '../auth/actor.js';
 export const MENUS = [
   'dashboard',
   'sales',
+  'clients',
   'calendar',
   'deepclean',
   'contests',
