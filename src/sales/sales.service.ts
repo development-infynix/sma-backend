@@ -3,7 +3,27 @@ import type { Pool } from 'pg';
 import type { Actor } from '../auth/actor.js';
 import { PG_POOL } from '../db/tokens.js';
 import { monthName, monthStart, targetState } from './sales.dates.js';
+import { assertSalonAccess } from '../common/scope.js';
 import { conflict, notFound } from './sales.errors.js';
+
+export type Amounts = { service: number; product: number };
+
+/** One role's target in a salon's drawer (S19): this month's and last month's. */
+export type RoleTarget = Amounts & { lastService: number; lastProduct: number };
+
+/** A salon's role targets (S19): the salon manager's, and the one each of its staff is to reach. */
+export type SalonRoles = {
+  salonId: string;
+  month: string;
+  /** The salon's active manager, if it has one. */
+  managerName: string | null;
+  /** How many active staff the salon has: the staff target counts once for each. */
+  staffCount: number;
+  manager: RoleTarget;
+  staff: RoleTarget;
+  /** The salon manager, then the staff, each with the paid sales they recorded at the salon this month. */
+  people: Array<{ userId: string; name: string; role: 'manager' | 'staff'; achieved: number }>;
+};
 
 type TargetRow = {
   id: string;
@@ -13,6 +33,8 @@ type TargetRow = {
   clusterName: string | null;
   service: number;
   product: number;
+  /** Paid sales this month (service + product), for the progress bar. */
+  achieved: number;
 };
 
 /**
@@ -50,17 +72,24 @@ export class SalesService {
     }>(
       `with t as (
          select s.id, s.name, u.name as "managerName", s.cluster_id as "clusterId", cu.name as "clusterName",
-                coalesce(x.service, 0) as service, coalesce(x.product, 0) as product
+                coalesce(x.service, 0) as service, coalesce(x.product, 0) as product,
+                coalesce(a.achieved, 0) as achieved
          from salons s
          left join users u on u.id = s.manager_id
          left join users cu on cu.id = s.cluster_id
          left join sales_targets x on x.salon_id = s.id and x.month = $2::date
+         -- Paid sales this month, for the card's progress bar; cancelled payments never count.
+         left join lateral (
+           select sum(p.service + p.product)::bigint as achieved from payments p
+           where p.salon_id = s.id and p.status = 'paid'
+             and p.paid_on >= $2::date and p.paid_on < ($2::date + interval '1 month')::date
+         ) a on true
          where s.archived = false and s.id = any($1::text[])
        )
        select coalesce((select json_agg(json_build_object(
                 'id', t.id, 'name', t.name, 'managerName', t."managerName",
                 'clusterId', t."clusterId", 'clusterName', t."clusterName",
-                'service', t.service, 'product', t.product)
+                'service', t.service, 'product', t.product, 'achieved', t.achieved)
                 order by (t."clusterName" is null), t."clusterName", t.name) from t), '[]') as salons,
               coalesce((select bool_or(t.service > 0 or t.product > 0) from t), false) as "hasAny",
               (select target_close_day from sales_settings limit 1) as "closeDay"`,
@@ -72,12 +101,66 @@ export class SalesService {
   }
 
   /**
-   * Sets or clears (0/0) one salon's target. One statement: the open check, the salon check and the
-   * write happen together, so a month closing mid-request cannot slip through.
+   * A salon's role targets for its drawer (S19): the manager's and the staff target, this month and
+   * last, with the salon's manager and staff count so the drawer can show the salon's sum. One
+   * statement.
    */
-  async saveTarget(actor: Actor, salonId: string, monthParam: string, input: { service: number; product: number }) {
+  async roles(actor: Actor, salonId: string, monthParam: string): Promise<SalonRoles> {
+    assertSalonAccess(actor, salonId);
     const month = monthStart(monthParam);
-    const result = await this.pool.query<{ open: boolean; salonOk: boolean; closeDay: number }>(
+    const result = await this.pool.query<{
+      salonOk: boolean;
+      managerName: string | null;
+      staffCount: number;
+      targets: Record<string, RoleTarget>;
+      people: SalonRoles['people'];
+    }>(
+      `with s as (select id, manager_id from salons where id = $1 and archived = false),
+       team as (
+         select u.id, u.name, 'manager' as role from s join users u on u.id = s.manager_id where u.active
+         union all
+         select u.id, u.name, 'staff' from users u, s where u.salon_id = s.id and u.role = 'staff' and u.active
+       )
+       select exists(select 1 from s) as "salonOk",
+              -- A person's sales are the paid payments they recorded at this salon this month.
+              coalesce((select json_agg(json_build_object('userId', t.id, 'name', t.name, 'role', t.role,
+                  'achieved', coalesce((select sum(p.service + p.product) from payments p
+                    where p.salon_id = $1 and p.recorded_by = t.id and p.status = 'paid'
+                      and p.paid_on >= $2::date and p.paid_on < ($2::date + interval '1 month')::date), 0))
+                  order by (t.role = 'manager') desc, t.name) from team t), '[]') as people,
+              (select u.name from s join users u on u.id = s.manager_id where u.active) as "managerName",
+              (select count(*)::int from users u, s where u.salon_id = s.id and u.role = 'staff' and u.active) as "staffCount",
+              (select json_object_agg(r.role, json_build_object(
+                 'service', coalesce(m.service, 0), 'product', coalesce(m.product, 0),
+                 'lastService', coalesce(p.service, 0), 'lastProduct', coalesce(p.product, 0)))
+               from (values ('manager'), ('staff')) r(role)
+               left join sales_role_targets m on m.salon_id = $1 and m.month = $2::date and m.role = r.role
+               left join sales_role_targets p on p.salon_id = $1 and p.role = r.role
+                 and p.month = ($2::date - interval '1 month')::date) as targets`,
+      [salonId, month],
+    );
+    const row = result.rows[0]!;
+    if (!row.salonOk) throw notFound('That salon does not exist.');
+    return {
+      salonId,
+      month,
+      managerName: row.managerName,
+      staffCount: row.staffCount,
+      manager: row.targets.manager!,
+      staff: row.targets.staff!,
+      people: row.people,
+    };
+  }
+
+  /**
+   * Saves a salon's role targets (S19) and sets the salon's target to the manager's (when it has an
+   * active manager) plus the staff target times its active staff, in one statement: the open check
+   * and every write happen together, so a month closing mid-request cannot slip through. A role at
+   * 0/0 loses its row, as does the salon when the sum is 0/0.
+   */
+  async saveTarget(actor: Actor, salonId: string, monthParam: string, input: { manager: Amounts; staff: Amounts }) {
+    const month = monthStart(monthParam);
+    const result = await this.pool.query<{ open: boolean; salonOk: boolean; closeDay: number; service: number; product: number }>(
       `with cfg as (select target_close_day as close_day from sales_settings limit 1),
        today as (select (now() at time zone 'Asia/Kolkata')::date as d),
        state as (
@@ -87,9 +170,37 @@ export class SalesService {
                  or ($2::date = date_trunc('month', t.d)::date and extract(day from t.d) <= c.close_day)) as open
          from cfg c, today t
        ),
+       ok as (select s.open and s.salon_ok as go from state s),
+       roles (role, service, product) as (values ('manager', $3::int, $4::int), ('staff', $5::int, $6::int)),
+       heads as (
+         select (select count(*)::int from salons s join users u on u.id = s.manager_id
+                 where s.id = $1 and u.active) as managers,
+                (select count(*)::int from users where salon_id = $1 and role = 'staff' and active) as staff
+       ),
+       sums as (
+         select ($3::int * h.managers + $5::int * h.staff)::bigint as service,
+                ($4::int * h.managers + $6::int * h.staff)::bigint as product
+         from heads h
+       ),
+       rup as (
+         insert into sales_role_targets (salon_id, month, role, service, product, updated_by)
+         select $1, $2::date, r.role, r.service, r.product, $7
+         from roles r where (select go from ok) and (r.service > 0 or r.product > 0)
+         on conflict (salon_id, month, role) do update
+           set service = excluded.service, product = excluded.product,
+               updated_by = excluded.updated_by, updated_at = now()
+         returning role
+       ),
+       rdel as (
+         delete from sales_role_targets t using roles r
+         where t.salon_id = $1 and t.month = $2::date and t.role = r.role
+           and r.service = 0 and r.product = 0 and (select go from ok)
+         returning t.role
+       ),
        up as (
          insert into sales_targets (salon_id, month, service, product, updated_by)
-         select $1, $2::date, $3, $4, $5 from state where open and ($3 > 0 or $4 > 0)
+         select $1, $2::date, s.service, s.product, $7 from sums s, ok
+         where ok.go and (s.service > 0 or s.product > 0)
          on conflict (salon_id, month) do update
            set service = excluded.service, product = excluded.product,
                updated_by = excluded.updated_by, updated_at = now()
@@ -97,59 +208,23 @@ export class SalesService {
        ),
        del as (
          delete from sales_targets
-         where salon_id = $1 and month = $2::date and $3 = 0 and $4 = 0
-           and exists (select 1 from state where open)
+         where salon_id = $1 and month = $2::date and (select go from ok)
+           and (select service = 0 and product = 0 from sums)
          returning salon_id
        )
        select (select open from state) as open,
               (select salon_ok from state) as "salonOk",
-              (select close_day from state) as "closeDay"`,
-      [salonId, month, input.service, input.product, actor.id],
+              (select close_day from state) as "closeDay",
+              (select service from sums)::int as service,
+              (select product from sums)::int as product`,
+      [salonId, month, input.manager.service, input.manager.product, input.staff.service, input.staff.product, actor.id],
     );
     const state = result.rows[0]!;
     if (!state.salonOk) throw notFound('That salon does not exist.');
     if (!state.open) {
       throw conflict(`${monthName(month)} targets closed on ${state.closeDay} ${monthName(month)}.`);
     }
-    return { salonId, month, service: input.service, product: input.product };
+    return { salonId, month, service: state.service, product: state.product };
   }
 
-  /** Fills a month from the previous one, only while it is open and has no target yet (S18). */
-  async copyTargets(actor: Actor, monthParam: string) {
-    const month = monthStart(monthParam);
-    const result = await this.pool.query<{ open: boolean; existing: number; copied: number }>(
-      `with cfg as (select target_close_day as close_day from sales_settings limit 1),
-       today as (select (now() at time zone 'Asia/Kolkata')::date as d),
-       state as (
-         select ($1::date > date_trunc('month', d)::date
-                 or ($1::date = date_trunc('month', d)::date and extract(day from d) <= close_day)) as open
-         from cfg, today
-       ),
-       existing as (
-         select count(*)::int as n from sales_targets
-         where month = $1::date and (service > 0 or product > 0)
-       ),
-       ins as (
-         insert into sales_targets (salon_id, month, service, product, updated_by)
-         select s.id, $1::date, t.service, t.product, $2
-         from salons s
-         join sales_targets t on t.salon_id = s.id and t.month = ($1::date - interval '1 month')::date
-         where s.archived = false
-           and (select open from state)
-           and (select n from existing) = 0
-         on conflict (salon_id, month) do update
-           set service = excluded.service, product = excluded.product,
-               updated_by = excluded.updated_by, updated_at = now()
-         returning 1
-       )
-       select (select open from state) as open,
-              (select n from existing) as existing,
-              (select count(*)::int from ins) as copied`,
-      [month, actor.id],
-    );
-    const state = result.rows[0]!;
-    if (!state.open) throw conflict(`${monthName(month)} targets are closed.`);
-    if (state.existing > 0) throw conflict('This month already has targets. Clear them before copying.');
-    return { month, copied: state.copied };
-  }
 }

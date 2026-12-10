@@ -162,6 +162,27 @@
       "when": 1796810500415,
       "tag": "0022_sales",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796880054816,
+      "tag": "0023_sales_person_targets",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796881811603,
+      "tag": "0024_sales_role_targets",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796881819078,
+      "tag": "0025_drop_sales_person_targets",
+      "breakpoints": true
     }
   ]
 }

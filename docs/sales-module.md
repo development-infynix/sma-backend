@@ -32,12 +32,13 @@ will read these tables.
 | S10 | **Default tab access** (the migration): cluster and salon managers get Sales with **Targets and Payments**; staff get Sales with **Payments only**. |
 | S11 | **Payment date:** today by default. Staff, salon and cluster managers may choose today or any of the **7 days before it** (8 dates in all); admin any past date. Never a future date. The same window applies when an edit changes the date. |
 | S12 | **Payments are cancelled, never deleted on their own.** A payment is **Paid** or **Cancelled**. Cancelling (with an optional reason) keeps it in the list, marked Cancelled, muted, with its total struck through, and leaves it out of every total. A cancelled payment cannot be edited or un-cancelled; record a new one instead. Cancelling follows S8. The one way a payment is deleted is with its client (S15). |
-| S13 | **The client: pick or add.** The record drawer has two options: **Pick from clients** (search by name or phone, server-side) or **Add new client** (name plus phone or email). Adding creates the client in the Clients directory with the usual duplicate rules; a duplicate is offered for picking instead. The picker shows name and phone to everyone who records payments, even where the Clients menu is off (owner-confirmed, §7, V15). |
+| S13 | **The client: pick or add.** The record drawer has two options: **Select client** (search by name or phone, server-side) or **Add new client** (name plus phone or email). Adding creates the client in the Clients directory with the usual duplicate rules; a duplicate is offered for picking instead. The picker shows name and phone to everyone who records payments, even where the Clients menu is off (owner-confirmed, §7, V15). |
 | S14 | **One bill, one payment, split.** A payment carries both a **service** and a **product** amount; either may be zero, not both. |
 | S15 | **Deleting a client deletes their payments.** `payments.client_id` cascades. Every Clients delete confirmation (one client, a selection, an import's clients) warns with the number of payments that go too, when there are any: "3 payments are recorded for this client. Deleting the client deletes them and their history too." Their `payment_activity_log` rows cascade with them. |
 | S16 | **Staff never get Targets.** `sales:targets` is locked for staff in Permissions, like Staff and Checklists (BR-39 style). |
-| S17 | **Targets closing day.** Admin sets a day of the month (1–28, default 5) in the Sales settings. A month's targets can be set or changed **until the end of that day of the same month** (India time); after it they are read-only for everyone. Future months are always open. |
-| S18 | **Import from last month, per salon** (owner, revised 2026-12-09). Each salon's target drawer offers **Import** while the month is open and that salon had a target last month; it fills the drawer's two fields and saves only with **Save**. The first plan, one bulk **Copy from last month** for every salon while the month is empty, was dropped from the screen; its endpoint stays (§2.5) unused. |
+| S17 | **Targets closing day.** Admin sets a day of the month (1–28, default 5) in the **Target settings** drawer. A month's targets can be set or changed **until the end of that day of the same month** (India time); after it they are read-only for everyone. Future months are always open. |
+| S18 | **Import from last month, per salon** (owner, revised 2026-12-09). Each salon's target drawer offers **Import** while the month is open and someone there had a target last month; it fills both role targets and saves only with **Save**. The first plan, one bulk **Copy from last month** for every salon, was dropped, and its endpoint removed (2026-12-10). |
+| S19 | **Role targets; the salon target follows from them** (owner, 2026-12-10). Each month admin sets two targets per salon, each with **Service** and **Product**: the **salon manager**'s, and a **staff** target that every staff member at the salon is to reach (no names, one figure for all). The salon's target is never typed: the server sets it to the manager's (when the salon has an active manager) plus the staff target × the salon's active staff, in the same statement as the save, so the salon cards, cluster totals and Payments read it as before. The staff count is taken at save time; a salon whose staff changes later keeps its target until it is saved again. Same closing day (S17) and Import (S18). Cluster and salon managers see the role targets read-only; staff still have no Targets tab (S16). How achievement is measured against a role target (a **Served by** on each payment) is a later decision. |
 
 ## 2. The module
 
@@ -47,7 +48,7 @@ will read these tables.
 | --- | --- | --- | --- | --- |
 | See Targets (`sales:targets`) | all salons | own salons + cluster total | own salon | never (S16) |
 | Set or change targets (open month) | yes | no | no | no |
-| Sales settings (closing day) | yes | no | no | no |
+| Target settings (closing day) | yes | no | no | no |
 | See Payments (`sales:payments`) | all | own salons | own salon | own salon |
 | Record a payment | any salon | one of own salons | own salon | own salon |
 | Edit or cancel a payment | any, any time | own entries, same India day | own entries, same India day | own entries, same India day |
@@ -59,7 +60,7 @@ the person also has Sales.
 
 - **Bar:** the month menu (this month by default; earlier months to look back; the next two months
   to set ahead). Its foot, and the button's tooltip, say **"Targets open until 5 Dec"** or
-  **"Targets closed on 5 Dec"** (S17). Admin also gets a gear button that opens the **Sales
+  **"Targets closed on 5 Dec"** (S17). Admin also gets a gear button that opens the **Target
   settings** drawer (closing day), in the style of the Reports settings drawer.
 - **Cards, one per salon,** grouped under each cluster with the group's head showing the number of
   salons and their total ("3 salons · ₹12,00,000 target"); salons with no cluster come last.
@@ -71,14 +72,33 @@ the person also has Sales.
   - Saving `0` in both fields **deletes** the row, so "no target" is always the absence of a row.
   - When the month has no target rows and the viewer cannot set any, the page shows one empty state
     ("No targets for December 2026") instead of the cards.
-- **A card opens the salon's target drawer:**
-  - **Admin, month open:** the month's card with two rupee fields (grouped as ₹6,00,000 when not
-    being typed in) and a live total; the **last month** card with its figures and an **Import**
-    button in its head (S18; "Imported" once the fields match); a **Salon** card (manager, cluster,
-    targets open until / closed on). **Cancel** and **Save** in the footer; Save is enabled only
-    when a figure changed, and toasts.
-  - **Everyone else, or a closed month:** the same cards read-only.
-  - The drawer shows one centred loader until last month's figures arrive, then everything at once.
+- **Salon card:** the salon's name, a progress bar of paid sales this month against its target
+  (percentage beside it; green at 100% or more, "—" with no target), Service and Product, and the
+  **Target** as the card's footer (label left, amount or "+ Set target" right). Empty cards keep the
+  same rows, so every card is the same height.
+- **A card opens the salon's target drawer, in view or edit mode:**
+  - **View mode** (any salon with a target; the only mode for cluster and salon managers, and for a
+    closed month): the salon's progress bar (paid sales of the target, percentage), its service and
+    product targets; a **Team** card with a progress bar for the salon manager and for each staff
+    member, by name: the paid payments that person **recorded** at the salon this month against
+    their role's target (the owner's choice: recorded by is the measure, 2026-12-10); the role
+    targets; last month; the Salon card. Admin, month open, gets **Edit targets** in the footer.
+  - **Edit mode** (admin, month open; a salon with no target opens straight in it): the form below.
+    **Cancel** returns to view mode, or closes the drawer when there is no target yet.
+  - **Admin, month open:** a
+    **Salon manager** card (the manager's name, or "Not assigned", in its title strip) and a
+    **Staff** card (the staff count in its title strip), each with Service and Product fields
+    (grouped as ₹6,00,000 when not being typed in); the Staff card shows "Total for 4 staff". No
+    staff names are listed. Then the **last month** card with an **Import** button in its head
+    (S18: fills both roles; "Imported" once the fields match), and a **Salon** card (manager,
+    cluster, targets open until / closed on). Docked above **Cancel** and **Save**, a sub-footer shows
+    the month's salon target live (service · product split, total). Save is enabled only when a
+    figure changed, and toasts with the new salon total.
+  - **Everyone else, or a closed month:** a **Role targets** card ("Salon manager", "Each staff
+    member": total with the service / product split, or "No target"), with the salon target in the
+    same docked sub-footer.
+  - The drawer shows one centred loader until last month's figures and the role targets arrive,
+    then everything at once.
 - **Who sees which cards:** admin, every live salon; cluster manager, their salons; salon manager,
   their salon. All but admin are view only.
 - **Amounts:** whole rupees, `0` to `99,99,99,999` (999,999,999), `en-IN` grouping (₹6,00,000).
@@ -103,7 +123,7 @@ the person also has Sales.
 - **Empty:** "No payments in December 2026" with the payments illustration, or "No payments match"
   when the filters hide everything.
 - **Record payment:** a drawer with:
-  - **Client** (S13): tabs **Pick from clients** (a search box, name or phone, server-side after a
+  - **Client** (S13): tabs **Select client** (a search box, name or phone, server-side after a
     pause; skeleton rows while it loads) or **Add new client** (name, then phone and email; saved
     to Clients together with the payment; a duplicate shows the existing client to pick).
   - **Salon** (cluster: one of theirs; admin: any live salon; shown, not chosen, when there is only
@@ -134,6 +154,16 @@ sales_targets
   updated_by text references users(id) on delete set null
   updated_at timestamptz not null default now()
   primary key (salon_id, month)
+
+sales_role_targets                    -- S19; migrations 0024 (create) and 0025 (drop sales_person_targets)
+  salon_id   text not null references salons(id) on delete restrict
+  month      date not null check (extract(day from month) = 1)
+  role       text not null check (role in ('manager', 'staff'))
+  service    integer not null default 0 check (service between 0 and 999999999)
+  product    integer not null default 0 check (product between 0 and 999999999)
+  updated_by text references users(id) on delete set null
+  updated_at timestamptz not null default now()
+  primary key (salon_id, month, role)
 
 payments
   id            text primary key          -- crypto.randomUUID(), as clients
@@ -185,9 +215,9 @@ payment_activity_log
 | --- | --- | --- | --- |
 | GET | `/sales/settings` | `sales:targets` | `{targetCloseDay}` |
 | PATCH | `/sales/settings` | admin | `{targetCloseDay}` 1–28 |
-| GET | `/sales/targets?month=` | `sales:targets` | the caller's live salons with that month's targets, manager and cluster names, plus `open`, `closesOn` and `hasAny` (the month has at least one target row); one statement |
-| PUT | `/sales/targets/:salonId/:month` | admin | `{service, product}`; upsert, or delete the row when both are `0`; `409` once the month is closed ("March targets closed on 5 March.") |
-| POST | `/sales/targets/copy` | admin | `{month}`; only while open and empty, else `409`; one statement; `{copied}`. Built, not used by the screen since S18 was revised |
+| GET | `/sales/targets?month=` | `sales:targets` | the caller's live salons with that month's targets and `achieved` (paid sales that month, cancelled ones never counted), manager and cluster names, plus `open`, `closesOn` and `hasAny` (the month has at least one target row); one statement |
+| GET | `/sales/targets/:salonId/:month/roles` | `sales:targets`, scope | the salon's active manager's name, its active staff count, and the `manager` and `staff` targets with last month's (`service`, `product`, `lastService`, `lastProduct`) and `people`: the salon manager, then the active staff, each with `achieved`, the paid sales they recorded at the salon that month (S19); one statement |
+| PUT | `/sales/targets/:salonId/:month` | admin | `{manager: {service, product}, staff: {service, product}}` (S19): upsert each role, or delete its row at `0/0`; then the salon's row is set to manager (if it has an active manager) + staff × active staff, deleted at `0/0`. `409` once the month is closed ("March targets closed on 5 March."). One statement; returns the salon's new target |
 | GET | `/sales/payments` | `sales:payments` | `month`, `salonId?`, `method?`, `status?`, `q?`, `page`; page + count + paid-only totals from one statement |
 | GET | `/sales/payments/clients?q=` | `sales:payments` | the client picker: name and phone, 20 matches. Declared before `/:id` |
 | GET | `/sales/payments/:id` | `sales:payments` | one payment |
@@ -214,7 +244,7 @@ Clients additions for S15:
   **Targets** (only the tabs the person has; the first allowed one opens).
 - `src/api/sales.ts`, `src/modules/sales/`: `sales-page.tsx` (tabs and the bar the panels portal
   into), `filters.tsx` (month menu, filter funnel), `targets-panel.tsx` (salon cards),
-  `target-drawer.tsx` (a salon's target, import from last month), `sales-settings-drawer.tsx`
+  `target-drawer.tsx` (a salon's role targets and its worked-out target, import from last month), `sales-settings-drawer.tsx`
   (closing day), `payments-panel.tsx` (payment cards, docked total), `payment-search.tsx` (search
   modal), `payment-drawer.tsx` (record, details, history), `client-picker.tsx` (search with
   skeleton rows), `labels.ts`.
@@ -240,7 +270,7 @@ figures, cluster stretch targets, refunds, receipts and printing, payment gatewa
 - Doc alignment: `auth-plan.md` §5, §6 and §8 (staff now reach Sales › Payments) and `scope.md`
   (payments into scope, the Sales screens, the change log).
 
-### Phase 1: targets API and tab, with Sales settings
+### Phase 1: targets API and tab, with Target settings
 ### Phase 2: payments API
 ### Phase 3: payments tab (cards, drawer, client picker, history)
 ### Phase 4: Clients delete warnings (S15)
@@ -257,8 +287,8 @@ Every request also runs the session guard's two queries (`auth-plan.md` §3). Th
 
 | Request | Guard | Handler | Total |
 | --- | --- | --- | --- |
-| `GET /sales/targets`, `GET /sales/settings` | 2 | 1 | 3 |
-| `PUT /sales/targets/...`, `POST /sales/targets/copy`, `PATCH /sales/settings` | 2 | 1 | 3 |
+| `GET /sales/targets`, `/sales/targets/.../roles`, `GET /sales/settings` | 2 | 1 | 3 |
+| `PUT /sales/targets/...`, `PATCH /sales/settings` | 2 | 1 | 3 |
 | `GET /sales/payments`, `/clients`, `/:id`, `/:id/history` | 2 | 1 | 3 |
 | `POST /sales/payments` (picked client) | 2 | 1 (insert + log in CTEs) | 3 |
 | `POST /sales/payments` with a new client | 2 | begin, insert client, insert payment + log, commit (4) | 6 |
@@ -271,11 +301,12 @@ guard), and only on the way to the 409.
 
 - **Permissions:** a tab switched off hides the tab and refuses its API; a tab saved while Sales is
   off is dropped; Sales on with no tab is refused; staff can never get Targets; the defaults (S10).
-- **Targets:** admin sets, clears with 0/0 and imports last month in a salon's drawer; the copy
-  endpoint only while empty and open, archived salons skipped, an empty source month copies
-  nothing; edits refused after the closing day (India time, the day itself still open) and allowed
-  for future months; the closing day saved by admin only; cluster sees only their salons and the
-  right total; a manager only theirs; archived salons never listed; another role cannot write.
+- **Targets (S19):** the salon target is the manager's plus the staff target once for each active
+  staff member; 0/0 clears a role, and the salon with both; last month shown per role; both roles
+  required, amounts validated; edits refused after the closing day (India time, the day itself
+  still open) and allowed for future months; the closing day saved by admin only; cluster sees
+  only their salons and the right total, a manager only theirs, staff never; archived salons never
+  listed; another role cannot write; one handler statement for each read and save.
 - **Payments:**
   - each role records in its own salon only; a cluster manager cannot pick another cluster's salon
     (`403 OUT_OF_SCOPE`); an unallocated staff member or manager is refused;

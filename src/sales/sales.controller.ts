@@ -1,9 +1,9 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Put, Query } from '@nestjs/common';
 import type { Actor } from '../auth/actor.js';
 import { CurrentActor } from '../common/actor.decorator.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { CopyTargetsDto, MonthDto, SalesSettingsDto, TargetAmountsDto } from './sales.dto.js';
+import { MonthDto, SalesSettingsDto, SaveTargetsDto } from './sales.dto.js';
 import { SalesService } from './sales.service.js';
 
 /** Targets and the Sales settings (sales-module.md §2.2): admin writes while a month is open; others read. */
@@ -32,21 +32,22 @@ export class SalesController {
     return this.sales.targets(actor, query.month);
   }
 
+  /** A salon's manager and staff with their targets (S19), for its target drawer. */
+  @Get('targets/:salonId/:month/roles')
+  @Menus('sales:targets')
+  @Roles('admin', 'cluster', 'manager')
+  roles(@CurrentActor() actor: Actor, @Param('salonId') salonId: string, @Param('month') month: string) {
+    return this.sales.roles(actor, salonId, month);
+  }
+
   @Put('targets/:salonId/:month')
   @Roles('admin')
   saveTarget(
     @CurrentActor() actor: Actor,
     @Param('salonId') salonId: string,
     @Param('month') month: string,
-    @Body() input: TargetAmountsDto,
+    @Body() input: SaveTargetsDto,
   ) {
     return this.sales.saveTarget(actor, salonId, month, input);
-  }
-
-  @Post('targets/copy')
-  @Roles('admin')
-  @HttpCode(HttpStatus.OK)
-  copy(@CurrentActor() actor: Actor, @Body() input: CopyTargetsDto) {
-    return this.sales.copyTargets(actor, input.month);
   }
 }

@@ -1,0 +1,1 @@
+DROP TABLE "sales_person_targets" CASCADE;

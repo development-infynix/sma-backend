@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsDefined, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 export const MAX_AMOUNT = 999_999_999;
 const ID = /^[\w-]{1,64}$/;
@@ -17,8 +17,8 @@ export class MonthDto {
   month?: string;
 }
 
-/** PUT /sales/targets/:salonId/:month */
-export class TargetAmountsDto {
+/** One role's monthly target (S19). */
+export class RoleAmountsDto {
   @IsInt({ message: 'Enter the service target in rupees.' })
   @Min(0, { message: 'A target cannot be negative.' })
   @Max(MAX_AMOUNT, { message: 'A target can be at most 99,99,99,999.' })
@@ -30,10 +30,20 @@ export class TargetAmountsDto {
   product!: number;
 }
 
-/** POST /sales/targets/copy */
-export class CopyTargetsDto {
-  @Matches(MONTH, { message: 'month must be YYYY-MM.' })
-  month!: string;
+/**
+ * PUT /sales/targets/:salonId/:month: the salon manager's target and the one each staff member is
+ * to reach (S19). The server sets the salon's target from them.
+ */
+export class SaveTargetsDto {
+  @IsDefined({ message: 'Send the salon manager’s target.' })
+  @ValidateNested()
+  @Type(() => RoleAmountsDto)
+  manager!: RoleAmountsDto;
+
+  @IsDefined({ message: 'Send the staff target.' })
+  @ValidateNested()
+  @Type(() => RoleAmountsDto)
+  staff!: RoleAmountsDto;
 }
 
 /** PATCH /sales/settings */

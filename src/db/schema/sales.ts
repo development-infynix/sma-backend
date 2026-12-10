@@ -38,6 +38,32 @@ export const salesTargets = pgTable(
   ],
 );
 
+/**
+ * A salon's monthly target for one role (S19): `manager` is the salon manager's; `staff` is what each
+ * of its staff is to reach. The salon's own target (`sales_targets`) is the manager's plus the staff
+ * target times the salon's staff, set by the server whenever these are saved.
+ */
+export const salesRoleTargets = pgTable(
+  'sales_role_targets',
+  {
+    salonId: text('salon_id').notNull().references(() => salons.id, { onDelete: 'restrict' }),
+    /** The first day of the month. */
+    month: date('month').notNull(),
+    role: text('role').notNull(),
+    service: integer('service').notNull().default(0),
+    product: integer('product').notNull().default(0),
+    updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.salonId, table.month, table.role] }),
+    check('sales_role_targets_role_check', sql`${table.role} in ('manager', 'staff')`),
+    check('sales_role_targets_month_check', sql`extract(day from ${table.month}) = 1`),
+    check('sales_role_targets_service_check', sql`${table.service} between 0 and 999999999`),
+    check('sales_role_targets_product_check', sql`${table.product} between 0 and 999999999`),
+  ],
+);
+
 /** A payment a salon took, against a client (S5); cancelled, never deleted (S12, but S15). */
 export const payments = pgTable(
   'payments',
