@@ -36,8 +36,8 @@ export class UpdateUserDto {
 
   /** `admin` is only accepted for the admin account itself; the service decides. */
   @IsOptional()
-  @IsIn(['admin', 'cluster', 'manager', 'staff'], {
-    message: 'Choose admin, cluster manager, salon manager or staff.',
+  @IsIn(['admin', 'cluster', 'manager', 'staff', 'hr'], {
+    message: 'Choose admin, cluster manager, salon manager, staff or HR.',
   })
   role?: Role;
 

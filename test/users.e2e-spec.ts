@@ -23,7 +23,7 @@ describe('GET /users', () => {
     expect(res.status).toBe(200);
     const users = res.body.data as UserRow[];
     expect(users).toHaveLength(demoUsers.length);
-    const rank = { admin: 0, cluster: 1, manager: 2, staff: 3 } as Record<string, number>;
+    const rank = { admin: 0, hr: 1, cluster: 2, manager: 3, staff: 4 } as Record<string, number>;
     const ranks = users.map((u) => rank[u.role]!);
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     expect(ranks[0]).toBe(0);

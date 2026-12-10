@@ -5,6 +5,7 @@ const DEFAULTS = {
   cluster: ['dashboard', 'sales', 'clients', 'calendar', 'deepclean', 'contests', 'approvals', 'incentives', 'checklists', 'sales:targets', 'sales:payments'],
   manager: ['sales', 'clients', 'calendar', 'deepclean', 'contests', 'history', 'staff', 'checklists', 'sales:targets', 'sales:payments'],
   staff: ['calendar'],
+  hr: ['leaves'],
 };
 
 let ctx: TestContext;
@@ -35,7 +36,7 @@ const save = (role: string, menus: unknown, cookie = admin) =>
 describe('BR-42 menu permissions', () => {
   it('start as the menus each role had, in the migration', async () => {
     const rows = await ctx.db.query<{ role: string; n: number }>('select role, count(*)::int as n from role_menus group by role order by role');
-    expect(rows.rows).toEqual([{ role: 'cluster', n: 11 }, { role: 'manager', n: 10 }, { role: 'staff', n: 1 }]);
+    expect(rows.rows).toEqual([{ role: 'cluster', n: 11 }, { role: 'hr', n: 1 }, { role: 'manager', n: 10 }, { role: 'staff', n: 1 }]);
     expect((await get('/permissions', admin).expect(200)).body.data).toEqual(DEFAULTS);
   });
 

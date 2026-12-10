@@ -26,7 +26,7 @@ export const users = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    check('users_role_check', sql`${table.role} in ('admin', 'cluster', 'manager', 'staff')`),
+    check('users_role_check', sql`${table.role} in ('admin', 'cluster', 'manager', 'staff', 'hr')`),
     check('users_salon_staff_check', sql`${table.role} = 'staff' or ${table.salonId} is null`),
     index('users_salon_id_idx').on(table.salonId),
   ],

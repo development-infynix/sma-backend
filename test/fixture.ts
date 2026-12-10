@@ -16,6 +16,15 @@ export const demoUsers = [
     phone: null,
   },
   {
+    id: 'h1',
+    name: 'Leela Varghese',
+    role: 'hr',
+    username: 'leela',
+    email: 'leela@example.com',
+    password: 'Leela@1234',
+    phone: '98470 11000',
+  },
+  {
     id: 'c1',
     name: 'Rahul Menon',
     role: 'cluster',

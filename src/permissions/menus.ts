@@ -14,6 +14,7 @@ export const MENUS = [
   'incentives',
   'checklists',
   'reports',
+  'leaves',
 ] as const;
 export type Menu = (typeof MENUS)[number];
 
@@ -32,14 +33,19 @@ export function isTabKey(key: string): key is TabKey {
 }
 
 /** The roles whose menus can be changed. Admin always has everything. */
-export const MENU_ROLES = ['cluster', 'manager', 'staff'] as const satisfies readonly Role[];
+export const MENU_ROLES = ['cluster', 'manager', 'staff', 'hr'] as const satisfies readonly Role[];
 export type MenuRole = (typeof MENU_ROLES)[number];
 
-/** Keys a role may never have: staff cannot manage accounts (BR-39), fill in the checklist, or see targets (S16). */
+/**
+ * Keys a role may never have: staff cannot manage accounts (BR-39), fill in the checklist, or see
+ * targets (S16). HR has only Leaves (leave-module.md L17): its scope is every salon, so any other
+ * menu would show it every salon's data.
+ */
 export const LOCKED_MENUS: Record<MenuRole, readonly PermissionKey[]> = {
   cluster: [],
   manager: [],
   staff: ['staff', 'checklists', 'sales:targets'],
+  hr: PERMISSION_KEYS.filter((key) => key !== 'leaves'),
 };
 
 export function isMenuRole(value: string): value is MenuRole {

@@ -10,6 +10,6 @@ export const roleMenus = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.role, table.menu] }),
-    check('role_menus_role_check', sql`${table.role} in ('cluster', 'manager', 'staff')`),
+    check('role_menus_role_check', sql`${table.role} in ('cluster', 'manager', 'staff', 'hr')`),
   ],
 );

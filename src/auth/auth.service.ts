@@ -227,7 +227,7 @@ export class AuthService {
          left join users cluster on cluster.id = s.cluster_id
          where s.archived = false
            and (
-             $1 = 'admin'
+             $1 in ('admin', 'hr')
              or ($1 = 'cluster' and s.cluster_id = $2)
              or ($1 = 'manager' and s.manager_id = $2)
              or ($1 = 'staff' and s.id = (select salon_id from users where id = $2))
@@ -259,8 +259,8 @@ export class AuthService {
       throw new Error('Bootstrap query returned no result');
     }
 
-    // Staff see neither settings nor checklists (auth-plan.md §5).
-    if (actor.role === 'staff') {
+    // Staff and HR see neither settings nor checklists (auth-plan.md §5, leave-module.md L18).
+    if (actor.role === 'staff' || actor.role === 'hr') {
       return {
         user: actor,
         salons: row.salons,
@@ -302,7 +302,7 @@ export class AuthService {
                 select id from salons
                 where archived = false
                   and (
-                    $1 = 'admin'
+                    $1 in ('admin', 'hr')
                     or ($1 = 'cluster' and cluster_id = $2)
                     or ($1 = 'manager' and manager_id = $2)
                     or ($1 = 'staff' and id = (select salon_id from users where id = $2))

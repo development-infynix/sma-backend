@@ -9,6 +9,8 @@ const ABOVE: Record<Role, ChainLevel[]> = {
   cluster: ['admin'],
   manager: ['cluster', 'admin'],
   staff: ['manager', 'cluster', 'admin'],
+  // HR files no reports (leave-module.md L18); the controller refuses it before this is read.
+  hr: [],
 };
 
 export function parseChain(role: Role, value: string): ChainLevel[] {

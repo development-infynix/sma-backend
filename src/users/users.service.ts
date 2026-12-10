@@ -75,7 +75,7 @@ export class UsersService {
                   and (($1 = 'cluster' and c.cluster_id = $2)
                     or ($1 = 'manager' and c.manager_id = $2))))
        group by u.id
-       order by case u.role when 'admin' then 0 when 'cluster' then 1 when 'manager' then 2 else 3 end, u.name`,
+       order by case u.role when 'admin' then 0 when 'hr' then 1 when 'cluster' then 2 when 'manager' then 3 else 4 end, u.name`,
       [actor.role, actor.id],
     );
     return result.rows;

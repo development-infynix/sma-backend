@@ -1,6 +1,6 @@
 import type { PermissionKey } from '../permissions/menus.js';
 
-export type Role = 'admin' | 'cluster' | 'manager' | 'staff';
+export type Role = 'admin' | 'cluster' | 'manager' | 'staff' | 'hr';
 
 export type Actor = {
   id: string;
@@ -13,5 +13,5 @@ export type Actor = {
 };
 
 export function isRole(value: string): value is Role {
-  return value === 'admin' || value === 'cluster' || value === 'manager' || value === 'staff';
+  return value === 'admin' || value === 'cluster' || value === 'manager' || value === 'staff' || value === 'hr';
 }

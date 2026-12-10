@@ -21,11 +21,11 @@ export class PermissionsService {
     const result = await this.pool.query<{ role: string; menu: string }>('select role, menu from role_menus');
     const of = (role: MenuRole) =>
       orderMenus(result.rows.filter((row) => row.role === role).map((row) => row.menu));
-    return { cluster: of('cluster'), manager: of('manager'), staff: of('staff') };
+    return { cluster: of('cluster'), manager: of('manager'), staff: of('staff'), hr: of('hr') };
   }
 
   async save(actor: Actor, role: string, menus: PermissionKey[]): Promise<PermissionKey[]> {
-    if (!isMenuRole(role)) throw this.invalid('Choose cluster manager, salon manager or staff.');
+    if (!isMenuRole(role)) throw this.invalid('Choose cluster manager, salon manager, staff or HR.');
     // A menu's tabs are dropped with the menu; a menu with tabs cannot stay on with none of them.
     const kept = menus.filter((key) => !isTabKey(key) || menus.includes(TAB_PARENT[key]));
     for (const [menu, tabs] of Object.entries(TABS)) {
@@ -34,7 +34,7 @@ export class PermissionsService {
       }
     }
     if (kept.some((menu) => LOCKED_MENUS[role].includes(menu))) {
-      throw this.invalid('Staff cannot have that menu.');
+      throw this.invalid(role === 'hr' ? 'HR can only have Leaves.' : 'Staff cannot have that menu.');
     }
     if (!kept.length) throw this.invalid('Leave at least one menu on.');
 

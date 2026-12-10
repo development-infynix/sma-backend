@@ -21,9 +21,9 @@ export class CreateUserDto {
   @MaxLength(80, { message: 'Name must be 80 characters or fewer.' })
   name!: string;
 
-  /** There is one head-office admin (seeded); new accounts are managers or staff. */
-  @IsIn(['cluster', 'manager', 'staff'], {
-    message: 'Choose cluster manager, salon manager or staff. There is only one admin account.',
+  /** There is one head-office admin (seeded); new accounts are managers, staff or HR. */
+  @IsIn(['cluster', 'manager', 'staff', 'hr'], {
+    message: 'Choose cluster manager, salon manager, staff or HR. There is only one admin account.',
   })
   role!: Exclude<Role, 'admin'>;
 

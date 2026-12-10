@@ -183,6 +183,48 @@
       "when": 1796881819078,
       "tag": "0025_drop_sales_person_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796893791742,
+      "tag": "0026_hr_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796894303241,
+      "tag": "0027_leaves",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796896744765,
+      "tag": "0028_leaves_drop_contact_cover",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796897804927,
+      "tag": "0029_leave_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796898630288,
+      "tag": "0030_leave_emergency_proof",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796899744253,
+      "tag": "0031_leave_hr_step",
+      "breakpoints": true
     }
   ]
 }

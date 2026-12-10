@@ -34,6 +34,7 @@ export const ORIGIN = 'http://localhost:5173';
 /** Personas from the test fixture (test/fixture.ts). */
 export const PERSONAS = {
   admin: { username: 'admin', password: 'Admin@123', id: 'u_admin' },
+  leela: { username: 'leela', password: 'Leela@1234', id: 'h1' },
   rahul: { username: 'rahul', password: 'Rahul@1234', id: 'c1' },
   anjali: { username: 'anjali', password: 'Anjali@1234', id: 'm1' },
   meera: { username: 'meera', password: 'Meera@1234', id: 'm4' },

@@ -1,0 +1,1 @@
+ALTER TABLE "leave_settings" ADD COLUMN "emergency_proof_required" boolean DEFAULT false NOT NULL;
