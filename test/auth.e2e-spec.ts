@@ -49,7 +49,7 @@ describe('M2 login', () => {
     expect(header).toContain('HttpOnly');
     expect(header).toContain('SameSite=Lax');
     expect(header).toContain('Path=/');
-    expect(header).toContain('Max-Age=43200');
+    expect(header).toContain('Max-Age=604800');
   });
 
   it.each(['Anjali', 'ANJALI', '  anjali '])('ignores case and spaces in the username (%j)', async (username) => {
@@ -168,10 +168,12 @@ describe('M2 sessions', () => {
     expect((await ctx.db.query('select 1 from sessions where id = $1', [id])).rowCount).toBe(0);
   });
 
-  it('a session idle for more than 4 hours gets 401', async () => {
+  it('a session lasts a week: idle for days it still works, past a week from sign-in it gets 401', async () => {
     const cookie = await login(ctx, 'admin');
     const id = hashSessionToken(token(cookie));
-    await ctx.db.query(`update sessions set last_seen_at = now() - interval '4 hours 1 minute' where id = $1`, [id]);
+    await ctx.db.query(`update sessions set last_seen_at = now() - interval '3 days' where id = $1`, [id]);
+    await me(cookie).expect(200);
+    await ctx.db.query(`update sessions set created_at = now() - interval '7 days 1 minute' where id = $1`, [id]);
     await me(cookie).expect(401);
   });
 

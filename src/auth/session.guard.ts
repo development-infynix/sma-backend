@@ -14,7 +14,7 @@ import { allowedOrigins } from '../config/origins.js';
 import { ErrorCodes } from '../common/codes.js';
 import { PUBLIC_ROUTE } from '../common/public.decorator.js';
 import { PG_POOL } from '../db/tokens.js';
-import { hashSessionToken, readSessionCookie, sessionCookieName } from './cookie.js';
+import { hashSessionToken, readSessionCookie, SESSION_TTL_SECONDS, sessionCookieName } from './cookie.js';
 import { orderMenus } from '../permissions/menus.js';
 import { isRole, type Actor, type Role } from './actor.js';
 
@@ -84,13 +84,12 @@ export class SessionGuard implements CanActivate {
 
     const now = Date.now();
     const createdAt = new Date(session.created_at).getTime();
-    const lastSeenAt = new Date(session.last_seen_at).getTime();
     const expiresAt = new Date(session.expires_at).getTime();
     const expired =
       !session.active ||
       expiresAt <= now ||
-      now - createdAt >= 12 * 60 * 60 * 1000 ||
-      now - lastSeenAt >= 4 * 60 * 60 * 1000;
+      // One week from sign-in, used or not; no idle limit.
+      now - createdAt >= SESSION_TTL_SECONDS * 1000;
 
     if (expired) {
       await this.pool.query('delete from sessions where id = $1', [sessionId]);

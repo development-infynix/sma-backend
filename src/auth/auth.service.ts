@@ -13,7 +13,7 @@ import type { Actor, Role } from './actor.js';
 import { isRole } from './actor.js';
 import { LoginLimiter } from './login-limiter.js';
 import { orderMenus } from '../permissions/menus.js';
-import { hashSessionToken } from './cookie.js';
+import { hashSessionToken, SESSION_TTL_SECONDS } from './cookie.js';
 import { actorSalon, SettingsLogService } from '../settings-log/settings-log.service.js';
 
 type UserRow = {
@@ -33,7 +33,7 @@ type BootstrapRow = {
   deepclean_checklist: Record<string, unknown> | null;
 };
 
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 const dummyPasswordHash = bcrypt.hash('not-a-real-account-password', 10);
 
 function codedException(status: HttpStatus, code: string, message: string): HttpException {

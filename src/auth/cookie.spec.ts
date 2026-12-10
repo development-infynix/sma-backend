@@ -24,7 +24,7 @@ describe('session cookie helpers', () => {
 
   it('sets the required cookie attributes and only adds Secure when requested', () => {
     expect(setSessionCookie('token', 'sm_session', false)).toBe(
-      'sm_session=token; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200',
+      'sm_session=token; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800',
     );
     expect(setSessionCookie('token', 'sm_session', true)).toContain('; Secure');
   });

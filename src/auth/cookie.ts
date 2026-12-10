@@ -23,12 +23,15 @@ export function readSessionCookie(
   return undefined;
 }
 
+/** How long a login lasts: one week from sign-in, whether used or not (the cookie and the session row). */
+export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+
 export function setSessionCookie(
   token: string,
   name: string,
   secure: boolean,
 ): string {
-  return `${name}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${secure ? '; Secure' : ''}`;
+  return `${name}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}${secure ? '; Secure' : ''}`;
 }
 
 export function clearSessionCookie(name: string, secure: boolean): string {

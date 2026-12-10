@@ -35,7 +35,8 @@ A person with no allocation sees the empty state, not a blank screen: `You are n
 
 - httpOnly cookie `session`, `SameSite=Lax`, `Secure` in production, `Path=/`.
 - Server-side `sessions` table; no JWT, no token readable by JS.
-- 12 h absolute, 4 h idle, sliding (touch `last_seen_at` per request, throttled to 60 s).
+- One week from sign-in, used or not (owner, 2026-12-10; was 12 h absolute and 4 h idle). No idle
+  limit. `last_seen_at` is still touched per request (throttled) for the record. Cookie `Max-Age=604800`.
 - Logout deletes the row, not just the cookie.
 - Disabled user: every request `401`, session row deleted immediately (BR-03).
 - CSRF: `SameSite=Lax` + `Origin` check on every non-GET.
@@ -265,7 +266,7 @@ The frontend builds its nav from `user.role` and `user.menus` (BR-42, admin: all
 - cookie is `httpOnly`, `SameSite=Lax`, absent from every response body.
 - `/auth/me` without cookie → `401`; with cookie → shape of §9.
 - logout deletes the `sessions` row (assert the row is gone, not just the cookie).
-- idle expiry: backdate `last_seen_at` 5 h → `401`; absolute expiry: backdate `created_at` 13 h → `401`.
+- no idle expiry: backdate `last_seen_at` 3 days → still `200`; absolute expiry: backdate `created_at` 7 days 1 minute → `401`.
 - non-GET without `Origin` → `403`.
 
 `test/scope.e2e-spec.ts` (BR-01, one case per role per resource)
