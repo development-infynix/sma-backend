@@ -241,9 +241,15 @@ Clients additions for S15:
 ### 2.6 Frontend
 
 - `/_authed/sales` becomes the Sales screen: the Settings tab layout with **Payments** and
-  **Targets** (only the tabs the person has; the first allowed one opens).
-- `src/api/sales.ts`, `src/modules/sales/`: `sales-page.tsx` (tabs and the bar the panels portal
-  into), `filters.tsx` (month menu, filter funnel), `targets-panel.tsx` (salon cards),
+  **Targets** (only the tabs the person has). The last tab opened is kept in the browser
+  (`localStorage`, key `sales:tab`) and reopened on reload; with nothing stored, or a stored tab
+  the person no longer has, the first allowed tab opens. Clients and Checklists remember theirs the
+  same way (`clients:tab`, `checklists:tab`), through the shared `useStoredTab` hook.
+- The screen fits the window, as Checklists: the bar (tabs, filters, actions) stays on top and only
+  the panel under it scrolls, with the app's thin scrollbar; the window itself never scrolls. On
+  phones the bar is not pinned separately. Payments' docked total stays at the window's foot.
+- `src/api/sales.ts`, `src/modules/sales/`: `sales-page.tsx` (tabs, remembered with
+  `src/lib/stored-tab.ts`, and the bar the panels portal into), `filters.tsx` (month menu, filter funnel), `targets-panel.tsx` (salon cards),
   `target-drawer.tsx` (a salon's role targets and its worked-out target, import from last month), `sales-settings-drawer.tsx`
   (closing day), `payments-panel.tsx` (payment cards, docked total), `payment-search.tsx` (search
   modal), `payment-drawer.tsx` (record, details, history), `client-picker.tsx` (search with
@@ -307,6 +313,8 @@ guard), and only on the way to the 409.
   still open) and allowed for future months; the closing day saved by admin only; cluster sees
   only their salons and the right total, a manager only theirs, staff never; archived salons never
   listed; another role cannot write; one handler statement for each read and save.
+- **Sales screen:** reopens the last tab after a reload; a tab the person no longer has falls back
+  to the first allowed one (stored tabs are cleared between frontend tests).
 - **Payments:**
   - each role records in its own salon only; a cluster manager cannot pick another cluster's salon
     (`403 OUT_OF_SCOPE`); an unallocated staff member or manager is refused;
