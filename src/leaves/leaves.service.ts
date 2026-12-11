@@ -148,7 +148,7 @@ export type LeavePerson = {
  * One month of a person's off days. `days`: approved off days and unapproved leave (rejected, but the
  * person was away), only the part inside the month, a half day 0.5. The counts are applications touching the month.
  */
-export type LeaveSummary = { month: string; days: number; waiting: number; unapproved: number; total: number };
+export type LeaveSummary = { month: string; days: number; waiting: number; approved: number; unapproved: number; total: number };
 
 /** The LeaveSummary of person `p` (alias) for `month` (a YYYY-MM parameter). */
 const SUMMARY = (month: string) => `
@@ -157,6 +157,7 @@ const SUMMARY = (month: string) => `
      'days', coalesce(sum(case when l.status = 'approved' or l.attendance = 'unapproved'
                                then case when l.half <> 'full' then 0.5 else least(l.to_date, b.me) - greatest(l.from_date, b.ms) + 1 end end), 0)::float,
      'waiting', count(*) filter (where l.status in ('pending', 'hr_approved')),
+     'approved', count(*) filter (where l.status = 'approved'),
      'unapproved', count(*) filter (where l.status = 'rejected' and l.attendance = 'unapproved'),
      'total', count(*))
    from (select to_date(${month}::text || '-01', 'YYYY-MM-DD') as ms,

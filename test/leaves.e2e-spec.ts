@@ -292,7 +292,7 @@ describe('Staffs tab', () => {
     const later = (await apply(staff, { from: day(40), to: day(40) }).expect(201)).body.data;
     await apply(manager).expect(201);
     const one = (await get(`/leaves/people/st1?month=${month(2)}`, admin).expect(200)).body.data;
-    expect(one.person).toMatchObject({ id: 'st1', summary: { month: month(2), total: 1, waiting: 1 } });
+    expect(one.person).toMatchObject({ id: 'st1', summary: { month: month(2), total: 1, waiting: 1, approved: 0 } });
     expect(one.items.map((i: { id: string }) => i.id)).toEqual([first.id]);
     expect(one).toMatchObject({ page: 1, total: 1, hasMore: false });
     expect((await get(`/leaves/people/st1?month=${month(40)}`, hr)).body.data.items.map((i: { id: string }) => i.id)).toEqual([later.id]);
