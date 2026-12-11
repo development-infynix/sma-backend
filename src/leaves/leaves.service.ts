@@ -16,7 +16,8 @@ const PAGE_SIZE = 20;
 /** Staffs tab: people a page, and one person's records a page. */
 const PEOPLE_PAGE_SIZE = 100;
 const MAX_BACK_DAYS = 7;
-const MAX_AHEAD_DAYS = 180;
+/** An off day starts at most this many days after the day it is applied for (L8). */
+const MAX_AHEAD_DAYS = 30;
 const MAX_LENGTH_DAYS = 60;
 const FILE_LIMIT = 10 * 1024 * 1024;
 /** Minutes the applicant can cancel their request after sending it, as Reports' edit window. */
@@ -411,6 +412,7 @@ export class LeavesService {
     if (!isDate(date)) throw this.invalid('Choose a real date.');
     if (date >= todayInKolkata()) throw this.invalid('Choose a day before today: the day you worked.');
     if (date >= row.from) throw this.invalid('Choose a day before the comp off.');
+    if (date.slice(0, 7) !== row.from.slice(0, 7)) throw this.invalid('Choose a day in the same month as the comp off.');
     const client = await this.pool.connect();
     try {
       await client.query('begin');
@@ -449,7 +451,7 @@ export class LeavesService {
     if (!isDate(input.from) || !isDate(input.to)) throw this.invalid('Choose real dates.');
     if (input.to < input.from) throw this.invalid('The To date is before the From date.');
     if (input.from < addDays(today, -MAX_BACK_DAYS)) throw this.invalid('An off day can start at most 7 days back.');
-    if (input.from > addDays(today, MAX_AHEAD_DAYS)) throw this.invalid('An off day can start at most 180 days ahead.');
+    if (input.from > addDays(today, MAX_AHEAD_DAYS)) throw this.invalid('An off day can be applied for at most 30 days in advance.');
     if (daysBetween(input.from, input.to) >= MAX_LENGTH_DAYS) throw this.invalid('Apply for at most 60 days at a time.');
     if (half !== 'full' && input.from !== input.to) throw this.invalid('A half day is for a single day.');
     if (!REASON_OPTIONAL.includes(input.type) && !input.reason) throw this.invalid('Write the reason for the off day.');

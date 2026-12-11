@@ -14,6 +14,15 @@ let staff: string; // nisha, st1: s1
 
 const today = todayInKolkata();
 const day = (n: number) => addDays(today, n);
+/** The days anyone may apply for (7 back to 30 ahead), grouped by month, in order. */
+const applicableMonths = () => {
+  const months = new Map<string, string[]>();
+  for (let n = -7; n <= 30; n++) {
+    const d = day(n);
+    months.set(d.slice(0, 7), [...(months.get(d.slice(0, 7)) ?? []), d]);
+  }
+  return [...months.values()];
+};
 
 beforeAll(async () => {
   ctx = await createTestContext();
@@ -68,7 +77,7 @@ describe('L3 who applies', () => {
 describe('L8 dates', () => {
   it.each([
     ['8 days back', { from: day(-8), to: day(-8) }],
-    ['181 days ahead', { from: day(181), to: day(181) }],
+    ['31 days ahead', { from: day(31), to: day(31) }],
     ['61 days', { from: day(1), to: day(61) }],
     ['to before from', { from: day(5), to: day(4) }],
     ['a half day on a range', { half: 'first' }],
@@ -87,7 +96,7 @@ describe('L8 dates', () => {
   it('takes 7 days back, 60 days long and a half day', async () => {
     await apply(staff, { from: day(-7), to: day(-7) }).expect(201);
     expect((await apply(staff, { from: day(1), to: day(1), half: 'second' }).expect(201)).body.data.days).toBe(0.5);
-    expect((await apply(staff, { from: day(100), to: day(159) }).expect(201)).body.data.days).toBe(60);
+    expect((await apply(staff, { from: day(30), to: day(89) }).expect(201)).body.data.days).toBe(60);
   });
 });
 
@@ -154,27 +163,29 @@ describe('casual leave per month', () => {
   it('a person applies for casual leave up to the monthly limit; rejected or cancelled frees the place', async () => {
     await ctx.db.query('update leave_settings set casual_per_month = 1');
     expect((await get('/leaves/policies', staff)).body.data.casualPerMonth).toBe(1);
-    const m = day(40).slice(0, 8); // a month at least a week ahead: its 10th to 25th are all applicable
-    const on = (d: string) => ({ from: m + d, to: m + d });
-    const first = (await apply(staff, on('10')).expect(201)).body.data;
-    const refused = await apply(staff, on('20')).expect(409);
+    // Five days of one month, all applicable (the longest month in the window has at least 13).
+    const days = applicableMonths().sort((a, b) => b.length - a.length)[0]!;
+    const on = (i: number) => ({ from: days[i]!, to: days[i]! });
+    const first = (await apply(staff, on(0)).expect(201)).body.data;
+    const refused = await apply(staff, on(1)).expect(409);
     expect(refused.body.error.details).toMatchObject({ limit: 1, used: 1 });
-    await apply(staff, { type: 'sick', ...on('22') }).expect(201); // other types are not counted
-    await apply(manager, on('20')).expect(201); // per person
+    await apply(staff, { type: 'sick', ...on(2) }).expect(201); // other types are not counted
+    await apply(manager, on(1)).expect(201); // per person
     await post(`/leaves/${first.id}/reject`, { note: 'Busy' }, hr).expect(200);
-    const second = (await apply(staff, on('20')).expect(201)).body.data;
+    const second = (await apply(staff, on(1)).expect(201)).body.data;
     await post(`/leaves/${second.id}/cancel`, {}, staff).expect(200);
-    await apply(staff, on('25')).expect(201);
+    await apply(staff, on(3)).expect(201);
   });
 
   it('counts by the month the leave starts in', async () => {
     await ctx.db.query('update leave_settings set casual_per_month = 1');
-    const start = day(40).slice(0, 8) + '01';
-    const nextMonth = new Date(`${start}T00:00:00Z`);
-    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-    const next = nextMonth.toISOString().slice(0, 10);
-    await apply(staff, { from: start, to: start }).expect(201);
-    await apply(staff, { from: day(40).slice(0, 8) + '15', to: day(40).slice(0, 8) + '15' }).expect(409);
+    // The window (38 days) always spans two months; take one with two days, then the next month.
+    const months = applicableMonths();
+    const at = months.findIndex((m, i) => m.length >= 2 && i + 1 < months.length);
+    const [a, b] = months[at]!;
+    const next = months[at + 1]![0]!;
+    await apply(staff, { from: a!, to: a! }).expect(201);
+    await apply(staff, { from: b!, to: b! }).expect(409);
     await apply(staff, { from: next, to: next }).expect(201);
   });
 });
@@ -225,33 +236,49 @@ describe('onsite or unapproved leave, after a rejection', () => {
 describe('comp off', () => {
   const worked = (id: string, date: string, cookie: string) => post(`/leaves/${id}/worked-on`, { date }, cookie);
 
+  /**
+   * Days of one month for comp off: the first three before today (days worked), then two more (comp
+   * offs, which may be back-dated). Some month in the window always has them.
+   */
+  const month = () => applicableMonths().find((d) => d.length >= 5 && d[2]! < today)!;
+
+  it('the day worked is in the same month as the comp off', async () => {
+    const d = month();
+    const a = (await apply(staff, { type: 'comp_off', from: d[3]!, to: d[3]! }).expect(201)).body.data;
+    const lastOfMonthBefore = addDays(`${d[3]!.slice(0, 7)}-01`, -1);
+    expect((await worked(a.id, lastOfMonthBefore, staff).expect(400)).body.error.message).toMatch(/same month/);
+    await worked(a.id, d[0]!, staff).expect(200);
+  });
+
   it('needs no reason, is one day, and is approved only once the worked day is picked', async () => {
-    await apply(staff, { type: 'comp_off', from: day(4), to: day(5) }).expect(400);
-    const a = (await apply(staff, { type: 'comp_off', from: day(4), to: day(4), reason: undefined }).expect(201)).body.data;
+    const d = month();
+    await apply(staff, { type: 'comp_off', from: d[3]!, to: d[4]! }).expect(400);
+    const a = (await apply(staff, { type: 'comp_off', from: d[3]!, to: d[3]!, reason: undefined }).expect(201)).body.data;
     expect(a).toMatchObject({ reason: null, workedOn: null, waitingForWorkedDay: true });
     expect((await post(`/leaves/${a.id}/approve`, {}, hr).expect(400)).body.error.message).toMatch(/day they worked/);
     expect((await get('/leaves?status=document', hr)).body.data.items.map((i: { id: string }) => i.id)).toEqual([a.id]);
 
     await worked(a.id, day(1), staff).expect(400); // not in the past
-    await worked(a.id, day(-2), manager).expect(403); // only the applicant
-    const picked = (await worked(a.id, day(-2), staff).expect(200)).body.data;
-    expect(picked).toMatchObject({ workedOn: day(-2), waitingForWorkedDay: false });
-    expect((await worked(a.id, day(-3), staff).expect(200)).body.data.workedOn).toBe(day(-3)); // may change it while waiting
+    await worked(a.id, d[1]!, manager).expect(403); // only the applicant
+    const picked = (await worked(a.id, d[1]!, staff).expect(200)).body.data;
+    expect(picked).toMatchObject({ workedOn: d[1], waitingForWorkedDay: false });
+    expect((await worked(a.id, d[0]!, staff).expect(200)).body.data.workedOn).toBe(d[0]); // may change it while waiting
     const actions = (await get(`/leaves/${a.id}/history`, staff)).body.data.items.map((i: { action: string; note: string | null }) => [i.action, i.note]);
-    expect(actions).toEqual([['worked_on', day(-3)], ['worked_on', day(-2)], ['applied', null]]);
+    expect(actions).toEqual([['worked_on', d[0]], ['worked_on', d[1]], ['applied', null]]);
     expect((await post(`/leaves/${a.id}/approve`, {}, hr).expect(200)).body.data.status).toBe('approved');
-    await worked(a.id, day(-4), staff).expect(409); // decided
+    await worked(a.id, d[2]!, staff).expect(409); // decided
   });
 
   it('one worked day pays for one comp off; other types have no worked day', async () => {
-    const a = (await apply(staff, { type: 'comp_off', from: day(6), to: day(6) }).expect(201)).body.data;
-    const b = (await apply(staff, { type: 'comp_off', from: day(7), to: day(7) }).expect(201)).body.data;
-    await worked(a.id, day(-1), staff).expect(200);
-    expect((await worked(b.id, day(-1), staff).expect(409)).body.error.message).toMatch(/already pays/);
+    const d = month();
+    const a = (await apply(staff, { type: 'comp_off', from: d[3]!, to: d[3]! }).expect(201)).body.data;
+    const b = (await apply(staff, { type: 'comp_off', from: d[4]!, to: d[4]! }).expect(201)).body.data;
+    await worked(a.id, d[2]!, staff).expect(200);
+    expect((await worked(b.id, d[2]!, staff).expect(409)).body.error.message).toMatch(/already pays/);
     await post(`/leaves/${a.id}/cancel`, {}, staff).expect(200);
-    await worked(b.id, day(-1), staff).expect(200); // freed by the cancel
+    await worked(b.id, d[2]!, staff).expect(200); // freed by the cancel
     const casual = (await apply(staff, { from: day(9), to: day(9) }).expect(201)).body.data;
-    await worked(casual.id, day(-1), staff).expect(409);
+    await worked(casual.id, d[2]!, staff).expect(409);
   });
 });
 
@@ -289,13 +316,15 @@ describe('Staffs tab', () => {
   it("shows one person's off days by month, newest first", async () => {
     const month = (n: number) => day(n).slice(0, 7);
     const first = (await apply(staff, { from: day(2), to: day(2) }).expect(201)).body.data;
-    const later = (await apply(staff, { from: day(40), to: day(40) }).expect(201)).body.data;
+    // A day in another month, inside the window.
+    const otherDay = applicableMonths().flat().find((d) => d.slice(0, 7) !== day(2).slice(0, 7))!;
+    const later = (await apply(staff, { from: otherDay, to: otherDay }).expect(201)).body.data;
     await apply(manager).expect(201);
     const one = (await get(`/leaves/people/st1?month=${month(2)}`, admin).expect(200)).body.data;
     expect(one.person).toMatchObject({ id: 'st1', summary: { month: month(2), total: 1, waiting: 1, approved: 0 } });
     expect(one.items.map((i: { id: string }) => i.id)).toEqual([first.id]);
     expect(one).toMatchObject({ page: 1, total: 1, hasMore: false });
-    expect((await get(`/leaves/people/st1?month=${month(40)}`, hr)).body.data.items.map((i: { id: string }) => i.id)).toEqual([later.id]);
+    expect((await get(`/leaves/people/st1?month=${otherDay.slice(0, 7)}`, hr)).body.data.items.map((i: { id: string }) => i.id)).toEqual([later.id]);
     expect((await get('/leaves/people/st1?month=2020-01', hr)).body.data).toMatchObject({ items: [], total: 0, person: { summary: { total: 0, days: 0 } } });
     await get('/leaves/people/st1?month=2020-13', hr).expect(400);
     await get('/leaves/people/nobody', hr).expect(404);
