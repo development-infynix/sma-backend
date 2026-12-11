@@ -69,7 +69,7 @@ Shown as: *Waiting for document* (waiting, and a mandatory medical certificate o
 
 ### 2.3 Screens
 
-**Leaves** (`/leaves`): one list for every role, no tabs. The bar, in order:
+**Off days** (`/leaves`): one list for every role; HR and admin also get a **Staffs** tab (below). The bar, in order:
 
 1. **+ Leave** (not for admin or HR).
 2. **Filter** (funnel): salon, and status (Waiting for applicant, Waiting for HR, Waiting for admin, Approved, Not approved, Unapproved leave, Cancelled, All).
@@ -98,7 +98,15 @@ Footer, for the applicant only, while the request waits (HR and admin have no fo
 
 **Tabs (HR and admin only)**: *Off days* (the requests, as above) and *Staffs*; the open tab is remembered in the browser. Everyone else sees the one list, no tabs. The page fits the window: the bar stays put and only the area under it scrolls.
 
-**Staffs tab**: a search by name and a salon filter in the bar; one card per person (name, role · salon, *Inactive* if deactivated; *N days off this month*: approved days and unapproved leave falling in the current month). 100 cards, then **Load more**. A card opens the person's drawer: an **info** icon button (a popover with role, salon, whether the account is active, and the month's Waiting, Approved, Unapproved leave and All counts) and a **month switch** (this month first; the server returns that month), then the month's off day cards, newest first, titled by type, 100 then **Load more**. A card **opens its thread in place** under it (no second drawer), with every action HR and admin have on the Off days tab; clicking the card again collapses it. Summary counts: `summary.days` = approved days plus unapproved leave inside the month; `waiting`, `unapproved`, `total` count applications touching the month.
+**Staffs tab** (HR and admin):
+
+- **Bar**: search by name, and a salon filter (All salons, Cluster managers, each salon).
+- **Cards**, one per person who takes off days (cluster managers, salon managers, staff; deactivated people only if they have records): name; role · salon (*Inactive* if deactivated); *N days off this month* (approved days and unapproved leave, only the part inside the month; a half day 0.5). 100 cards, then **Load more** (server side).
+- **Person drawer** (a card opens it):
+  - Bar, at the right: a **month switch** (this month first; the server returns that month's off days), then an icon-only **info** button. Its popover, styled as the month list: Role, Salon, Account (Active / Inactive), then under the month's name: Waiting, Approved, Unapproved leave, All.
+  - The month's off day cards, newest first, titled by type, with the salon, dates and status; 100, then **Load more**. No summary tiles.
+  - A card **opens its thread inside the card** (no second drawer): a small loader replaces the status while the thread loads out of sight, then the card opens with the thread under a divider, with every action HR and admin have on the Off days tab. Clicking the card again closes it; one is open at a time. After an action the cards refresh without flicker.
+  - A month with no off days: the illustration and *No off days in <month>*, centred in the drawer.
 
 **Policies drawer**: rules (prior notice, medical certificate, emergency proof, longest, back-dated, approval, rejecting), the leave types on offer, and who changed them last. The policies are **derived from the settings only**; there are no separately written policies (dropped in 0035). Admin's edit form, in order: prior notice, Casual leave per month ("Each person: [1] a month"), Deleting (switch: *HR can delete leave records*; on, HR is granted permission to hard delete leave records), off day types (checkboxes), Approval (HR only / HR, then admin), Medical certificate for sick leave (Optional / Mandatory), Proof for emergency leave (Optional / Mandatory).
 
@@ -205,11 +213,11 @@ The real database has one HR account, **Leela Varghese** (`leela`), created 2026
 
 ## 4. Round-trip budget
 
-At most 4 statements per request after the session guard. `POST /leaves`: begin, lock the person, overlap check + insert + log in CTEs, commit. Approve, reject, cancel, attach: a read, then one guarded update with the log in a CTE. Delete: a read (scope), then one delete (history cascades); the file is removed after, best effort. `GET /leaves`: one statement with the page and total (no tile counts; the calendar endpoint was removed).
+At most 4 statements per request after the session guard. `POST /leaves`: begin, lock the person, overlap check + insert + log in CTEs, commit. Approve, reject, cancel, attach: a read, then one guarded update with the log in a CTE. Delete: a read (scope), then one delete (history cascades); the file is removed after, best effort. `GET /leaves`: one statement with the page and total (no tile counts; the calendar endpoint was removed). `GET /leaves/people`: one statement (page, total, each person's month summary). `GET /leaves/people/:personId`: two (the person with the month summary; the month's page with its total).
 
 ## 5. Tests
 
-Backend `test/leaves.e2e-spec.ts` (50, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); casual leave per month (the limit, per person, other types not counted, rejected and cancelled free the place, counted by start month); only admin deletes, and HR when the policy allows; who sees what; history; the policies endpoints.
+Backend `test/leaves.e2e-spec.ts` (50, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); casual leave per month (the limit, per person, other types not counted, rejected and cancelled free the place, counted by start month); only admin deletes, and HR when the policy allows; who sees what; history; the policies endpoints; replaced files deleted and the download link; comp off (one day, reason optional, the worked day before approval, one worked day per comp off); onsite / unapproved leave after a rejection; the Staffs endpoints (who is listed, search and salon filter, a person's month of records, days off counting unapproved leave, HR and admin only).
 
 `beforeEach` resets the settings row to notice 0, nothing mandatory, HR only, all types, so each test sets only what it checks.
 
@@ -228,8 +236,8 @@ Frontend: the full suite (260) and the build pass; the leave screens were checke
 
 | Draft | As built |
 | --- | --- |
-| Tabs: Requests, Calendar, My leave, Team; count tiles | One list for every role; filter, month, Policies; no tiles, no calendar screen |
-| A salon manager may apply for their staff (`personId`, `GET /leaves/people`) | Everyone applies only for themselves; both removed |
+| Tabs: Requests, Calendar, My leave, Team; count tiles | One list for every role (filter, month, Policies); HR and admin also a Staffs tab (each person's off days by month); no tiles, no calendar screen |
+| A salon manager may apply for their staff (`personId`, `GET /leaves/people`) | Everyone applies only for themselves; `personId` removed. `GET /leaves/people` now serves HR and admin's Staffs tab |
 | Contact and cover fields | Removed (0028 drops the columns) |
 | Attachment with the application | Submitted later from the thread; never needed to apply |
 | HR decides, admin on behalf | Admin's choice: HR only, or HR then admin (0031, `hr_approved`) |
