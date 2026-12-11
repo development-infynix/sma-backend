@@ -5,7 +5,7 @@ import { CurrentActor } from '../common/actor.decorator.js';
 import { ErrorCodes } from '../common/codes.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { ApplyLeaveDto, LeaveAttachDto, LeaveAttendanceDto, LeaveWorkedOnDto, LeaveNoteDto, LeavePageDto, LeaveSettingsDto, ListLeavesDto } from './leaves.dto.js';
+import { ApplyLeaveDto, LeaveAttachDto, LeaveAttendanceDto, LeaveWorkedOnDto, LeaveNoteDto, LeavePageDto, LeavePeopleDto, PersonLeavesDto, LeaveSettingsDto, ListLeavesDto } from './leaves.dto.js';
 import { LeavesService } from './leaves.service.js';
 
 const tooLarge = () =>
@@ -35,6 +35,20 @@ export class LeavesController {
   @Roles('admin')
   savePolicies(@CurrentActor() actor: Actor, @Body() input: LeaveSettingsDto) {
     return this.leaves.saveSettings(actor, input);
+  }
+
+  /** Staffs tab: everyone who takes off days, with this year's totals; 100 a page. */
+  @Get('people')
+  @Roles('admin', 'hr')
+  people(@Query() query: LeavePeopleDto) {
+    return this.leaves.people(query);
+  }
+
+  /** One person's off days in a month (default this month), newest first; 100 a page. */
+  @Get('people/:personId')
+  @Roles('admin', 'hr')
+  personLeaves(@CurrentActor() actor: Actor, @Param('personId') personId: string, @Query() query: PersonLeavesDto) {
+    return this.leaves.personLeaves(actor, personId, query.page ?? 1, query.month);
   }
 
   @Get(':id')

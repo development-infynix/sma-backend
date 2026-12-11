@@ -255,6 +255,54 @@ describe('comp off', () => {
   });
 });
 
+describe('Staffs tab', () => {
+  it('lists the people who take off days, with this year\'s totals, for HR and admin only', async () => {
+    const a = (await apply(staff, { from: day(2), to: day(3) }).expect(201)).body.data;
+    await post(`/leaves/${a.id}/approve`, {}, hr).expect(200);
+    await apply(staff, { from: day(6), to: day(6), half: 'first' }).expect(201);
+
+    const people = (await get('/leaves/people', hr).expect(200)).body.data;
+    const roles = new Set(people.items.map((p: { role: string }) => p.role));
+    expect([...roles].every((r) => ['cluster', 'manager', 'staff'].includes(r as string))).toBe(true);
+    const nisha = people.items.find((p: { id: string }) => p.id === 'st1');
+    expect(nisha).toMatchObject({ name: expect.any(String), salon: { id: 's1' }, active: true });
+    // This month: only the days inside it (a casual off day 2 days ahead may fall in next month).
+    const inMonth = [day(2), day(3)].filter((d) => d.slice(0, 7) === today.slice(0, 7)).length;
+    const waitingNow = day(6).slice(0, 7) === today.slice(0, 7) ? 1 : 0;
+    expect(nisha.summary).toMatchObject({ month: today.slice(0, 7), days: inMonth, waiting: waitingNow, unapproved: 0 });
+    expect(people.items.find((p: { id: string }) => p.id === 'm1').salon.id).toBe('s1'); // the salon a manager runs
+
+    const nameOf = nisha.name as string;
+    expect((await get(`/leaves/people?search=${encodeURIComponent(nameOf.slice(0, 4).toLowerCase())}`, admin)).body.data.items.map((p: { id: string }) => p.id)).toContain('st1');
+    expect((await get('/leaves/people?salonId=none', hr)).body.data.items.every((p: { role: string }) => p.role === 'cluster')).toBe(true);
+    for (const cookie of [manager, cluster, staff]) await get('/leaves/people', cookie).expect(403);
+  });
+
+  it('counts unapproved leave as days off', async () => {
+    const sick = (await apply(staff, { type: 'sick', from: today, to: today }).expect(201)).body.data;
+    await post(`/leaves/${sick.id}/reject`, { note: 'No certificate' }, hr).expect(200);
+    await post(`/leaves/${sick.id}/attendance`, { mark: 'unapproved' }, hr).expect(200);
+    const nisha = (await get('/leaves/people?salonId=s1', hr)).body.data.items.find((p: { id: string }) => p.id === 'st1');
+    expect(nisha.summary).toMatchObject({ days: 1, unapproved: 1, total: 1 });
+  });
+
+  it("shows one person's off days by month, newest first", async () => {
+    const month = (n: number) => day(n).slice(0, 7);
+    const first = (await apply(staff, { from: day(2), to: day(2) }).expect(201)).body.data;
+    const later = (await apply(staff, { from: day(40), to: day(40) }).expect(201)).body.data;
+    await apply(manager).expect(201);
+    const one = (await get(`/leaves/people/st1?month=${month(2)}`, admin).expect(200)).body.data;
+    expect(one.person).toMatchObject({ id: 'st1', summary: { month: month(2), total: 1, waiting: 1 } });
+    expect(one.items.map((i: { id: string }) => i.id)).toEqual([first.id]);
+    expect(one).toMatchObject({ page: 1, total: 1, hasMore: false });
+    expect((await get(`/leaves/people/st1?month=${month(40)}`, hr)).body.data.items.map((i: { id: string }) => i.id)).toEqual([later.id]);
+    expect((await get('/leaves/people/st1?month=2020-01', hr)).body.data).toMatchObject({ items: [], total: 0, person: { summary: { total: 0, days: 0 } } });
+    await get('/leaves/people/st1?month=2020-13', hr).expect(400);
+    await get('/leaves/people/nobody', hr).expect(404);
+    await get('/leaves/people/st1', manager).expect(403);
+  });
+});
+
 describe('deleting', () => {
   it('only admin deletes an application, with its history and file', async () => {
     const file = (await upload(staff).expect(201)).body.data;

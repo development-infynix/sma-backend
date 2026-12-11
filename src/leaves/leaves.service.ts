@@ -10,9 +10,11 @@ import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
 import { leaveDays } from './leave-days.js';
 import { LEAVE_TYPES } from '../db/schema/leaves.js';
-import type { ApplyLeaveDto, AttendanceMark, LeaveAttachDto, LeaveSettingsDto, LeaveStatus, LeaveType, ListLeavesDto } from './leaves.dto.js';
+import type { ApplyLeaveDto, AttendanceMark, LeaveAttachDto, LeaveSettingsDto, LeaveStatus, LeaveType, ListLeavesDto, LeavePeopleDto } from './leaves.dto.js';
 
 const PAGE_SIZE = 20;
+/** Staffs tab: people a page, and one person's records a page. */
+const PEOPLE_PAGE_SIZE = 100;
 const MAX_BACK_DAYS = 7;
 const MAX_AHEAD_DAYS = 180;
 const MAX_LENGTH_DAYS = 60;
@@ -129,6 +131,38 @@ const VISIBLE = `(
   or ($1 = 'cluster' and p.role in ('manager', 'staff') and l.salon_id = any($3::text[]))
 )`;
 
+/** Who takes off days: cluster managers, salon managers and staff. */
+const APPLICANT_ROLES = ['cluster', 'manager', 'staff'];
+
+/** A person on the Staffs tab, with this month's off days. */
+export type LeavePerson = {
+  id: string;
+  name: string;
+  role: string;
+  active: boolean;
+  salon: Named | null;
+  summary: LeaveSummary;
+};
+
+/**
+ * One month of a person's off days. `days`: approved off days and unapproved leave (rejected, but the
+ * person was away), only the part inside the month, a half day 0.5. The counts are applications touching the month.
+ */
+export type LeaveSummary = { month: string; days: number; waiting: number; unapproved: number; total: number };
+
+/** The LeaveSummary of person `p` (alias) for `month` (a YYYY-MM parameter). */
+const SUMMARY = (month: string) => `
+  (select json_build_object(
+     'month', ${month}::text,
+     'days', coalesce(sum(case when l.status = 'approved' or l.attendance = 'unapproved'
+                               then case when l.half <> 'full' then 0.5 else least(l.to_date, b.me) - greatest(l.from_date, b.ms) + 1 end end), 0)::float,
+     'waiting', count(*) filter (where l.status in ('pending', 'hr_approved')),
+     'unapproved', count(*) filter (where l.status = 'rejected' and l.attendance = 'unapproved'),
+     'total', count(*))
+   from (select to_date(${month}::text || '-01', 'YYYY-MM-DD') as ms,
+                (to_date(${month}::text || '-01', 'YYYY-MM-DD') + interval '1 month - 1 day')::date as me) b
+   join leaves l on l.person_id = p.id and l.from_date <= b.me and l.to_date >= b.ms)`;
+
 /** Leave applications and their decisions (leave-module.md). */
 @Injectable()
 export class LeavesService {
@@ -191,6 +225,71 @@ export class LeavesService {
       page,
       total: row.total,
       hasMore: page * PAGE_SIZE < row.total,
+    };
+  }
+
+  /**
+   * Staffs tab (HR and admin): active people who take off days, and anyone deactivated who has records,
+   * by name; a salon manager under the salon they run. 100 a page.
+   */
+  async people(query: LeavePeopleDto) {
+    const page = query.page ?? 1;
+    const month = todayInKolkata().slice(0, 7);
+    const result = await this.pool.query<{ items: LeavePerson[] | null; total: number }>(
+      `with people as (
+         select p.id, p.name, p.role, p.active,
+                coalesce(p.salon_id, (select id from salons where manager_id = p.id order by id limit 1)) as salon_id
+         from users p
+         where p.role = any($1::text[])
+           and (p.active or exists (select 1 from leaves l where l.person_id = p.id))
+       ),
+       chosen as (
+         select p.*, s.name as salon_name from people p left join salons s on s.id = p.salon_id
+         where ($2::text is null or p.name ilike '%' || $2 || '%')
+           and ($3::text is null or ($3 = 'none' and p.role = 'cluster') or p.salon_id = $3)
+       )
+       select
+         (select json_agg(json_build_object(
+                   'id', p.id, 'name', p.name, 'role', p.role, 'active', p.active,
+                   'salon', case when p.salon_id is null then null else json_build_object('id', p.salon_id, 'name', p.salon_name) end,
+                   'summary', ${SUMMARY('$4')}) order by p.active desc, lower(p.name), p.id)
+          from (select * from chosen order by active desc, lower(name), id limit ${PEOPLE_PAGE_SIZE} offset $5) p) as items,
+         (select count(*)::int from chosen) as total`,
+      [APPLICANT_ROLES, query.search?.trim() || null, query.salonId ?? null, month, (page - 1) * PEOPLE_PAGE_SIZE],
+    );
+    const row = result.rows[0]!;
+    return { items: row.items ?? [], page, total: row.total, hasMore: page * PEOPLE_PAGE_SIZE < row.total };
+  }
+
+  /** One person's off days touching `month` (default this month) for HR and admin, newest first, with the month's totals. 100 a page. */
+  async personLeaves(actor: Actor, personId: string, page: number, month = todayInKolkata().slice(0, 7)) {
+    const person = await this.pool.query<Omit<LeavePerson, 'salon'> & { salon: Named | null }>(
+      `select p.id, p.name, p.role, p.active,
+              (select json_build_object('id', s.id, 'name', s.name) from salons s
+               where s.id = p.salon_id or s.manager_id = p.id order by s.id limit 1) as salon,
+              ${SUMMARY('$2')} as summary
+       from users p where p.id = $1 and p.role = any($3::text[])`,
+      [personId, month, APPLICANT_ROLES],
+    );
+    if (!person.rowCount) {
+      throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'No such person.' }, HttpStatus.NOT_FOUND);
+    }
+    // HR and admin only (the controller's roles): they see every record (L6).
+    const rows = await this.pool.query<Row & { total: number }>(
+      `select r.*, count(*) over ()::int as total
+       from (${SELECT} where l.person_id = $1 and l.from_date <= ($3 || '-01')::date + interval '1 month - 1 day' and l.to_date >= ($3 || '-01')::date) r
+       order by r."from" desc, r."createdAt" desc, r.id
+       limit ${PEOPLE_PAGE_SIZE} offset $2`,
+      [personId, (page - 1) * PEOPLE_PAGE_SIZE, month],
+    );
+    const rules = await this.rules();
+    const total = rows.rows[0]?.total ?? (page === 1 ? 0 : person.rows[0]!.summary.total);
+    return {
+      person: person.rows[0]!,
+      items: rows.rows.map((row) => this.toLeave(actor, row, rules)),
+      page,
+      total,
+      hasMore: page * PEOPLE_PAGE_SIZE < total,
     };
   }
 

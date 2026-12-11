@@ -95,6 +95,26 @@ export class LeavePageDto {
   page?: number;
 }
 
+/** GET /leaves/people: HR and admin's Staffs tab. */
+export class LeavePeopleDto extends LeavePageDto {
+  @IsOptional()
+  @Transform(blankToUndefined)
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @IsOptional()
+  @Matches(ID, { message: 'salonId must be a salon id.' })
+  salonId?: string;
+}
+
+/** GET /leaves/people/:personId: one month of a person's off days. */
+export class PersonLeavesDto extends LeavePageDto {
+  @IsOptional()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM.' })
+  month?: string;
+}
+
 /** POST /leaves/:id/worked-on: for comp off, the past day the applicant worked. */
 export class LeaveWorkedOnDto {
   @Matches(DATE, { message: 'Choose the day you worked.' })

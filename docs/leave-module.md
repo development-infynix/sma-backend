@@ -96,6 +96,10 @@ Footer, for the applicant only, while the request waits (HR and admin have no fo
 
 - a **mm:ss timer** "left to cancel" and **Cancel request**. At 0:00 the timer reads *You can no longer cancel this request* and the button is disabled. The timer counts from the request's send time.
 
+**Tabs (HR and admin only)**: *Off days* (the requests, as above) and *Staffs*; the open tab is remembered in the browser. Everyone else sees the one list, no tabs. The page fits the window: the bar stays put and only the area under it scrolls.
+
+**Staffs tab**: a search by name and a salon filter in the bar; one card per person (name, role · salon, *Inactive* if deactivated; *N days off this month*: approved days and unapproved leave falling in the current month). 100 cards, then **Load more**. A card opens the person's drawer: role · salon and a **month switch** (this month first; the server returns that month), four tiles for the month (Days off: approved and unapproved leave, the part inside the month; Waiting; Unapproved leave; Requests), then the month's off day cards, newest first, titled by type, 100 then **Load more**. A card **opens its thread in place** under it (no second drawer), with every action HR and admin have on the Off days tab; clicking the card again collapses it. Summary counts: `summary.days` = approved days plus unapproved leave inside the month; `waiting`, `unapproved`, `total` count applications touching the month.
+
 **Policies drawer**: rules (prior notice, medical certificate, emergency proof, longest, back-dated, approval, rejecting), the leave types on offer, and who changed them last. The policies are **derived from the settings only**; there are no separately written policies (dropped in 0035). Admin's edit form, in order: prior notice, Casual leave per month ("Each person: [1] a month"), Deleting (switch: *HR can delete leave records*; on, HR is granted permission to hard delete leave records), off day types (checkboxes), Approval (HR only / HR, then admin), Medical certificate for sick leave (Optional / Mandatory), Proof for emergency leave (Optional / Mandatory).
 
 ### 2.4 Data
@@ -163,6 +167,8 @@ leave_settings                                            -- one row: id boolean
 | GET | `/leaves` | all five, narrowed by L6 | `status?` (also `document` = waiting on the applicant: a mandatory document or a comp off's worked day, which `pending` then leaves out; `unapproved`), `salonId?`, `mine?`, `month?` (YYYY-MM), `page`; 20 a page |
 | GET | `/leaves/policies` | all five | the settings row (§2.4) plus `noticeExempt` and who changed it |
 | PATCH | `/leaves/policies` | admin | `{noticeDays, sickReportRequired, emergencyProofRequired, adminApproval, hrCanDelete, casualPerMonth, leaveTypes}` |
+| GET | `/leaves/people` | admin, HR | Staffs tab: cluster managers, salon managers and staff (active, or inactive with records), by name, each with this month's `summary` {month, days, waiting, unapproved, total}; `search?`, `salonId?` (`none` = cluster managers), `page`; 100 a page |
+| GET | `/leaves/people/:personId` | admin, HR | that person, the month's `summary`, and their off days touching `month?` (YYYY-MM, default this month), newest first; `page`; 100 a page; `404` for anyone who takes no off days |
 | GET | `/leaves/:id` | in view | one application with `canDecide`, `canCancel`, `cancellableUntil`; the attachment's name, size and type (no link); `404` if not in view |
 | GET | `/leaves/:id/file` | in view | `{url}`: a download link signed when Download is clicked, valid 5 minutes |
 | GET | `/leaves/:id/history` | in view | 20 a page, newest first, with `actorRole` |
@@ -203,7 +209,7 @@ At most 4 statements per request after the session guard. `POST /leaves`: begin,
 
 ## 5. Tests
 
-Backend `test/leaves.e2e-spec.ts` (47, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); casual leave per month (the limit, per person, other types not counted, rejected and cancelled free the place, counted by start month); only admin deletes, and HR when the policy allows; who sees what; history; the policies endpoints.
+Backend `test/leaves.e2e-spec.ts` (50, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); casual leave per month (the limit, per person, other types not counted, rejected and cancelled free the place, counted by start month); only admin deletes, and HR when the policy allows; who sees what; history; the policies endpoints.
 
 `beforeEach` resets the settings row to notice 0, nothing mandatory, HR only, all types, so each test sets only what it checks.
 
