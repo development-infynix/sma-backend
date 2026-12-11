@@ -5,7 +5,7 @@ import { CurrentActor } from '../common/actor.decorator.js';
 import { ErrorCodes } from '../common/codes.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { ApplyLeaveDto, LeaveAttachDto, LeaveCalendarDto, LeaveNoteDto, LeavePageDto, LeaveSettingsDto, ListLeavesDto } from './leaves.dto.js';
+import { ApplyLeaveDto, LeaveAttachDto, LeaveAttendanceDto, LeaveWorkedOnDto, LeaveNoteDto, LeavePageDto, LeaveSettingsDto, ListLeavesDto } from './leaves.dto.js';
 import { LeavesService } from './leaves.service.js';
 
 const tooLarge = () =>
@@ -35,12 +35,6 @@ export class LeavesController {
   @Roles('admin')
   savePolicies(@CurrentActor() actor: Actor, @Body() input: LeaveSettingsDto) {
     return this.leaves.saveSettings(actor, input);
-  }
-
-  @Get('calendar')
-  @Roles('admin', 'hr', 'cluster', 'manager')
-  calendar(@CurrentActor() actor: Actor, @Query() query: LeaveCalendarDto) {
-    return this.leaves.calendar(actor, query);
   }
 
   @Get(':id')
@@ -92,6 +86,28 @@ export class LeavesController {
   @HttpCode(HttpStatus.OK)
   cancel(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: LeaveNoteDto) {
     return this.leaves.cancel(actor, id, input.note);
+  }
+
+  /** Comp off: the applicant picks the past day they worked. */
+  @Post(':id/worked-on')
+  @HttpCode(HttpStatus.OK)
+  @Roles('cluster', 'manager', 'staff')
+  workedOn(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: LeaveWorkedOnDto) {
+    return this.leaves.setWorkedOn(actor, id, input.date);
+  }
+
+  /** A fresh, short-lived download link for the attachment. */
+  @Get(':id/file')
+  fileUrl(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.leaves.fileUrl(actor, id);
+  }
+
+  /** After a rejection, HR or admin marks whether the person was at work. */
+  @Post(':id/attendance')
+  @HttpCode(HttpStatus.OK)
+  @Roles('admin', 'hr')
+  attendance(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: LeaveAttendanceDto) {
+    return this.leaves.markAttendance(actor, id, input.mark);
   }
 
   /** Admin deletes an application for good (hard delete). */

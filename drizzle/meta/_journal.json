@@ -253,6 +253,20 @@
       "when": 1796967291713,
       "tag": "0035_leave_drop_written_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796969902110,
+      "tag": "0036_leave_attendance",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796974297737,
+      "tag": "0037_leave_comp_off_worked_on",
+      "breakpoints": true
     }
   ]
 }

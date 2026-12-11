@@ -10,7 +10,7 @@ import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
 import { leaveDays } from './leave-days.js';
 import { LEAVE_TYPES } from '../db/schema/leaves.js';
-import type { ApplyLeaveDto, LeaveAttachDto, LeaveCalendarDto, LeaveSettingsDto, LeaveStatus, LeaveType, ListLeavesDto } from './leaves.dto.js';
+import type { ApplyLeaveDto, AttendanceMark, LeaveAttachDto, LeaveSettingsDto, LeaveStatus, LeaveType, ListLeavesDto } from './leaves.dto.js';
 
 const PAGE_SIZE = 20;
 const MAX_BACK_DAYS = 7;
@@ -19,6 +19,10 @@ const MAX_LENGTH_DAYS = 60;
 const FILE_LIMIT = 10 * 1024 * 1024;
 /** Minutes the applicant can cancel their request after sending it, as Reports' edit window. */
 export const CANCEL_WINDOW_MINUTES = 15;
+/** Types whose reason is optional. */
+const REASON_OPTIONAL = ['casual', 'comp_off'];
+/** Leave types asked "was the person at work?" after a rejection: the ones taken on the day. */
+const ATTENDANCE_TYPES = ['sick', 'emergency'];
 /** Leave nobody can plan for: the prior notice does not apply. */
 const NOTICE_EXEMPT: readonly string[] = ['sick', 'emergency'];
 
@@ -48,7 +52,7 @@ export type Leave = {
   half: 'full' | 'first' | 'second';
   days: number;
   reason: string | null;
-  attachment: { name: string; size: number; contentType: string; url?: string } | null;
+  attachment: { name: string; size: number; contentType: string } | null;
   status: LeaveStatus;
   decidedBy: Named | null;
   decidedAt: string | null;
@@ -57,18 +61,31 @@ export type Leave = {
   hrDecidedBy: Named | null;
   hrDecidedAt: string | null;
   hrNote: string | null;
+  /** After a rejection: was the person at work? Null until HR or admin marks it. */
+  attendance: AttendanceMark | null;
+  attendanceBy: Named | null;
+  attendanceAt: string | null;
   createdAt: string;
   /** Until when the applicant may cancel their request (CANCEL_WINDOW_MINUTES after sending it). */
   cancellableUntil: string;
   /** Waiting, and a mandatory medical certificate or proof is not submitted yet: shown as "Waiting for document". */
   waitingForDocument: boolean;
+  /** Comp off: the past day the applicant worked; null until they pick it. */
+  workedOn: string | null;
+  /** Comp off, waiting, and the worked day is not picked yet: shown as "Waiting for worked day". */
+  waitingForWorkedDay: boolean;
   canDecide: boolean;
   canCancel: boolean;
+  /** HR or admin, on a rejected off day whose first day has come. */
+  canMarkAttendance: boolean;
+  /** For HR or admin on a rejected off day: the day marking opens (its first day); null for everyone else. */
+  attendanceOpensOn: string | null;
 };
 
 type Rules = { adminApproval: boolean; sickReportRequired: boolean; emergencyProofRequired: boolean };
 
-type Row = Omit<Leave, 'days' | 'attachment' | 'decidedAt' | 'hrDecidedAt' | 'createdAt' | 'cancellableUntil' | 'waitingForDocument' | 'canDecide' | 'canCancel'> & {
+type Row = Omit<Leave, 'days' | 'attachment' | 'decidedAt' | 'hrDecidedAt' | 'createdAt' | 'attendanceAt' | 'cancellableUntil' | 'waitingForDocument' | 'waitingForWorkedDay' | 'canDecide' | 'canCancel' | 'canMarkAttendance' | 'attendanceOpensOn'> & {
+  attendanceAt: Date | null;
   attachmentKey: string | null;
   attachmentName: string | null;
   attachmentSize: number | null;
@@ -83,6 +100,8 @@ const SELECT = `
   select l.id, l.type, l.from_date::text as "from", l.to_date::text as "to", l.half, l.reason,
          l.status, l.decision_note as "decisionNote", l.decided_at as "decidedAt",
          l.hr_note as "hrNote", l.hr_decided_at as "hrDecidedAt",
+         l.attendance, l.attendance_at as "attendanceAt", l.worked_on::text as "workedOn",
+         case when m.id is null then null else json_build_object('id', m.id, 'name', m.name) end as "attendanceBy",
          l.created_at as "createdAt", l.attachment_key as "attachmentKey", l.attachment_name as "attachmentName",
          l.attachment_size as "attachmentSize", l.attachment_content_type as "attachmentContentType",
          json_build_object('id', p.id, 'name', p.name, 'role', p.role) as person,
@@ -95,7 +114,8 @@ const SELECT = `
   join users a on a.id = l.applied_by
   left join salons s on s.id = l.salon_id
   left join users d on d.id = l.decided_by
-  left join users h on h.id = l.hr_decided_by`;
+  left join users h on h.id = l.hr_decided_by
+  left join users m on m.id = l.attendance_by`;
 
 /**
  * Who sees an application (L6), with $1 role, $2 id, $3 salon ids: HR and admin all; everyone their
@@ -117,27 +137,41 @@ export class LeavesService {
     @InjectDisk(FILES_DISK) private readonly files: StorageDisk,
   ) {}
 
-  /** A page of applications in view, with the tiles' counts, in one statement. */
+  /** A page of applications in view, in one statement. */
   async list(actor: Actor, query: ListLeavesDto) {
     const status = query.status ?? 'all';
     const page = query.page ?? 1;
-    const today = todayInKolkata();
     if (query.salonId && query.salonId !== 'none' && !this.seesAllSalons(actor) && !actor.salonIds.includes(query.salonId)) {
       throw this.outOfScope();
     }
-    const result = await this.pool.query<{ items: Row[] | null; total: number; pending: number; onLeaveToday: number; approvedThisMonth: number }>(
-      `with visible as (
+    const result = await this.pool.query<{ items: Row[] | null; total: number }>(
+      `with rules as (
+         select sick_report_required as sick, emergency_proof_required as emergency from leave_settings limit 1
+       ),
+       visible as (
          ${SELECT}
          where ${VISIBLE}
        ),
+       flagged as (
+         -- Waiting on the applicant: a mandatory certificate or proof, or a comp off's worked day, not given yet.
+         select v.*, (v.status in ('pending', 'hr_approved') and v."attachmentKey" is null
+                      and ((v.type = 'sick' and coalesce((select sick from rules), false))
+                           or (v.type = 'emergency' and coalesce((select emergency from rules), false))))
+                or (v.status in ('pending', 'hr_approved') and v.type = 'comp_off' and v."workedOn" is null) as doc_wait
+         from visible v
+       ),
        chosen as (
-         select * from visible v
-         where ($4 = 'all' or v.status = $4)
+         select * from flagged v
+         where ($4 = 'all'
+                or ($4 = 'document' and v.doc_wait)
+                or ($4 = 'pending' and v.status = 'pending' and not v.doc_wait)
+                or ($4 not in ('pending', 'document') and v.status = $4)
+                or ($4 = 'unapproved' and v.status = 'rejected' and v.attendance = 'unapproved'))
            and ($5::text is null or ($5 = 'none' and v.salon is null) or (v.salon->>'id') = $5)
            and ($6::text is null
                 or ($6 = 'true' and ((v.person->>'id') = $2 or (v."appliedBy"->>'id') = $2))
                 or ($6 = 'false' and (v.person->>'id') <> $2))
-           and ($9::text is null or (v."from" <= $9 || '-31' and v."to" >= $9 || '-01'))
+           and ($8::text is null or (v."from" <= $8 || '-31' and v."to" >= $8 || '-01'))
        )
        select
          (select json_agg(c order by
@@ -147,11 +181,8 @@ export class LeavesService {
                 order by case when $4 = 'pending' then "from" end asc,
                          case when $4 <> 'pending' then "createdAt" end desc, id
                 limit ${PAGE_SIZE} offset $7) c) as items,
-         (select count(*)::int from chosen) as total,
-         (select count(*)::int from visible where status = 'pending') as pending,
-         (select count(*)::int from visible where status = 'approved' and "from" <= $8 and "to" >= $8) as "onLeaveToday",
-         (select count(*)::int from visible where status = 'approved' and left("from", 7) = left($8, 7)) as "approvedThisMonth"`,
-      [actor.role, actor.id, actor.salonIds, status, query.salonId ?? null, query.mine ?? null, (page - 1) * PAGE_SIZE, today, query.month ?? null],
+         (select count(*)::int from chosen) as total`,
+      [actor.role, actor.id, actor.salonIds, status, query.salonId ?? null, query.mine ?? null, (page - 1) * PAGE_SIZE, query.month ?? null],
     );
     const row = result.rows[0]!;
     const rules = await this.rules();
@@ -160,25 +191,21 @@ export class LeavesService {
       page,
       total: row.total,
       hasMore: page * PAGE_SIZE < row.total,
-      counts: { pending: row.pending, onLeaveToday: row.onLeaveToday, approvedThisMonth: row.approvedThisMonth },
     };
   }
 
-  /** One application, with a signed link to its attachment. */
+  /** One application. */
   async get(actor: Actor, id: string) {
     const row = await this.find(actor, id);
-    const leave = this.toLeave(actor, row, await this.rules());
-    if (row.attachmentKey) {
-      leave.attachment = {
-        ...leave.attachment!,
-        url: await this.files.signedUrl(row.attachmentKey, {
-          expiresIn: '15m',
-          filename: row.attachmentName ?? undefined,
-          disposition: 'attachment',
-        }),
-      };
-    }
-    return leave;
+    return this.toLeave(actor, row, await this.rules());
+  }
+
+  /** A short-lived download link for the attachment, signed when Download is clicked (so it never goes stale on screen). */
+  async fileUrl(actor: Actor, id: string): Promise<{ url: string }> {
+    const row = await this.find(actor, id);
+    if (!row.attachmentKey) throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'This off day has no attachment.' }, HttpStatus.NOT_FOUND);
+    const url = await this.files.signedUrl(row.attachmentKey, { expiresIn: '5m', filename: row.attachmentName ?? undefined, disposition: 'attachment' });
+    return { url };
   }
 
   async history(actor: Actor, id: string, page = 1) {
@@ -196,25 +223,6 @@ export class LeavesService {
       page,
       hasMore: result.rows.length > PAGE_SIZE,
     };
-  }
-
-  /** Who is away (approved or pending) between two dates, at most 62 days apart. */
-  async calendar(actor: Actor, query: LeaveCalendarDto) {
-    if (!isDate(query.from) || !isDate(query.to)) throw this.invalid('Choose real dates.');
-    if (query.to < query.from || daysBetween(query.from, query.to) > 62) throw this.invalid('Choose at most 62 days.');
-    if (query.salonId && !this.seesAllSalons(actor) && !actor.salonIds.includes(query.salonId)) throw this.outOfScope();
-    const result = await this.pool.query<Row>(
-      `${SELECT}
-       where ${VISIBLE}
-         and l.status in ('pending', 'hr_approved', 'approved')
-         and l.from_date <= $5::date and l.to_date >= $4::date
-         and ($6::text is null or l.salon_id = $6)
-       order by l.from_date, p.name
-       limit 2000`,
-      [actor.role, actor.id, actor.salonIds, query.from, query.to, query.salonId ?? null],
-    );
-    const rules = await this.rules();
-    return result.rows.map((row) => this.toLeave(actor, row, rules));
   }
 
   async upload(actor: Actor, input: { buffer: Buffer; filename: string }) {
@@ -289,6 +297,48 @@ export class LeavesService {
       [id, actor.id, file.key, file.name, file.size, file.contentType],
     );
     if (!result.rowCount) throw this.conflict('This application is no longer waiting for a decision.');
+    // The replaced file is no longer reachable: remove it from storage (best effort).
+    if (row.attachmentKey && row.attachmentKey !== file.key) await this.deleteFileBestEffort(row.attachmentKey);
+    return this.get(actor, id);
+  }
+
+  /** Comp off: the applicant picks (or changes) the past day they worked, while the request waits. */
+  async setWorkedOn(actor: Actor, id: string, date: string) {
+    const row = await this.find(actor, id);
+    if (row.person.id !== actor.id) throw this.forbidden('Only the applicant picks the day they worked.');
+    if (row.type !== 'comp_off') throw this.conflict('Only a comp off has a day worked.');
+    if (row.status !== 'pending' && row.status !== 'hr_approved') throw this.conflict('This application is no longer waiting for a decision.');
+    if (!isDate(date)) throw this.invalid('Choose a real date.');
+    if (date >= todayInKolkata()) throw this.invalid('Choose a day before today: the day you worked.');
+    if (date >= row.from) throw this.invalid('Choose a day before the comp off.');
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      // Locks the person, so one worked day cannot pay for two comp offs.
+      await client.query('select id from users where id = $1 for update', [actor.id]);
+      const used = await client.query(
+        `select 1 from leaves where person_id = $1 and type = 'comp_off' and worked_on = $2::date and id <> $3
+           and status in ('pending', 'hr_approved', 'approved') limit 1`,
+        [actor.id, date, id],
+      );
+      if (used.rowCount) throw this.conflict('That day already pays for another comp off. Choose another day.');
+      const result = await client.query(
+        `with changed as (
+           update leaves set worked_on = $3::date, updated_at = now()
+           where id = $1 and person_id = $2 and type = 'comp_off' and status in ('pending', 'hr_approved')
+           returning id
+         )
+         insert into leave_activity_log (leave_id, actor_id, action, note) select id, $2, 'worked_on', $3 from changed returning leave_id`,
+        [id, actor.id, date],
+      );
+      if (!result.rowCount) throw this.conflict('This application is no longer waiting for a decision.');
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
     return this.get(actor, id);
   }
 
@@ -302,7 +352,8 @@ export class LeavesService {
     if (input.from > addDays(today, MAX_AHEAD_DAYS)) throw this.invalid('An off day can start at most 180 days ahead.');
     if (daysBetween(input.from, input.to) >= MAX_LENGTH_DAYS) throw this.invalid('Apply for at most 60 days at a time.');
     if (half !== 'full' && input.from !== input.to) throw this.invalid('A half day is for a single day.');
-    if (input.type !== 'casual' && !input.reason) throw this.invalid('Write the reason for the off day.');
+    if (!REASON_OPTIONAL.includes(input.type) && !input.reason) throw this.invalid('Write the reason for the off day.');
+    if (input.type === 'comp_off' && input.from !== input.to) throw this.invalid('A comp off is for a single day, for one day you worked.');
     const settings = await this.settings();
     if (!settings.leaveTypes.includes(input.type)) throw this.invalid('That type is not available. Choose another.');
     if (settings.noticeDays > 0 && !NOTICE_EXEMPT.includes(input.type) && input.from < addDays(today, settings.noticeDays)) {
@@ -399,6 +450,9 @@ export class LeavesService {
     if (actor.role === 'admin' && row.status === 'pending' && settings.adminApproval) {
       throw this.conflict('This is waiting for HR. Admin decides after HR approves.');
     }
+    if (approve && row.type === 'comp_off' && !row.workedOn) {
+      throw this.invalid('Comp off is approved only once the applicant picks the day they worked.');
+    }
     if (approve && !row.attachmentKey) {
       if (row.type === 'sick' && settings.sickReportRequired) {
         throw this.invalid('Sick leave is approved only with a medical certificate. Ask the applicant to submit it.');
@@ -460,6 +514,26 @@ export class LeavesService {
     return this.get(actor, id);
   }
 
+  /** After a rejection, from its first day: HR or admin marks whether the person was at work. Marked once; the mark is logged. */
+  async markAttendance(actor: Actor, id: string, mark: AttendanceMark) {
+    const row = await this.find(actor, id);
+    if (row.status !== 'rejected') throw this.conflict('Only a rejected off day is marked onsite or unapproved leave.');
+    if (!ATTENDANCE_TYPES.includes(row.type)) throw this.conflict('Only sick and emergency leave are marked onsite or unapproved leave.');
+    if (row.from > todayInKolkata()) throw this.conflict('Mark it once the off day has started.');
+    if (row.attendance) throw this.conflict(`Already marked ${row.attendance === 'onsite' ? 'onsite' : 'unapproved leave'}.`);
+    const result = await this.pool.query(
+      `with changed as (
+         update leaves set attendance = $3, attendance_by = $2, attendance_at = now(), updated_at = now()
+         where id = $1 and status = 'rejected' and attendance is null
+         returning id
+       )
+       insert into leave_activity_log (leave_id, actor_id, action) select id, $2, $4 from changed returning leave_id`,
+      [id, actor.id, mark, mark === 'onsite' ? 'onsite' : 'unapproved_leave'],
+    );
+    if (!result.rowCount) throw this.conflict('This application changed. Reload and try again.');
+    return this.get(actor, id);
+  }
+
   /** Admin, or HR when the policy allows it: removes the off day for good, with its history and its file. */
   async remove(actor: Actor, id: string): Promise<{ id: string }> {
     if (actor.role === 'hr' && !(await this.settings()).hrCanDelete) throw this.forbidden('Only admin can delete off days.');
@@ -470,14 +544,16 @@ export class LeavesService {
     );
     const key = result.rows[0]?.attachmentKey;
     if (!result.rowCount) throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'Off day request not found.' }, HttpStatus.NOT_FOUND);
-    if (key) {
-      try {
-        await this.files.delete(key);
-      } catch (error) {
-        console.error('leave file cleanup failed', { key, error });
-      }
-    }
+    if (key) await this.deleteFileBestEffort(key);
     return { id };
+  }
+
+  private async deleteFileBestEffort(key: string): Promise<void> {
+    try {
+      await this.files.delete(key);
+    } catch (error) {
+      console.error('leave file cleanup failed', { key, error });
+    }
   }
 
   private cancelLocked(): HttpException {
@@ -522,8 +598,10 @@ export class LeavesService {
   private toLeave(actor: Actor, row: Row, rules: Rules): Leave {
     const { adminApproval } = rules;
     const waiting = row.status === 'pending' || row.status === 'hr_approved';
+    // Onsite / unapproved leave: asked only of rejected sick and emergency leave, which are often rejected on the day itself.
+    const markable = this.seesAllSalons(actor) && row.status === 'rejected' && ATTENDANCE_TYPES.includes(row.type);
     const mandatory = (row.type === 'sick' && rules.sickReportRequired) || (row.type === 'emergency' && rules.emergencyProofRequired);
-    const { attachmentKey, attachmentName, attachmentSize, attachmentContentType, decidedAt, hrDecidedAt, createdAt, ...rest } = row;
+    const { attachmentKey, attachmentName, attachmentSize, attachmentContentType, decidedAt, hrDecidedAt, attendanceAt, createdAt, ...rest } = row;
     const own = row.person.id === actor.id || row.appliedBy.id === actor.id;
     return {
       ...rest,
@@ -535,6 +613,10 @@ export class LeavesService {
       hrDecidedAt: hrDecidedAt ? new Date(hrDecidedAt).toISOString() : null,
       createdAt: new Date(createdAt).toISOString(),
       waitingForDocument: waiting && mandatory && !row.attachmentKey,
+      waitingForWorkedDay: waiting && row.type === 'comp_off' && !row.workedOn,
+      attendanceAt: attendanceAt ? new Date(attendanceAt).toISOString() : null,
+      canMarkAttendance: markable && !row.attendance && row.from <= todayInKolkata(),
+      attendanceOpensOn: markable ? row.from : null,
       cancellableUntil: new Date(new Date(createdAt).getTime() + CANCEL_WINDOW_MINUTES * 60_000).toISOString(),
       canDecide:
         row.person.id !== actor.id &&

@@ -32,6 +32,12 @@ export const leaves = pgTable(
     hrDecidedBy: text('hr_decided_by').references(() => users.id, { onDelete: 'set null' }),
     hrDecidedAt: timestamp('hr_decided_at', { withTimezone: true }),
     hrNote: text('hr_note'),
+    /** Comp off: the past day the applicant worked, which this day off makes up for. Picked after applying. */
+    workedOn: date('worked_on'),
+    /** After a rejection, HR or admin marks whether the person was at work: onsite, or unapproved leave. */
+    attendance: text('attendance'),
+    attendanceBy: text('attendance_by').references(() => users.id, { onDelete: 'set null' }),
+    attendanceAt: timestamp('attendance_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -45,8 +51,11 @@ export const leaves = pgTable(
     check('leaves_range_check', sql`${table.toDate} >= ${table.fromDate} and ${table.toDate} - ${table.fromDate} < 60`),
     check('leaves_half_day_check', sql`${table.half} = 'full' or ${table.fromDate} = ${table.toDate}`),
     check('leaves_decided_check', sql`(${table.status} in ('pending', 'hr_approved')) = (${table.decidedAt} is null)`),
+    check('leaves_attendance_check', sql`${table.attendance} is null or (${table.attendance} in ('onsite', 'unapproved') and ${table.status} = 'rejected')`),
     check('leaves_reason_check', sql`${table.reason} is null or char_length(${table.reason}) between 1 and 1000`),
-    check('leaves_reason_needed_check', sql`${table.type} = 'casual' or ${table.reason} is not null`),
+    check('leaves_reason_needed_check', sql`${table.type} in ('casual', 'comp_off') or ${table.reason} is not null`),
+    check('leaves_worked_on_check', sql`${table.workedOn} is null or ${table.type} = 'comp_off'`),
+    check('leaves_comp_off_day_check', sql`${table.type} <> 'comp_off' or ${table.fromDate} = ${table.toDate}`),
     check('leaves_note_check', sql`${table.decisionNote} is null or char_length(${table.decisionNote}) <= 1000`),
     check('leaves_hr_note_check', sql`${table.hrNote} is null or char_length(${table.hrNote}) <= 1000`),
   ],
@@ -65,7 +74,7 @@ export const leaveActivityLog = pgTable(
   },
   (table) => [
     index('leave_activity_log_leave_idx').on(table.leaveId, table.id.desc()),
-    check('leave_activity_log_action_check', sql`${table.action} in ('applied', 'attached', 'hr_approved', 'approved', 'rejected', 'cancelled')`),
+    check('leave_activity_log_action_check', sql`${table.action} in ('applied', 'attached', 'hr_approved', 'approved', 'rejected', 'cancelled', 'onsite', 'unapproved_leave', 'worked_on')`),
   ],
 );
 

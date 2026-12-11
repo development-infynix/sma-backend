@@ -62,8 +62,8 @@ export class LeaveNoteDto {
 /** GET /leaves. */
 export class ListLeavesDto {
   @IsOptional()
-  @IsIn([...LEAVE_STATUSES, 'all'], { message: 'Choose pending, hr_approved, approved, rejected, cancelled or all.' })
-  status?: LeaveStatus | 'all';
+  @IsIn([...LEAVE_STATUSES, 'document', 'unapproved', 'all'], { message: 'Choose pending, document, hr_approved, approved, rejected, unapproved, cancelled or all.' })
+  status?: LeaveStatus | 'document' | 'unapproved' | 'all';
 
   /** A salon id, or `none` for applications with no salon (cluster managers). */
   @IsOptional()
@@ -87,25 +87,27 @@ export class ListLeavesDto {
   page?: number;
 }
 
-/** GET /leaves/calendar. */
-export class LeaveCalendarDto {
-  @Matches(DATE, { message: 'from must be YYYY-MM-DD.' })
-  from!: string;
-
-  @Matches(DATE, { message: 'to must be YYYY-MM-DD.' })
-  to!: string;
-
-  @IsOptional()
-  @Matches(ID, { message: 'salonId must be a salon id.' })
-  salonId?: string;
-}
-
 export class LeavePageDto {
   @Type(() => Number)
   @IsOptional()
   @IsInt()
   @Min(1)
   page?: number;
+}
+
+/** POST /leaves/:id/worked-on: for comp off, the past day the applicant worked. */
+export class LeaveWorkedOnDto {
+  @Matches(DATE, { message: 'Choose the day you worked.' })
+  date!: string;
+}
+
+export const ATTENDANCE_MARKS = ['onsite', 'unapproved'] as const;
+export type AttendanceMark = (typeof ATTENDANCE_MARKS)[number];
+
+/** POST /leaves/:id/attendance: after a rejection, was the person at work? */
+export class LeaveAttendanceDto {
+  @IsIn(ATTENDANCE_MARKS, { message: 'Choose onsite or unapproved.' })
+  mark!: AttendanceMark;
 }
 
 /** POST /leaves/:id/attachment: the applicant adds (or replaces) the report on a waiting application. */
