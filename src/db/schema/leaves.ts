@@ -3,7 +3,7 @@ import { bigserial, boolean, check, date, index, integer, pgTable, text, timesta
 import { salons, users } from './organization.js';
 
 /** The leave types (leave-module.md L7), stored as keys; the app shows their labels. */
-export const LEAVE_TYPES = ['casual', 'sick', 'earned', 'emergency', 'comp_off', 'unpaid', 'parental'] as const;
+export const LEAVE_TYPES = ['casual', 'sick', 'emergency', 'comp_off', 'unpaid'] as const;
 
 /** A leave application (leave-module.md §2.3). Never edited: cancelled and applied again (L15). */
 export const leaves = pgTable(
@@ -45,7 +45,7 @@ export const leaves = pgTable(
     index('leaves_person_from_idx').on(table.personId, table.fromDate),
     index('leaves_salon_from_idx').on(table.salonId, table.fromDate),
     index('leaves_status_from_idx').on(table.status, table.fromDate),
-    check('leaves_type_check', sql`${table.type} in ('casual', 'sick', 'earned', 'emergency', 'comp_off', 'unpaid', 'parental')`),
+    check('leaves_type_check', sql`${table.type} in ('casual', 'sick', 'emergency', 'comp_off', 'unpaid')`),
     check('leaves_half_check', sql`${table.half} in ('full', 'first', 'second')`),
     check('leaves_status_check', sql`${table.status} in ('pending', 'hr_approved', 'approved', 'rejected', 'cancelled')`),
     check('leaves_range_check', sql`${table.toDate} >= ${table.fromDate} and ${table.toDate} - ${table.fromDate} < 60`),
@@ -98,7 +98,7 @@ export const leaveSettings = pgTable(
     hrCanDelete: boolean('hr_can_delete').notNull().default(false),
     /** Casual leave applications a person may have per month (waiting or approved); 0 = no limit. */
     casualPerMonth: integer('casual_per_month').notNull().default(1),
-    leaveTypes: text('leave_types').array().notNull().default(sql`array['casual','sick','earned','emergency','comp_off','unpaid','parental']::text[]`),
+    leaveTypes: text('leave_types').array().notNull().default(sql`array['casual','sick','emergency','comp_off','unpaid']::text[]`),
     updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -108,7 +108,7 @@ export const leaveSettings = pgTable(
     check('leave_settings_casual_check', sql`${table.casualPerMonth} between 0 and 31`),
     check(
       'leave_settings_types_check',
-      sql`cardinality(${table.leaveTypes}) >= 1 and ${table.leaveTypes} <@ array['casual','sick','earned','emergency','comp_off','unpaid','parental']::text[]`,
+      sql`cardinality(${table.leaveTypes}) >= 1 and ${table.leaveTypes} <@ array['casual','sick','emergency','comp_off','unpaid']::text[]`,
     ),
   ],
 );

@@ -27,7 +27,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await ctx?.close();
 });
-const ALL_TYPES = ['casual', 'sick', 'earned', 'emergency', 'comp_off', 'unpaid', 'parental'];
+const ALL_TYPES = ['casual', 'sick', 'emergency', 'comp_off', 'unpaid'];
 beforeEach(async () => {
   await ctx.db.query('delete from leaves');
   // The rules under test elsewhere; the policy tests turn these on themselves.

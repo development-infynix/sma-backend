@@ -4,7 +4,7 @@ Status: **built** (2026-12-10). The owner confirmed the draft decisions L1–L20
 
 - Code: `backend/src/leaves`, `backend/src/db/schema/leaves.ts`, `frontend/src/modules/leaves`, `frontend/src/api/leaves.ts`.
 - Tests: `backend/test/leaves.e2e-spec.ts` (37 tests).
-- Migrations: 0026 (HR role), 0027 (leave tables), 0028 (drop contact and cover), 0029 (leave settings + 5 sample policies), 0030 (emergency proof), 0031 (HR-then-admin step), 0032 (HR may delete), 0033 (casual leave per month), 0034 (reason optional for casual leave and comp off), 0035 (drop the written policies), 0036 (onsite / unapproved leave after a rejection), 0037 (comp off: worked day, single day, reason optional). All applied to the database in `backend/.env`.
+- Migrations: 0026 (HR role), 0027 (leave tables), 0028 (drop contact and cover), 0029 (leave settings + 5 sample policies), 0030 (emergency proof), 0031 (HR-then-admin step), 0032 (HR may delete), 0033 (casual leave per month), 0034 (reason optional for casual leave and comp off), 0035 (drop the written policies), 0036 (onsite / unapproved leave after a rejection), 0037 (comp off: worked day, single day, reason optional), 0038 (drop Earned / annual and Maternity / paternity). All applied to the database in `backend/.env`.
 - Related: [auth-plan.md](auth-plan.md) (roles, actor, scope), [settings-module.md](settings-module.md) (users, activity log), [reports-module.md](reports-module.md) (attachment rules and the 15-minute window reused here), `scope.md` §1.2, §2, BR-01, BR-38, BR-40, BR-42.
 - Out of this module: leave balances and entitlements, payroll, attendance, shifts and rosters (still out of scope, §1.2).
 
@@ -20,7 +20,7 @@ On screen the menu is called **Off days** (2026-12-11), and the wording says "of
 | L4 | **No employees without a login.** Every staff member is a user (BR-39). |
 | L5 | **Who decides** depends on the *Approval* policy (§2.4): **HR only** (HR or admin decides, final), or **HR, then admin** (HR decides first; HR approving passes it to admin; HR rejecting is final; admin cannot act before HR). Nobody decides their own leave. Managers never decide. |
 | L6 | **Who sees what**: the applicant their own; a salon manager also their salon's staff; a cluster manager also the managers and staff of their salons; HR and admin all. |
-| L7 | **Leave types**: Casual, Sick, Earned / annual, Emergency, Comp off, Unpaid, Maternity / paternity. Admin chooses which are on offer (§2.4); at least one. |
+| L7 | **Leave types**: Casual, Sick, Emergency, Comp off, Unpaid (Earned / annual and Maternity / paternity were removed in 0038). Admin chooses which are on offer (§2.4); at least one. |
 | L8 | **Dates**: from and to, inclusive. A single day may be a full day, first half or second half; a range is full days. From is at most 7 days back and at most 180 days ahead; at most 60 days in one application. |
 | L9 | **Days** are calendar days, inclusive; a half day is 0.5. Derived, never stored. |
 | L10 | **Overlap**: one person cannot have two waiting or approved applications sharing a day (`409`). |
@@ -106,7 +106,7 @@ leaves
   person_id        text not null → users, on delete restrict
   applied_by       text not null → users, on delete restrict   -- always = person_id now (L3)
   salon_id         text → salons, on delete set null      -- snapshot at applying; null for a cluster manager
-  type             text not null  check in the 7 types
+  type             text not null  check in the 5 types
   from_date, to_date  date not null
   half             text not null default 'full'  check in ('full','first','second')
   reason           text  check null or 1..1000 chars; check (type = 'casual' or reason is not null)  -- 0034
@@ -152,7 +152,7 @@ leave_settings                                            -- one row: id boolean
 
 - **Overlap (L10)** is checked in the insert's transaction after `select … for update` on the person's `users` row.
 - **Cancel window (L14)**: `CANCEL_WINDOW_MINUTES = 15` in `leaves.service.ts`. The guarded update checks `clock_timestamp() < created_at + interval '15 minutes'`, so the database clock decides, as in Reports. The response carries `canCancel` and `cancellableUntil`; the screen's timer is worked out from `createdAt`.
-- The database row (2026-12-10): notice 3 days, sick Mandatory, emergency Optional, HR then admin, all 7 types. (The 5 sample written policies seeded by 0029 were dropped with the column in 0035.)
+- The database row (2026-12-10): notice 3 days, sick Mandatory, emergency Optional, HR then admin, all 5 types. (The 5 sample written policies seeded by 0029 were dropped with the column in 0035.)
 
 **Role plumbing** (0026): `users_role_check` and `role_menus_role_check` gain `'hr'`; `role_menus` rows `hr` → `leaves`, and `leaves` for cluster, manager and staff; `LOCKED_MENUS.hr` = every menu but `leaves`.
 
