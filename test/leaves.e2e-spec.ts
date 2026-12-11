@@ -30,7 +30,7 @@ const ALL_TYPES = ['casual', 'sick', 'earned', 'emergency', 'comp_off', 'unpaid'
 beforeEach(async () => {
   await ctx.db.query('delete from leaves');
   // The rules under test elsewhere; the policy tests turn these on themselves.
-  await ctx.db.query('update leave_settings set notice_days = 0, sick_report_required = false, emergency_proof_required = false, admin_approval = false, leave_types = $1', [ALL_TYPES]);
+  await ctx.db.query('update leave_settings set notice_days = 0, sick_report_required = false, emergency_proof_required = false, admin_approval = false, hr_can_delete = false, casual_per_month = 0, leave_types = $1', [ALL_TYPES]);
 });
 
 const get = (path: string, cookie: string) => ctx.http().get(API + path).set('Cookie', cookie);
@@ -72,10 +72,15 @@ describe('L8 dates', () => {
     ['to before from', { from: day(5), to: day(4) }],
     ['a half day on a range', { half: 'first' }],
     ['an impossible date', { from: '2026-02-31', to: '2026-02-31' }],
-    ['no reason', { reason: '  ' }],
+    ['no reason for sick leave', { type: 'sick', reason: '  ' }],
     ['an unknown type', { type: 'holiday' }],
   ])('refuses %s with 400', async (_name, over) => {
     await apply(staff, over).expect(400);
+  });
+
+  it('casual leave needs no reason', async () => {
+    expect((await apply(staff, { reason: '  ' }).expect(201)).body.data.reason).toBeNull();
+    expect((await apply(staff, { from: day(10), to: day(10), reason: undefined }).expect(201)).body.data.reason).toBeNull();
   });
 
   it('takes 7 days back, 60 days long and a half day', async () => {
@@ -144,6 +149,35 @@ describe('L12 cancelling', () => {
   });
 });
 
+describe('casual leave per month', () => {
+  it('a person applies for casual leave up to the monthly limit; rejected or cancelled frees the place', async () => {
+    await ctx.db.query('update leave_settings set casual_per_month = 1');
+    expect((await get('/leaves/policies', staff)).body.data.casualPerMonth).toBe(1);
+    const m = day(40).slice(0, 8); // a month at least a week ahead: its 10th to 25th are all applicable
+    const on = (d: string) => ({ from: m + d, to: m + d });
+    const first = (await apply(staff, on('10')).expect(201)).body.data;
+    const refused = await apply(staff, on('20')).expect(409);
+    expect(refused.body.error.details).toMatchObject({ limit: 1, used: 1 });
+    await apply(staff, { type: 'sick', ...on('22') }).expect(201); // other types are not counted
+    await apply(manager, on('20')).expect(201); // per person
+    await post(`/leaves/${first.id}/reject`, { note: 'Busy' }, hr).expect(200);
+    const second = (await apply(staff, on('20')).expect(201)).body.data;
+    await post(`/leaves/${second.id}/cancel`, {}, staff).expect(200);
+    await apply(staff, on('25')).expect(201);
+  });
+
+  it('counts by the month the leave starts in', async () => {
+    await ctx.db.query('update leave_settings set casual_per_month = 1');
+    const start = day(40).slice(0, 8) + '01';
+    const nextMonth = new Date(`${start}T00:00:00Z`);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const next = nextMonth.toISOString().slice(0, 10);
+    await apply(staff, { from: start, to: start }).expect(201);
+    await apply(staff, { from: day(40).slice(0, 8) + '15', to: day(40).slice(0, 8) + '15' }).expect(409);
+    await apply(staff, { from: next, to: next }).expect(201);
+  });
+});
+
 describe('deleting', () => {
   it('only admin deletes an application, with its history and file', async () => {
     const file = (await upload(staff).expect(201)).body.data;
@@ -155,6 +189,16 @@ describe('deleting', () => {
     await get(`/leaves/${a.id}`, admin).expect(404);
     expect((await ctx.db.query('select count(*)::int as n from leave_activity_log where leave_id = $1', [a.id])).rows[0].n).toBe(0);
     await del(`/leaves/${a.id}`, admin).expect(404);
+  });
+
+  it('HR deletes only when the policy allows it', async () => {
+    const a = (await apply(staff).expect(201)).body.data;
+    await del(`/leaves/${a.id}`, hr).expect(403);
+    await ctx.db.query('update leave_settings set hr_can_delete = true');
+    expect((await get('/leaves/policies', staff)).body.data.hrCanDelete).toBe(true);
+    await del(`/leaves/${a.id}`, staff).expect(403);
+    await del(`/leaves/${a.id}`, hr).expect(200);
+    await get(`/leaves/${a.id}`, hr).expect(404);
   });
 });
 
@@ -245,25 +289,24 @@ describe('leave policies', () => {
   const policies = (cookie: string) => get('/leaves/policies', cookie);
   const save = (body: object, cookie: string) =>
     ctx.http().patch(API + '/leaves/policies').set('Origin', ORIGIN).set('Cookie', cookie).send(body);
-  const settings = (over: object = {}) => ({ noticeDays: 3, sickReportRequired: true, emergencyProofRequired: false, adminApproval: false, leaveTypes: ALL_TYPES, policies: [{ title: 'Plan ahead', text: 'Apply early.' }], ...over });
+  const settings = (over: object = {}) => ({ noticeDays: 3, sickReportRequired: true, emergencyProofRequired: false, adminApproval: false, hrCanDelete: false, casualPerMonth: 0, leaveTypes: ALL_TYPES, ...over });
 
   it('everyone reads them; only admin saves', async () => {
     const seen = (await policies(staff).expect(200)).body.data;
     expect(seen).toMatchObject({ noticeExempt: ['sick', 'emergency'], leaveTypes: ALL_TYPES });
-    expect(Array.isArray(seen.policies)).toBe(true);
+    expect(seen).not.toHaveProperty('policies');
     await policies(hr).expect(200);
     await save(settings(), hr).expect(403);
     await save(settings(), manager).expect(403);
     const saved = (await save(settings({ leaveTypes: ['sick', 'casual'] }), admin).expect(200)).body.data;
     expect(saved).toMatchObject({ noticeDays: 3, sickReportRequired: true, leaveTypes: ['casual', 'sick'] });
-    expect(saved.policies).toEqual([{ title: 'Plan ahead', text: 'Apply early.' }]);
   });
 
   it.each([
     ['no leave types', { leaveTypes: [] }],
     ['an unknown type', { leaveTypes: ['holiday'] }],
     ['61 days notice', { noticeDays: 61 }],
-    ['a policy with no title', { policies: [{ title: ' ', text: 'x' }] }],
+    ['written policies (no longer a field)', { policies: [{ title: 'x', text: 'y' }] }],
   ])('refuses %s', async (_name, over) => {
     await save(settings(over), admin).expect(400);
   });
@@ -298,6 +341,25 @@ describe('leave policies', () => {
     await post(`/leaves/${again.id}/attachment`, { attachmentKey: file.key }, staff).expect(409);
     const history = (await get(`/leaves/${again.id}/history`, staff)).body.data.items.map((i: { action: string }) => i.action);
     expect(history).toEqual(['approved', 'attached', 'applied']);
+  });
+
+  it('a mandatory document blocks approval by HR (both approval settings) and admin, never rejecting', async () => {
+    await ctx.db.query('update leave_settings set sick_report_required = true, emergency_proof_required = true, admin_approval = true');
+    const sick = (await apply(staff, { type: 'sick', from: day(6), to: day(6) }).expect(201)).body.data;
+    expect((await post(`/leaves/${sick.id}/approve`, {}, hr).expect(400)).body.error.message).toMatch(/medical certificate/);
+    expect((await get(`/leaves/${sick.id}`, hr)).body.data).toMatchObject({ status: 'pending', waitingForDocument: true });
+    expect((await apply(staff, { type: 'casual', from: day(8), to: day(8) }).expect(201)).body.data.waitingForDocument).toBe(false);
+    const emergency = (await apply(manager, { type: 'emergency', from: day(6), to: day(6) }).expect(201)).body.data;
+    expect((await post(`/leaves/${emergency.id}/approve`, {}, hr).expect(400)).body.error.message).toMatch(/proof/);
+    await post(`/leaves/${emergency.id}/reject`, { note: 'No proof' }, hr).expect(200);
+
+    // HR only: admin may decide directly, and is held to the same rule.
+    await ctx.db.query('update leave_settings set admin_approval = false');
+    expect((await post(`/leaves/${sick.id}/approve`, {}, admin).expect(400)).body.error.message).toMatch(/medical certificate/);
+    const file = (await upload(staff).expect(201)).body.data;
+    await post(`/leaves/${sick.id}/attachment`, { attachmentKey: file.key }, staff).expect(200);
+    expect((await get('/leaves', staff)).body.data.items.find((i: { id: string }) => i.id === sick.id).waitingForDocument).toBe(false);
+    expect((await post(`/leaves/${sick.id}/approve`, {}, admin).expect(200)).body.data.status).toBe('approved');
   });
 
   it('emergency leave needs proof only when admin makes it mandatory', async () => {

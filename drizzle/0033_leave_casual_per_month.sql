@@ -1,0 +1,2 @@
+ALTER TABLE "leave_settings" ADD COLUMN "casual_per_month" integer DEFAULT 1 NOT NULL;--> statement-breakpoint
+ALTER TABLE "leave_settings" ADD CONSTRAINT "leave_settings_casual_check" CHECK ("leave_settings"."casual_per_month" between 0 and 31);

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigserial, boolean, check, date, index, integer, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { bigserial, boolean, check, date, index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 import { salons, users } from './organization.js';
 
 /** The leave types (leave-module.md L7), stored as keys; the app shows their labels. */
@@ -18,7 +18,8 @@ export const leaves = pgTable(
     fromDate: date('from_date').notNull(),
     toDate: date('to_date').notNull(),
     half: text('half').notNull().default('full'),
-    reason: text('reason').notNull(),
+    /** Optional for casual leave; required for every other type. */
+    reason: text('reason'),
     attachmentKey: text('attachment_key').unique(),
     attachmentName: text('attachment_name'),
     attachmentSize: integer('attachment_size'),
@@ -44,7 +45,8 @@ export const leaves = pgTable(
     check('leaves_range_check', sql`${table.toDate} >= ${table.fromDate} and ${table.toDate} - ${table.fromDate} < 60`),
     check('leaves_half_day_check', sql`${table.half} = 'full' or ${table.fromDate} = ${table.toDate}`),
     check('leaves_decided_check', sql`(${table.status} in ('pending', 'hr_approved')) = (${table.decidedAt} is null)`),
-    check('leaves_reason_check', sql`char_length(${table.reason}) between 1 and 1000`),
+    check('leaves_reason_check', sql`${table.reason} is null or char_length(${table.reason}) between 1 and 1000`),
+    check('leaves_reason_needed_check', sql`${table.type} = 'casual' or ${table.reason} is not null`),
     check('leaves_note_check', sql`${table.decisionNote} is null or char_length(${table.decisionNote}) <= 1000`),
     check('leaves_hr_note_check', sql`${table.hrNote} is null or char_length(${table.hrNote}) <= 1000`),
   ],
@@ -67,13 +69,11 @@ export const leaveActivityLog = pgTable(
   ],
 );
 
-/** One written policy, shown to everyone on the Leaves policies drawer. */
-export type LeavePolicy = { title: string; text: string };
 
 /**
  * The leave policies, one row (admin edits them): the prior notice in days (sick and emergency
  * leave are exempt), whether sick leave needs a medical report before approval, the leave types
- * people may apply for, and the written policies.
+ * people may apply for.
  */
 export const leaveSettings = pgTable(
   'leave_settings',
@@ -85,18 +85,21 @@ export const leaveSettings = pgTable(
     emergencyProofRequired: boolean('emergency_proof_required').notNull().default(false),
     /** After HR approves, admin approves too; off: HR's approval is final. */
     adminApproval: boolean('admin_approval').notNull().default(true),
+    /** HR may hard-delete off days, as admin can. */
+    hrCanDelete: boolean('hr_can_delete').notNull().default(false),
+    /** Casual leave applications a person may have per month (waiting or approved); 0 = no limit. */
+    casualPerMonth: integer('casual_per_month').notNull().default(1),
     leaveTypes: text('leave_types').array().notNull().default(sql`array['casual','sick','earned','emergency','comp_off','unpaid','parental']::text[]`),
-    policies: jsonb('policies').$type<LeavePolicy[]>().notNull().default(sql`'[]'::jsonb`),
     updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check('leave_settings_id_check', sql`${table.id}`),
     check('leave_settings_notice_check', sql`${table.noticeDays} between 0 and 60`),
+    check('leave_settings_casual_check', sql`${table.casualPerMonth} between 0 and 31`),
     check(
       'leave_settings_types_check',
       sql`cardinality(${table.leaveTypes}) >= 1 and ${table.leaveTypes} <@ array['casual','sick','earned','emergency','comp_off','unpaid','parental']::text[]`,
     ),
-    check('leave_settings_policies_check', sql`jsonb_typeof(${table.policies}) = 'array'`),
   ],
 );

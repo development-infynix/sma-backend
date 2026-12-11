@@ -225,6 +225,34 @@
       "when": 1796899744253,
       "tag": "0031_leave_hr_step",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796963458238,
+      "tag": "0032_leave_hr_delete",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796964755610,
+      "tag": "0033_leave_casual_per_month",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796965713561,
+      "tag": "0034_leave_casual_reason_optional",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796967291713,
+      "tag": "0035_leave_drop_written_policies",
+      "breakpoints": true
     }
   ]
 }

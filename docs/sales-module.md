@@ -36,7 +36,7 @@ will read these tables.
 | S14 | **One bill, one payment, split.** A payment carries both a **service** and a **product** amount; either may be zero, not both. |
 | S15 | **Deleting a client deletes their payments.** `payments.client_id` cascades. Every Clients delete confirmation (one client, a selection, an import's clients) warns with the number of payments that go too, when there are any: "3 payments are recorded for this client. Deleting the client deletes them and their history too." Their `payment_activity_log` rows cascade with them. |
 | S16 | **Staff never get Targets.** `sales:targets` is locked for staff in Permissions, like Staff and Checklists (BR-39 style). |
-| S17 | **Targets closing day.** Admin sets a day of the month (1–28, default 5) in the **Target settings** drawer. A month's targets can be set or changed **until the end of that day of the same month** (India time); after it they are read-only for everyone. Future months are always open. |
+| S17 | **Targets closing day.** Admin sets a day of the month (1–28, default 5) in the **Target settings** drawer. A month's targets can be set or changed **until the end of that day of the same month** (India time); after it they are read-only for everyone. Future months are always open. **The closing day freezes target figures only, never payments**: that month's payments are recorded, edited and cancelled all month under S8 and S11 (§2.2). |
 | S18 | **Import from last month, per salon** (owner, revised 2026-12-09). Each salon's target drawer offers **Import** while the month is open and someone there had a target last month; it fills both role targets and saves only with **Save**. The first plan, one bulk **Copy from last month** for every salon, was dropped, and its endpoint removed (2026-12-10). |
 | S19 | **Role targets; the salon target follows from them** (owner, 2026-12-10). Each month admin sets two targets per salon, each with **Service** and **Product**: the **salon manager**'s, and a **staff** target that every staff member at the salon is to reach (no names, one figure for all). The salon's target is never typed: the server sets it to the manager's (when the salon has an active manager) plus the staff target × the salon's active staff, in the same statement as the save, so the salon cards, cluster totals and Payments read it as before. The staff count is taken at save time; a salon whose staff changes later keeps its target until it is saved again. Same closing day (S17) and Import (S18). Cluster and salon managers see the role targets read-only; staff still have no Targets tab (S16). How achievement is measured against a role target (a **Served by** on each payment) is a later decision. |
 
@@ -62,6 +62,13 @@ the person also has Sales.
   to set ahead). Its foot, and the button's tooltip, say **"Targets open until 5 Dec"** or
   **"Targets closed on 5 Dec"** (S17). Admin also gets a gear button that opens the **Target
   settings** drawer (closing day), in the style of the Reports settings drawer.
+- **Closing day: targets freeze, payments do not.** Once a month is closed (S17) its target figures
+  are read-only for everyone, admin included (`409` on a save), while payments for that month keep
+  being recorded, edited and cancelled under their own rules (S8, S11). The people at a salon must
+  keep recording all month, or `achieved` would stop on the closing day. Future months are always
+  open. So the number a salon is measured against is frozen while the result against it keeps
+  moving: a back-dated payment recorded after the closing day (allowed within S11's 7 days) still
+  raises that month's `achieved` and progress bar.
 - **Cards, one per salon,** grouped under each cluster with the group's head showing the number of
   salons and their total ("3 salons · ₹12,00,000 target"); salons with no cluster come last.
   Archived salons never show.

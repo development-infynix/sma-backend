@@ -1,6 +1,5 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsBoolean,
@@ -13,13 +12,11 @@ import {
   MaxLength,
   Min,
   MinLength,
-  ValidateNested,
 } from 'class-validator';
 import { LEAVE_TYPES } from '../db/schema/leaves.js';
 
 const ID = /^[\w-]{1,64}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const blankToUndefined = ({ value }: { value: unknown }) =>
   typeof value === 'string' && value.trim() === '' ? undefined : typeof value === 'string' ? value.trim() : value;
 
@@ -31,7 +28,7 @@ export type LeaveStatus = (typeof LEAVE_STATUSES)[number];
 
 /** POST /leaves (leave-module.md L3, L8, L11). */
 export class ApplyLeaveDto {
-  @IsIn(LEAVE_TYPES, { message: 'Choose a leave type.' })
+  @IsIn(LEAVE_TYPES, { message: 'Choose a type.' })
   type!: LeaveType;
 
   @Matches(DATE, { message: 'Choose the From date.' })
@@ -44,11 +41,12 @@ export class ApplyLeaveDto {
   @IsIn(HALVES, { message: 'Choose full day, first half or second half.' })
   half?: Half;
 
-  @Transform(trim)
+  /** Optional for casual leave; the service requires it for every other type. */
+  @Transform(blankToUndefined)
+  @IsOptional()
   @IsString()
-  @MinLength(1, { message: 'Write the reason for leave.' })
   @MaxLength(1000, { message: 'The reason can be at most 1000 characters.' })
-  reason!: string;
+  reason?: string;
   // No attachment here: a certificate or proof is submitted later, with POST /leaves/:id/attachment.
 }
 
@@ -124,20 +122,6 @@ export class LeaveAttachDto {
   attachmentName?: string;
 }
 
-export class LeavePolicyDto {
-  @Transform(trim)
-  @IsString()
-  @MinLength(1, { message: 'Give each policy a title.' })
-  @MaxLength(80, { message: 'A policy title can be at most 80 characters.' })
-  title!: string;
-
-  @Transform(trim)
-  @IsString()
-  @MinLength(1, { message: 'Write each policy.' })
-  @MaxLength(500, { message: 'A policy can be at most 500 characters.' })
-  text!: string;
-}
-
 /** PATCH /leaves/policies (admin): the whole set, replaced. */
 export class LeaveSettingsDto {
   @Type(() => Number)
@@ -155,14 +139,19 @@ export class LeaveSettingsDto {
   @IsBoolean()
   adminApproval!: boolean;
 
-  @IsArray()
-  @ArrayMinSize(1, { message: 'Keep at least one leave type available.' })
-  @IsIn(LEAVE_TYPES, { each: true, message: 'Choose leave types from the list.' })
-  leaveTypes!: LeaveType[];
+  /** HR may hard-delete off days, as admin can. */
+  @IsBoolean()
+  hrCanDelete!: boolean;
+
+  /** Casual leave a person may apply for per month; 0 = no limit. */
+  @IsInt({ message: 'Casual leave per month must be a whole number.' })
+  @Min(0, { message: 'Casual leave per month can be 0 to 31.' })
+  @Max(31, { message: 'Casual leave per month can be 0 to 31.' })
+  casualPerMonth!: number;
 
   @IsArray()
-  @ArrayMaxSize(20, { message: 'Keep at most 20 policies.' })
-  @ValidateNested({ each: true })
-  @Type(() => LeavePolicyDto)
-  policies!: LeavePolicyDto[];
+  @ArrayMinSize(1, { message: 'Keep at least one type available.' })
+  @IsIn(LEAVE_TYPES, { each: true, message: 'Choose types from the list.' })
+  leaveTypes!: LeaveType[];
+
 }

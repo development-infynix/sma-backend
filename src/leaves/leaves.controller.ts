@@ -96,7 +96,7 @@ export class LeavesController {
 
   /** Admin deletes an application for good (hard delete). */
   @Delete(':id')
-  @Roles('admin')
+  @Roles('admin', 'hr')
   remove(@CurrentActor() actor: Actor, @Param('id') id: string) {
     return this.leaves.remove(actor, id);
   }

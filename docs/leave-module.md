@@ -4,9 +4,11 @@ Status: **built** (2026-12-10). The owner confirmed the draft decisions L1–L20
 
 - Code: `backend/src/leaves`, `backend/src/db/schema/leaves.ts`, `frontend/src/modules/leaves`, `frontend/src/api/leaves.ts`.
 - Tests: `backend/test/leaves.e2e-spec.ts` (37 tests).
-- Migrations: 0026 (HR role), 0027 (leave tables), 0028 (drop contact and cover), 0029 (leave settings + 5 sample policies), 0030 (emergency proof), 0031 (HR-then-admin step). All applied to the database in `backend/.env`.
+- Migrations: 0026 (HR role), 0027 (leave tables), 0028 (drop contact and cover), 0029 (leave settings + 5 sample policies), 0030 (emergency proof), 0031 (HR-then-admin step), 0032 (HR may delete), 0033 (casual leave per month), 0034 (reason optional for casual leave), 0035 (drop the written policies). All applied to the database in `backend/.env`.
 - Related: [auth-plan.md](auth-plan.md) (roles, actor, scope), [settings-module.md](settings-module.md) (users, activity log), [reports-module.md](reports-module.md) (attachment rules and the 15-minute window reused here), `scope.md` §1.2, §2, BR-01, BR-38, BR-40, BR-42.
 - Out of this module: leave balances and entitlements, payroll, attendance, shifts and rosters (still out of scope, §1.2).
+
+On screen the menu is called **Off days** (2026-12-11), and the wording says "off day"; leave type names (Casual leave, Sick leave, …) and the code (`leaves`, `/leaves`) are unchanged.
 
 ## 1. Rules
 
@@ -22,10 +24,11 @@ Status: **built** (2026-12-10). The owner confirmed the draft decisions L1–L20
 | L8 | **Dates**: from and to, inclusive. A single day may be a full day, first half or second half; a range is full days. From is at most 7 days back and at most 180 days ahead; at most 60 days in one application. |
 | L9 | **Days** are calendar days, inclusive; a half day is 0.5. Derived, never stored. |
 | L10 | **Overlap**: one person cannot have two waiting or approved applications sharing a day (`409`). |
-| L11 | **An application holds** type, dates, half, reason (1–1000 characters). **No attachment is needed to apply.** A medical certificate or proof is submitted later from the leave's thread (§2.3). |
+| L11 | **An application holds** type, dates, half, and a reason (1–1000 characters; **optional for casual leave**, required for every other type). **No attachment is needed to apply.** A medical certificate or proof is submitted later from the leave's thread (§2.3). |
 | L12 | **Prior notice**: admin sets N days (0 = none). Every type except Sick and Emergency must start at least N days ahead. |
+| L12b | **Casual leave per month**: admin sets how many casual leaves each person may apply for per month (default 1; 0 = no limit). Counted by the month the leave starts in; waiting and approved ones count, so a **rejected or cancelled one frees the place**. A further one in that month is `409 CONFLICT` with `details: {month, limit, used}`. Checked inside the apply transaction, after the person lock, so two at once cannot both pass. |
 | L13 | **Medical certificate / proof**: admin sets each Optional or Mandatory. Mandatory blocks *approval* until the file is submitted; it never blocks applying. |
-| L14 | **Cancelling**: the applicant may cancel a waiting request only within **15 minutes of sending it** (as Reports' edit window), then must ask HR. Decided leave (approved, rejected) is never cancelled. **Deleting**: only admin, from the trash icon on a leave's card; a hard delete of the application, its history and its file, after a confirm. |
+| L14 | **Cancelling**: the applicant may cancel a waiting request only within **15 minutes of sending it** (as Reports' edit window), then must ask HR. Decided leave (approved, rejected) is never cancelled. **Deleting**: admin, and HR when admin turns on *HR can delete leave records* in the policies, from the trash icon on a card; a hard delete of the application, its history and its file, after a confirm. |
 | L15 | **Notes**: required to reject; none to approve. The applicant sees them in the thread. |
 | L16 | **Never edited.** To change a request, cancel it within the window and apply again. |
 | L17 | **Menus**: `leaves`, on for cluster, manager, staff and HR; admin always. HR has only Leaves, locked (their all-salon scope must not reach Clients or Sales). HR lands on `/leaves`. |
@@ -45,7 +48,7 @@ Status: **built** (2026-12-10). The owner confirmed the draft decisions L1–L20
 | Decide, *HR only* | yes | yes | no | no | no |
 | Decide, *HR then admin* | after HR approves | first | no | no | no |
 | Cancel a waiting request | no | no | own, within 15 min | own, within 15 min | own, within 15 min |
-| Delete a leave (hard) | yes | no | no | no | no |
+| Delete an off day (hard) | yes | if the policy allows | no | no | no |
 | View policies | yes | yes | yes | yes | yes |
 | Edit policies | yes | no | no | no | no |
 
@@ -60,7 +63,7 @@ pending ──HR approves (HR then admin)──▶ hr_approved ──admin appro
 admin may delete any application (hard delete; it leaves no trace)
 ```
 
-Shown as: *Waiting for HR* (`pending`), *Waiting for admin* (`hr_approved`), *Approved*, *Not approved*, *Cancelled*. `hr_approved` still blocks the dates (L10).
+Shown as: *Waiting for document* (waiting, and a mandatory medical certificate or proof is not submitted yet: the API's `waitingForDocument`; still `pending` underneath), *Waiting for HR* (`pending`), *Waiting for admin* (`hr_approved`), *Approved*, *Not approved*, *Cancelled*. `hr_approved` still blocks the dates (L10).
 
 ### 2.3 Screens
 
@@ -71,7 +74,7 @@ Shown as: *Waiting for HR* (`pending`), *Waiting for admin* (`hr_approved`), *Ap
 3. **Month** picker (leave touching that month).
 4. **Policies** (`BsPersonFillExclamation` icon, "Policies" label on desktop): opens the policies drawer for everyone; admin gets **Edit**.
 
-Each card shows the person ("(you)" for one's own), type · salon, then the dates with the day count in brackets, e.g. *Sun, 20 Dec – Mon, 21 Dec (2 days)*, and the status. **Admin** also gets a **trash icon** at the card's top right: it asks *Delete this leave?* (naming the person, type and dates), then hard-deletes it (L14). An empty month shows a custom illustration.
+Each card shows the person ("(you)" for one's own), type · salon, then the dates with the day count in brackets, e.g. *Sun, 20 Dec – Mon, 21 Dec (2 days)*, and the status. **Admin** (and HR, when the policy allows) also gets a **trash icon** at the card's top right: it asks *Delete this leave?* (naming the person, type and dates), then hard-deletes it (L14). An empty month shows a custom illustration.
 
 **Apply drawer**: type (only the enabled ones), from / to (starting on the earliest day the notice allows), full or half day (single day), a live days line, the notice line, reason. For Sick and Emergency, a note says the certificate / proof is submitted later from the leave. **Send to HR**.
 
@@ -89,7 +92,7 @@ Footer, for the applicant only, while the request waits (HR and admin have no fo
 
 - a **mm:ss timer** "left to cancel" and **Cancel request**. At 0:00 the timer reads *You can no longer cancel this request* and the button is disabled. The timer counts from the request's send time.
 
-**Policies drawer**: rules (prior notice, medical certificate, emergency proof, longest, back-dated, approval, rejecting), the leave types on offer, the written policies, and who changed them last. Admin's edit form, in order: prior notice, leave types (checkboxes), Approval (HR only / HR, then admin), Medical certificate for sick leave (Optional / Mandatory), Proof for emergency leave (Optional / Mandatory), written policies (title + text, up to 20).
+**Policies drawer**: rules (prior notice, medical certificate, emergency proof, longest, back-dated, approval, rejecting), the leave types on offer, and who changed them last. The policies are **derived from the settings only**; there are no separately written policies (dropped in 0035). Admin's edit form, in order: prior notice, Casual leave per month ("Each person: [1] a month"), Deleting (switch: *HR can delete leave records*; on, HR is granted permission to hard delete leave records), off day types (checkboxes), Approval (HR only / HR, then admin), Medical certificate for sick leave (Optional / Mandatory), Proof for emergency leave (Optional / Mandatory).
 
 ### 2.4 Data
 
@@ -102,7 +105,7 @@ leaves
   type             text not null  check in the 7 types
   from_date, to_date  date not null
   half             text not null default 'full'  check in ('full','first','second')
-  reason           text not null  check 1..1000 chars
+  reason           text  check null or 1..1000 chars; check (type = 'casual' or reason is not null)  -- 0034
   attachment_key   text unique, attachment_name, attachment_size, attachment_content_type
   status           text not null default 'pending'
                    check in ('pending','hr_approved','approved','rejected','cancelled')
@@ -132,15 +135,16 @@ leave_settings                                            -- one row: id boolean
   sick_report_required      boolean not null default true
   emergency_proof_required  boolean not null default false
   admin_approval            boolean not null default true   -- true = HR, then admin
+  hr_can_delete             boolean not null default false  -- HR may hard-delete, as admin (0032)
+  casual_per_month          integer not null default 1, check 0..31  -- 0 = no limit (0033)
   leave_types               text[] not null default all 7  -- non-empty subset of the 7
-  policies                  jsonb not null default '[]'     -- [{title ≤80, text ≤500}], ≤20
   updated_by                text → users, on delete set null
   updated_at                timestamptz not null default now()
 ```
 
 - **Overlap (L10)** is checked in the insert's transaction after `select … for update` on the person's `users` row.
 - **Cancel window (L14)**: `CANCEL_WINDOW_MINUTES = 15` in `leaves.service.ts`. The guarded update checks `clock_timestamp() < created_at + interval '15 minutes'`, so the database clock decides, as in Reports. The response carries `canCancel` and `cancellableUntil`; the screen's timer is worked out from `createdAt`.
-- The database row (2026-12-10): notice 3 days, sick Mandatory, emergency Optional, HR then admin, all 7 types, 5 sample policies (Plan ahead, Sick leave, Peak season, Comp off, Absence without leave).
+- The database row (2026-12-10): notice 3 days, sick Mandatory, emergency Optional, HR then admin, all 7 types. (The 5 sample written policies seeded by 0029 were dropped with the column in 0035.)
 
 **Role plumbing** (0026): `users_role_check` and `role_menus_role_check` gain `'hr'`; `role_menus` rows `hr` → `leaves`, and `leaves` for cluster, manager and staff; `LOCKED_MENUS.hr` = every menu but `leaves`.
 
@@ -150,16 +154,16 @@ leave_settings                                            -- one row: id boolean
 | --- | --- | --- | --- |
 | GET | `/leaves` | all five, narrowed by L6 | `status?`, `salonId?`, `mine?`, `month?` (YYYY-MM), `page`; 20 a page |
 | GET | `/leaves/policies` | all five | the settings row (§2.4) plus `noticeExempt` and who changed it |
-| PATCH | `/leaves/policies` | admin | `{noticeDays, sickReportRequired, emergencyProofRequired, adminApproval, leaveTypes, policies}` |
+| PATCH | `/leaves/policies` | admin | `{noticeDays, sickReportRequired, emergencyProofRequired, adminApproval, hrCanDelete, casualPerMonth, leaveTypes}` |
 | GET | `/leaves/:id` | in view | one application with `canDecide`, `canCancel`, `cancellableUntil`, a signed attachment URL; `404` if not in view |
 | GET | `/leaves/:id/history` | in view | 20 a page, newest first, with `actorRole` |
 | POST | `/leaves/files` | cluster, manager, staff | multipart, the reports file rules (≤10 MB, image or PDF, sniffed); `413`, `415` |
-| POST | `/leaves` | cluster, manager, staff | `{type, from, to, half, reason}` only (an `attachmentKey` is `400`); for oneself only. Refuses a type that is off and a start inside the notice |
+| POST | `/leaves` | cluster, manager, staff | `{type, from, to, half, reason?}` only (reason required unless casual) (an `attachmentKey` is `400`); for oneself only. Refuses a type that is off and a start inside the notice |
 | POST | `/leaves/:id/attachment` | the applicant | `{attachmentKey, attachmentName?}` while `pending` or `hr_approved`; replaces any earlier file; logs `attached` |
 | POST | `/leaves/:id/approve` | hr, admin | `{note?}`; per L5 |
 | POST | `/leaves/:id/reject` | hr, admin | `{note}` required |
 | POST | `/leaves/:id/cancel` | the applicant, while waiting, ≤15 min | approved leave: `409` |
-| DELETE | `/leaves/:id` | admin | hard delete: the row, its history (cascade) and its file |
+| DELETE | `/leaves/:id` | admin; hr when `hrCanDelete` | hard delete: the row, its history (cascade) and its file |
 | GET | `/leaves/calendar` | admin, hr, cluster, manager | kept in the API; no screen uses it |
 
 Errors:
@@ -189,7 +193,7 @@ At most 4 statements per request after the session guard. `POST /leaves`: begin,
 
 ## 5. Tests
 
-Backend `test/leaves.e2e-spec.ts` (37, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); only admin deletes; who sees what; history; the policies endpoints.
+Backend `test/leaves.e2e-spec.ts` (42, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); casual leave per month (the limit, per person, other types not counted, rejected and cancelled free the place, counted by start month); only admin deletes, and HR when the policy allows; who sees what; history; the policies endpoints.
 
 `beforeEach` resets the settings row to notice 0, nothing mandatory, HR only, all types, so each test sets only what it checks.
 
@@ -213,7 +217,7 @@ Frontend: the full suite (260) and the build pass; the leave screens were checke
 | Contact and cover fields | Removed (0028 drops the columns) |
 | Attachment with the application | Submitted later from the thread; never needed to apply |
 | HR decides, admin on behalf | Admin's choice: HR only, or HR then admin (0031, `hr_approved`) |
-| No policies | `leave_settings`: notice, certificate / proof Optional or Mandatory, types on offer, written policies (0029, 0030) |
+| No policies | `leave_settings`: notice, certificate / proof Optional or Mandatory, types on offer, casual per month, HR delete (0029–0033); no written policies (dropped in 0035) |
 | Cancel a pending request any time; HR/admin cancel approved leave | The applicant within 15 minutes of sending, with a timer; approved leave is not cancelled; admin hard-deletes from the card |
 | Decision cards with HR facts (approved days this year, salon clashes) | One thread per leave; the facts are not computed |
 | Decide in a footer with a note box | Approve / Reject inside the thread's *Your decision* step; Reject opens a reason box with Confirm reject |

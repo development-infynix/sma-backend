@@ -1,0 +1,1 @@
+ALTER TABLE "leave_settings" ADD COLUMN "hr_can_delete" boolean DEFAULT false NOT NULL;

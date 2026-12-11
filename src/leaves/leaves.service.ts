@@ -27,9 +27,10 @@ export type LeaveSettings = {
   noticeExempt: readonly string[];
   sickReportRequired: boolean;
   emergencyProofRequired: boolean;
+  hrCanDelete: boolean;
+  casualPerMonth: number;
   adminApproval: boolean;
   leaveTypes: LeaveType[];
-  policies: Array<{ title: string; text: string }>;
   updatedAt: string | null;
   updatedBy: string | null;
 };
@@ -46,7 +47,7 @@ export type Leave = {
   to: string;
   half: 'full' | 'first' | 'second';
   days: number;
-  reason: string;
+  reason: string | null;
   attachment: { name: string; size: number; contentType: string; url?: string } | null;
   status: LeaveStatus;
   decidedBy: Named | null;
@@ -59,11 +60,15 @@ export type Leave = {
   createdAt: string;
   /** Until when the applicant may cancel their request (CANCEL_WINDOW_MINUTES after sending it). */
   cancellableUntil: string;
+  /** Waiting, and a mandatory medical certificate or proof is not submitted yet: shown as "Waiting for document". */
+  waitingForDocument: boolean;
   canDecide: boolean;
   canCancel: boolean;
 };
 
-type Row = Omit<Leave, 'days' | 'attachment' | 'decidedAt' | 'hrDecidedAt' | 'createdAt' | 'cancellableUntil' | 'canDecide' | 'canCancel'> & {
+type Rules = { adminApproval: boolean; sickReportRequired: boolean; emergencyProofRequired: boolean };
+
+type Row = Omit<Leave, 'days' | 'attachment' | 'decidedAt' | 'hrDecidedAt' | 'createdAt' | 'cancellableUntil' | 'waitingForDocument' | 'canDecide' | 'canCancel'> & {
   attachmentKey: string | null;
   attachmentName: string | null;
   attachmentSize: number | null;
@@ -149,9 +154,9 @@ export class LeavesService {
       [actor.role, actor.id, actor.salonIds, status, query.salonId ?? null, query.mine ?? null, (page - 1) * PAGE_SIZE, today, query.month ?? null],
     );
     const row = result.rows[0]!;
-    const adminApproval = await this.adminApproval();
+    const rules = await this.rules();
     return {
-      items: (row.items ?? []).map((item) => this.toLeave(actor, item, adminApproval)),
+      items: (row.items ?? []).map((item) => this.toLeave(actor, item, rules)),
       page,
       total: row.total,
       hasMore: page * PAGE_SIZE < row.total,
@@ -162,7 +167,7 @@ export class LeavesService {
   /** One application, with a signed link to its attachment. */
   async get(actor: Actor, id: string) {
     const row = await this.find(actor, id);
-    const leave = this.toLeave(actor, row, await this.adminApproval());
+    const leave = this.toLeave(actor, row, await this.rules());
     if (row.attachmentKey) {
       leave.attachment = {
         ...leave.attachment!,
@@ -208,8 +213,8 @@ export class LeavesService {
        limit 2000`,
       [actor.role, actor.id, actor.salonIds, query.from, query.to, query.salonId ?? null],
     );
-    const adminApproval = await this.adminApproval();
-    return result.rows.map((row) => this.toLeave(actor, row, adminApproval));
+    const rules = await this.rules();
+    return result.rows.map((row) => this.toLeave(actor, row, rules));
   }
 
   async upload(actor: Actor, input: { buffer: Buffer; filename: string }) {
@@ -236,8 +241,8 @@ export class LeavesService {
   /** The leave policies (everyone reads them; admin edits). */
   async settings(): Promise<LeaveSettings> {
     const result = await this.pool.query<Omit<LeaveSettings, 'noticeExempt'>>(
-      `select s.notice_days as "noticeDays", s.sick_report_required as "sickReportRequired", s.emergency_proof_required as "emergencyProofRequired", s.admin_approval as "adminApproval", s.leave_types as "leaveTypes",
-              s.policies, s.updated_at as "updatedAt", u.name as "updatedBy"
+      `select s.notice_days as "noticeDays", s.sick_report_required as "sickReportRequired", s.emergency_proof_required as "emergencyProofRequired", s.admin_approval as "adminApproval", s.hr_can_delete as "hrCanDelete", s.casual_per_month as "casualPerMonth", s.leave_types as "leaveTypes",
+              s.updated_at as "updatedAt", u.name as "updatedBy"
        from leave_settings s left join users u on u.id = s.updated_by limit 1`,
     );
     const row = result.rows[0];
@@ -247,8 +252,9 @@ export class LeavesService {
       sickReportRequired: row?.sickReportRequired ?? false,
       emergencyProofRequired: row?.emergencyProofRequired ?? false,
       adminApproval: row?.adminApproval ?? true,
+      hrCanDelete: row?.hrCanDelete ?? false,
+      casualPerMonth: row?.casualPerMonth ?? 0,
       leaveTypes: row?.leaveTypes ?? [...LEAVE_TYPES],
-      policies: row?.policies ?? [],
       updatedAt: row?.updatedAt ? new Date(row.updatedAt).toISOString() : null,
       updatedBy: row?.updatedBy ?? null,
     };
@@ -257,12 +263,12 @@ export class LeavesService {
   async saveSettings(actor: Actor, input: LeaveSettingsDto): Promise<LeaveSettings> {
     const types = LEAVE_TYPES.filter((type) => input.leaveTypes.includes(type));
     await this.pool.query(
-      `insert into leave_settings (id, notice_days, sick_report_required, emergency_proof_required, admin_approval, leave_types, policies, updated_by, updated_at)
-       values (true, $1, $2, $6, $7, $3, $4::jsonb, $5, now())
+      `insert into leave_settings (id, notice_days, sick_report_required, emergency_proof_required, admin_approval, hr_can_delete, casual_per_month, leave_types, updated_by, updated_at)
+       values (true, $1, $2, $5, $6, $7, $8, $3, $4, now())
        on conflict (id) do update set notice_days = excluded.notice_days, sick_report_required = excluded.sick_report_required,
-         emergency_proof_required = excluded.emergency_proof_required, admin_approval = excluded.admin_approval,
-         leave_types = excluded.leave_types, policies = excluded.policies, updated_by = excluded.updated_by, updated_at = now()`,
-      [input.noticeDays, input.sickReportRequired, types, JSON.stringify(input.policies.map(({ title, text }) => ({ title, text }))), actor.id, input.emergencyProofRequired, input.adminApproval],
+         emergency_proof_required = excluded.emergency_proof_required, admin_approval = excluded.admin_approval, hr_can_delete = excluded.hr_can_delete, casual_per_month = excluded.casual_per_month,
+         leave_types = excluded.leave_types, updated_by = excluded.updated_by, updated_at = now()`,
+      [input.noticeDays, input.sickReportRequired, types, actor.id, input.emergencyProofRequired, input.adminApproval, input.hrCanDelete, input.casualPerMonth],
     );
     return this.settings();
   }
@@ -292,15 +298,16 @@ export class LeavesService {
     const half = input.half ?? 'full';
     if (!isDate(input.from) || !isDate(input.to)) throw this.invalid('Choose real dates.');
     if (input.to < input.from) throw this.invalid('The To date is before the From date.');
-    if (input.from < addDays(today, -MAX_BACK_DAYS)) throw this.invalid('Leave can start at most 7 days back.');
-    if (input.from > addDays(today, MAX_AHEAD_DAYS)) throw this.invalid('Leave can start at most 180 days ahead.');
+    if (input.from < addDays(today, -MAX_BACK_DAYS)) throw this.invalid('An off day can start at most 7 days back.');
+    if (input.from > addDays(today, MAX_AHEAD_DAYS)) throw this.invalid('An off day can start at most 180 days ahead.');
     if (daysBetween(input.from, input.to) >= MAX_LENGTH_DAYS) throw this.invalid('Apply for at most 60 days at a time.');
     if (half !== 'full' && input.from !== input.to) throw this.invalid('A half day is for a single day.');
+    if (input.type !== 'casual' && !input.reason) throw this.invalid('Write the reason for the off day.');
     const settings = await this.settings();
-    if (!settings.leaveTypes.includes(input.type)) throw this.invalid('That leave type is not available. Choose another.');
+    if (!settings.leaveTypes.includes(input.type)) throw this.invalid('That type is not available. Choose another.');
     if (settings.noticeDays > 0 && !NOTICE_EXEMPT.includes(input.type) && input.from < addDays(today, settings.noticeDays)) {
       throw this.invalid(
-        `Apply at least ${settings.noticeDays} day${settings.noticeDays === 1 ? '' : 's'} before this leave starts. Sick and emergency leave need no notice.`,
+        `Apply at least ${settings.noticeDays} day${settings.noticeDays === 1 ? '' : 's'} before this off day starts. Sick and emergency leave need no notice.`,
       );
     }
 
@@ -323,11 +330,33 @@ export class LeavesService {
         throw new HttpException(
           {
             code: ErrorCodes.CONFLICT,
-            message: `Leave is already applied for ${from === to ? from : `${from} to ${to}`}.`,
+            message: `An off day is already applied for ${from === to ? from : `${from} to ${to}`}.`,
             details: { from, to },
           },
           HttpStatus.CONFLICT,
         );
+      }
+      // Casual leave per month (admin's policy): waiting and approved ones count; rejected and cancelled free the place.
+      if (input.type === 'casual' && settings.casualPerMonth > 0) {
+        const month = input.from.slice(0, 7);
+        const used = await client.query<{ n: number }>(
+          `select count(*)::int as n from leaves
+           where person_id = $1 and type = 'casual' and status in ('pending', 'hr_approved', 'approved')
+             and to_char(from_date, 'YYYY-MM') = $2`,
+          [personId, month],
+        );
+        if (used.rows[0]!.n >= settings.casualPerMonth) {
+          const name = new Date(`${month}-01T00:00:00Z`).toLocaleString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+          const limit = settings.casualPerMonth;
+          throw new HttpException(
+            {
+              code: ErrorCodes.CONFLICT,
+              message: `You can apply for ${limit} casual leave${limit === 1 ? '' : 's'} a month, and ${name} already has ${used.rows[0]!.n}. A rejected or cancelled one frees the place.`,
+              details: { month, limit, used: used.rows[0]!.n },
+            },
+            HttpStatus.CONFLICT,
+          );
+        }
       }
       const id = randomUUID();
       await client.query(
@@ -338,7 +367,7 @@ export class LeavesService {
          )
          insert into leave_activity_log (leave_id, actor_id, action, note)
          select id, $3, 'applied', null from made`,
-        [id, personId, actor.id, salonId, input.type, input.from, input.to, half, input.reason],
+        [id, personId, actor.id, salonId, input.type, input.from, input.to, half, input.reason ?? null],
       );
       await client.query('commit');
       return this.get(actor, id);
@@ -363,7 +392,7 @@ export class LeavesService {
       );
     }
     const row = await this.find(actor, id);
-    if (row.person.id === actor.id) throw this.forbidden('Nobody decides their own leave.');
+    if (row.person.id === actor.id) throw this.forbidden('Nobody decides their own off day.');
     const settings = await this.settings();
     if (row.status !== 'pending' && row.status !== 'hr_approved') throw this.conflict('This application is no longer waiting for a decision.');
     if (actor.role === 'hr' && row.status !== 'pending') throw this.conflict('HR has already approved this; it is waiting for admin.');
@@ -407,7 +436,7 @@ export class LeavesService {
     const row = await this.find(actor, id);
     const own = row.person.id === actor.id || row.appliedBy.id === actor.id;
     if (row.status !== 'pending' && row.status !== 'hr_approved') {
-      throw this.conflict(row.status === 'approved' ? 'Approved leave cannot be cancelled. Admin can delete it.' : 'This application is already closed.');
+      throw this.conflict(row.status === 'approved' ? 'An approved off day cannot be cancelled. Admin can delete it.' : 'This application is already closed.');
     }
     if (!own) throw this.forbidden('Only the applicant can cancel their request.');
     if (Date.now() >= new Date(row.createdAt).getTime() + CANCEL_WINDOW_MINUTES * 60_000) throw this.cancelLocked();
@@ -431,15 +460,16 @@ export class LeavesService {
     return this.get(actor, id);
   }
 
-  /** Admin only: removes the application for good, with its history and its file. */
+  /** Admin, or HR when the policy allows it: removes the off day for good, with its history and its file. */
   async remove(actor: Actor, id: string): Promise<{ id: string }> {
+    if (actor.role === 'hr' && !(await this.settings()).hrCanDelete) throw this.forbidden('Only admin can delete off days.');
     await this.find(actor, id);
     const result = await this.pool.query<{ attachmentKey: string | null }>(
       'delete from leaves where id = $1 returning attachment_key as "attachmentKey"',
       [id],
     );
     const key = result.rows[0]?.attachmentKey;
-    if (!result.rowCount) throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'Leave application not found.' }, HttpStatus.NOT_FOUND);
+    if (!result.rowCount) throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'Off day request not found.' }, HttpStatus.NOT_FOUND);
     if (key) {
       try {
         await this.files.delete(key);
@@ -457,9 +487,14 @@ export class LeavesService {
     );
   }
 
-  private async adminApproval(): Promise<boolean> {
-    const result = await this.pool.query<{ on: boolean }>('select admin_approval as on from leave_settings limit 1');
-    return result.rows[0]?.on ?? true;
+  /** The policies a leave's view depends on: who decides, and which documents are mandatory. */
+  private async rules(): Promise<Rules> {
+    const result = await this.pool.query<Rules>(
+      `select admin_approval as "adminApproval", sick_report_required as "sickReportRequired",
+              emergency_proof_required as "emergencyProofRequired"
+       from leave_settings limit 1`,
+    );
+    return result.rows[0] ?? { adminApproval: true, sickReportRequired: false, emergencyProofRequired: false };
   }
 
   private async find(actor: Actor, id: string): Promise<Row> {
@@ -468,7 +503,7 @@ export class LeavesService {
       [actor.role, actor.id, actor.salonIds, id],
     );
     const row = result.rows[0];
-    if (!row) throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'Leave application not found.' }, HttpStatus.NOT_FOUND);
+    if (!row) throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'Off day request not found.' }, HttpStatus.NOT_FOUND);
     return row;
   }
 
@@ -484,7 +519,10 @@ export class LeavesService {
     };
   }
 
-  private toLeave(actor: Actor, row: Row, adminApproval: boolean): Leave {
+  private toLeave(actor: Actor, row: Row, rules: Rules): Leave {
+    const { adminApproval } = rules;
+    const waiting = row.status === 'pending' || row.status === 'hr_approved';
+    const mandatory = (row.type === 'sick' && rules.sickReportRequired) || (row.type === 'emergency' && rules.emergencyProofRequired);
     const { attachmentKey, attachmentName, attachmentSize, attachmentContentType, decidedAt, hrDecidedAt, createdAt, ...rest } = row;
     const own = row.person.id === actor.id || row.appliedBy.id === actor.id;
     return {
@@ -496,6 +534,7 @@ export class LeavesService {
       decidedAt: decidedAt ? new Date(decidedAt).toISOString() : null,
       hrDecidedAt: hrDecidedAt ? new Date(hrDecidedAt).toISOString() : null,
       createdAt: new Date(createdAt).toISOString(),
+      waitingForDocument: waiting && mandatory && !row.attachmentKey,
       cancellableUntil: new Date(new Date(createdAt).getTime() + CANCEL_WINDOW_MINUTES * 60_000).toISOString(),
       canDecide:
         row.person.id !== actor.id &&
