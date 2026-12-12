@@ -8,7 +8,6 @@ export const MENUS = [
   'calendar',
   'deepclean',
   'contests',
-  'history',
   'staff',
   'approvals',
   'incentives',
