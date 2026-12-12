@@ -1,6 +1,6 @@
 import type { Role } from '../auth/actor.js';
 
-/** Every sidebar menu the admin can give a role (BR-42), in display order. Settings is role-specific. */
+/** Every sidebar menu the admin can give a role (BR-42), in display order. Settings is not one: every admin, cluster and salon manager has it. */
 export const MENUS = [
   'dashboard',
   'sales',
@@ -8,8 +8,6 @@ export const MENUS = [
   'calendar',
   'deepclean',
   'contests',
-  'staff',
-  'approvals',
   'incentives',
   'checklists',
   'reports',
@@ -36,14 +34,13 @@ export const MENU_ROLES = ['cluster', 'manager', 'staff', 'hr'] as const satisfi
 export type MenuRole = (typeof MENU_ROLES)[number];
 
 /**
- * Keys a role may never have: staff cannot manage accounts (BR-39), fill in the checklist, or see
- * targets (S16). HR has only Leaves (leave-module.md L17): its scope is every salon, so any other
+ * Keys a role may never have: staff cannot fill in the checklist or see targets (S16). HR has only Leaves (leave-module.md L17): its scope is every salon, so any other
  * menu would show it every salon's data.
  */
 export const LOCKED_MENUS: Record<MenuRole, readonly PermissionKey[]> = {
   cluster: [],
   manager: [],
-  staff: ['staff', 'checklists', 'sales:targets'],
+  staff: ['checklists', 'sales:targets'],
   hr: PERMISSION_KEYS.filter((key) => key !== 'leaves'),
 };
 

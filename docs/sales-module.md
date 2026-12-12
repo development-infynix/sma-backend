@@ -248,7 +248,8 @@ Clients additions for S15:
 ### 2.6 Frontend
 
 - `/_authed/sales` becomes the Sales screen: the Settings tab layout with **Payments** and
-  **Targets** (only the tabs the person has). The last tab opened is kept in the browser
+  **Targets** (only the tabs the person has; someone with just one gets that screen alone, with no tab
+  row, e.g. staff with Payments). The last tab opened is kept in the browser
   (`localStorage`, key `sales:tab`) and reopened on reload; with nothing stored, or a stored tab
   the person no longer has, the first allowed tab opens. Clients and Checklists remember theirs the
   same way (`clients:tab`, `checklists:tab`), through the shared `useStoredTab` hook.

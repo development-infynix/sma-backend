@@ -27,11 +27,11 @@ behalf) are decided in `scope.md` and not built.
 | Activity log (BR-41) | `settings_log`, `GET /settings/logs`, **Logs** button and drawer | a button for staff (to be discussed); logs of other modules |
 | Menu permissions (BR-42) | `role_menus`, `GET`/`PUT /permissions`, **Permissions** tab with a card per role | per-person exceptions (not wanted); screens of other modules for the extra roles |
 | Checklists (plain) | built 2026-12-03, its own module: `backend/docs/checklist-module.md` | — |
-| Staff accounts (BR-39) | role `staff`, one salon each; **Settings → Salons & Staffs** for cluster managers, **Staff** (`/staff`) for salon managers | approvals (BR-38), on-behalf (BR-40) |
+| Staff accounts (BR-39) | role `staff`, one salon each; **Settings → Salons & Staffs** for cluster managers, **Staff** (the same `/settings` screen) for salon managers | approvals (BR-38), on-behalf (BR-40) |
 | Salons: delete | `DELETE /salons/:id` archives (never a hard delete), **Delete** in the drawer footer, confirmed by an Alert | — |
 | Checklists, workflow settings | — | `/checklists` editor, `GET`/`PATCH /settings` |
 
-Navigation: the old **People** menu and `/people` route were removed. Admins use **Settings → Users / Salons**. Cluster managers have a hard-coded **Salons & Staffs** sidebar entry that opens the scoped Users / Salons view under `/settings`; it is not a permission menu. Salon managers use the **Staff** (`/staff`) menu, controlled by role permissions. The obsolete `salons` permission was removed; staff cannot access account management.
+Navigation: the old **People** menu and `/people` route were removed. Admins use **Settings → Users / Salons**. Cluster managers have a hard-coded **Salons & Staffs** sidebar entry that opens the scoped Users / Salons view under `/settings`; it is not a permission menu. Salon managers have the same entry, named **Staff**, showing their salon's staff. It is one menu with a name per role, always there for these three roles and not a permission; `/staff` redirects to `/settings`. The obsolete `salons` and `staff` permissions were removed (`staff` in migration `0040`, 2026-12-12); staff cannot access account management.
 
 ---
 
@@ -269,13 +269,13 @@ deactivation or password change are not entries. History starts on 2026-12-02.
 
 Admin only (BR-42). `GET` returns `{ cluster, manager, staff }`, each a list of menus that are on. `PUT` takes
 `{ menus }`, the whole list for one role, and returns it. 400 `VALIDATION` for an unknown role or menu,
-duplicates, an empty list, or `staff` / `checklists` for staff. The 15 permission menus exclude the hard-coded Settings views. A save that changes nothing writes nothing;
+duplicates, an empty list, or `checklists` for staff. The 10 permission menus exclude the hard-coded Settings screen. A save that changes nothing writes nothing;
 otherwise `permissions_changed` is logged with what was turned on and off.
 
 The session guard reads the caller's menus on every request (same statement as their salons) into
-`actor.menus`. Cluster managers access `/users` and logs through their hard-coded Settings view;
-salon managers need the `staff` menu. Without that menu, a salon manager receives 403 `FORBIDDEN`
-"You do not have access to this menu." Admin always passes.
+`actor.menus`. `/users` and the logs belong to the Settings screen, which admin, cluster and salon
+managers always have: their scope limits them, not a menu. Any other menu that is off answers 403
+`FORBIDDEN` "You do not have access to this menu." Admin always passes.
 
 ---
 
@@ -318,7 +318,7 @@ real salons are set to 09:30–20:00.
 | One salon per manager, moved on reassignment | BR-02: assigning a manager who runs another salon frees that salon in the same transaction and returns `displaced`. Done on `POST /salons` and `PATCH /salons/:id`, so one save covers it; the separate `PATCH /salons/:id/allocation` in `scope.md` §6.2 is not built. | `salons.service.ts`, 2026-12-02 |
 | Deactivation blocks sign-in only | Salons and all assigned work stay with the user, who shows as Deactivated (also on their salon) and cannot sign in. They stay selectable only as the current manager of that salon. | `scope.md` BR-03, `users.service.ts`, `salon-person.tsx`, `manager-move.ts`, 2026-12-02 |
 | Delete = archive | `DELETE /salons/:id` sets `archived`; nothing is hard-deleted. | `salons.service.ts`, 2026-11-30 |
-| Menus per role | Admin only; whole roles, not people. The 15 registered permission menus exclude Settings and the cluster's hard-coded Settings view. At least one stays on; staff never get Staff or Checklists. Off is hidden and blocked on the server at once. Never widens scope or BR-39. Menu keys live in code (`src/permissions/menus.ts`, `frontend/src/lib/menus.ts`) and must match. | `scope.md` BR-42, 2026-12-03 |
+| Menus per role | Admin only; whole roles, not people. The 10 registered permission menus exclude the hard-coded Settings screen. Deep clean, Contests and Incentives are not built: greyed out and shown off in the drawer, not counted, their saved setting kept. At least one other stays on; staff never get Checklists. Off is hidden and blocked on the server at once. Never widens scope or BR-39. Menu keys live in code (`src/permissions/menus.ts`, `frontend/src/lib/menus.ts`) and must match. | `scope.md` BR-42, 2026-12-03 |
 | Own password | Everyone, whatever menus they have. Needs the current one (wrong guesses count like failed sign-ins, 400 not 401); must differ; ends their other sessions, keeps this one; logged as `password_changed`. | `auth.service.ts`, 2026-12-03 |
 | Who sets passwords | Admin for anyone; cluster and salon managers for their staff (BR-39). At most 72 bytes (bcrypt). Details save first, then the password; if only the password fails, the form says so, the saved details are shown, and it stays open. | `users.service.ts`, `user-edit-form.tsx`, 2026-12-02 |
 | Admin locked out | `npm run admin:reset-password` (deployed: `admin:reset-password:prod`) sets the password from `ADMIN_NEW_PASSWORD`, reactivates the account, ends its sessions and logs it as "Server command". Needs server and database access; refuses unless there is exactly one admin. | `src/db/reset-admin.ts`, 2026-12-03 |
@@ -481,7 +481,7 @@ Repo `sma-frontend`, `src/modules/settings/`:
 | `src/api/salons.ts` | `createSalon`, `updateSalon(id, input)`, `archiveSalon(id)` → `POST /salons`, `PATCH /salons/:id`, `DELETE /salons/:id`. |
 | `src/routes/_authed/settings.tsx` | Admin Settings and cluster manager's **Salons & Staffs** view; loads `GET /users`, salons from bootstrap, and shows the default `Loader` while loading. |
 | `src/routes/_authed/salons.tsx` | Legacy redirect to Settings for admin/cluster; other roles return to their landing screen. |
-| `src/routes/_authed/staff.tsx`, `staff-page.tsx` | Salon manager's **Staff**: the same table and drawers with `viewer="manager"` (no role or salon choice). A cluster manager given the menu gets `viewer="cluster"` with the salon choice. Without the menu people are sent to their landing page. |
+| `src/routes/_authed/staff.tsx`, `staff-page.tsx` | Salon manager's **Staff**: the same table and drawers with `viewer="manager"` (no role or salon choice). Rendered by `settings.tsx` for salon managers; `staff.tsx` only redirects old links to `/settings`. |
 | `password-policy.ts`, `password-rules.tsx` | The password rules (mirroring the server) and the live checklist, shared by Create user and the edit form. |
 | `src/defaultcomponents/alert.tsx` | Shared confirmation dialog (ui-sdk `AlertDialog`): title, consequence, Cancel + action at the 32px drawer-action size; stays open while the action runs, shows errors inline. |
 | `src/defaultcomponents/loader.tsx` | Shared spinner (Uiverse.io, PriyanshuGupta28), theme-aware, announced to screen readers. |
@@ -548,6 +548,7 @@ userEvent in jsdom and exceeded the 5s default when files run in parallel.
 | 2026-12-03 | backend | Admin password reset command; menu permissions (`0007`), `@Menus`; salon code reuse (`0008`); own password |
 | 2026-12-03 | frontend | Sign-out confirmation; Permissions tab and drawer; sidebar, route guard and landing from `actor.menus`; Change password |
 | 2026-12-07 | frontend/backend | Move the cluster salon-and-staff view under Settings; remove the `salons` permission menu; keep the salon manager's Staff menu |
+| 2026-12-12 | frontend/backend | One Settings menu: Settings (admin), Salons & Staffs (cluster), Staff (salon manager), all at `/settings`; the `staff` and `approvals` permission menus removed (`0040`), `history` too (`0039`); unbuilt menus greyed out in the sidebar and Permissions |
 
 ---
 

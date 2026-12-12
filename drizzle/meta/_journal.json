@@ -281,6 +281,13 @@
       "when": 1797055334263,
       "tag": "0039_remove_history_menu",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797059221469,
+      "tag": "0040_remove_approvals_staff_menus",
+      "breakpoints": true
     }
   ]
 }
