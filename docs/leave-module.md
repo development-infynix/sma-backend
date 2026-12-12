@@ -16,10 +16,10 @@ On screen the menu is called **Off days** (2026-12-11), and the wording says "of
 | --- | --- |
 | L1 | **The HR role**, `hr`: sees every salon, for leave only. No salon of its own (`users.salon_id` null). More than one HR account is allowed. |
 | L2 | **HR accounts** are created by admin only, in Settings → Users. |
-| L3 | **Everyone applies only for their own leave**: cluster managers, salon managers and staff. Admin and HR do not apply. Nobody applies for someone else. |
+| L3 | **Everyone applies only for their own leave**: HR, cluster managers, salon managers and staff. Admin does not apply. Nobody applies for someone else. |
 | L4 | **No employees without a login.** Every staff member is a user (BR-39). |
-| L5 | **Who decides** depends on the *Approval* policy (§2.4): **HR only** (HR or admin decides, final), or **HR, then admin** (HR decides first; HR approving passes it to admin; HR rejecting is final; admin cannot act before HR). Nobody decides their own leave. Managers never decide. |
-| L6 | **Who sees what**: the applicant their own; a salon manager also their salon's staff; a cluster manager also the managers and staff of their salons; HR and admin all. |
+| L5 | **Who decides** depends on the *Approval* policy (§2.4): **HR only** (HR or admin decides, final), or **HR, then admin** (HR decides first; HR approving passes it to admin; HR rejecting is final; admin cannot act before HR). Nobody decides their own leave. Managers never decide. **HR's own leave goes straight to admin** under either setting: it starts as `hr_approved` (*Waiting for admin*, no HR step), and no HR person can decide, mark or delete it, their own or another HR person's. All other rules are the same. |
+| L6 | **Who sees what**: the applicant their own; a salon manager also their salon's staff; a cluster manager also the managers and staff of their salons; HR and admin all. Managers **view only**: the requests, their threads and updates, and the Staffs tab for the same people; only HR and admin decide, mark or delete. On the Staffs tab a manager sees only leave taken in their own salons. |
 | L7 | **Leave types**: Casual, Sick, Emergency, Comp off, Unpaid (Earned / annual and Maternity / paternity were removed in 0038). Admin chooses which are on offer (§2.4); at least one. |
 | L8 | **Dates**: from and to, inclusive. A single day may be a full day, first half or second half; a range is full days. From is at most 7 days back and at most **30 days ahead** of the day of applying; at most 60 days in one application. |
 | L9 | **Days** are calendar days, inclusive; a half day is 0.5. Derived, never stored. |
@@ -44,13 +44,13 @@ On screen the menu is called **Off days** (2026-12-11), and the wording says "of
 
 | | admin | hr | cluster | manager | staff |
 | --- | --- | --- | --- | --- | --- |
-| Apply (own leave) | no | no | yes | yes | yes |
+| Apply (own leave) | no | yes, to admin | yes | yes | yes |
 | See applications | all | all | own + their salons' managers and staff | own + their salon's staff | own |
-| Submit or replace the certificate / proof | no | no | own, while waiting | own, while waiting | own, while waiting |
-| Decide, *HR only* | yes | yes | no | no | no |
-| Decide, *HR then admin* | after HR approves | first | no | no | no |
-| Cancel a waiting request | no | no | own, within 15 min | own, within 15 min | own, within 15 min |
-| Delete an off day (hard) | yes | if the policy allows | no | no | no |
+| Submit or replace the certificate / proof | no | own, while waiting | own, while waiting | own, while waiting | own, while waiting |
+| Decide, *HR only* | yes | yes, except HR's | no | no | no |
+| Decide, *HR then admin* | after HR approves; HR's directly | first, except HR's | no | no | no |
+| Cancel a waiting request | no | own, within 15 min | own, within 15 min | own, within 15 min | own, within 15 min |
+| Delete an off day (hard) | yes | if the policy allows, except HR's | no | no | no |
 | View policies | yes | yes | yes | yes | yes |
 | Edit policies | yes | no | no | no | no |
 
@@ -62,6 +62,7 @@ pending ──HR approves (HR then admin)──▶ hr_approved ──admin appro
    ├─HR/admin approves (HR only)──▶ approved  └─admin rejects──▶ rejected
    ├─HR/admin rejects──▶ rejected
    └─applicant cancels (≤15 min)──▶ cancelled ◀── applicant cancels (≤15 min) ── hr_approved
+HR's own request starts at hr_approved
 admin may delete any application (hard delete; it leaves no trace)
 ```
 
@@ -69,9 +70,9 @@ Shown as: *Waiting for document* (waiting, and a mandatory medical certificate o
 
 ### 2.3 Screens
 
-**Off days** (`/leaves`): one list for every role; HR and admin also get a **Staffs** tab (below). The bar, in order:
+**Off days** (`/leaves`): one list for every role; everyone but staff also gets a **Staffs** tab (below). The bar, in order:
 
-1. **+ Leave** (not for admin or HR).
+1. **+ Leave** (not for admin).
 2. **Filter** (funnel): salon, and status (Waiting for applicant, Waiting for HR, Waiting for admin, Approved, Not approved, Unapproved leave, Cancelled, All).
 3. **Month** picker (leave touching that month).
 4. **Policies** (`BsPersonFillExclamation` icon, "Policies" label on desktop): opens the policies drawer for everyone; admin gets **Edit**.
@@ -96,11 +97,11 @@ Footer, for the applicant only, while the request waits (HR and admin have no fo
 
 - a **mm:ss timer** "left to cancel" and **Cancel request**. At 0:00 the timer reads *You can no longer cancel this request* and the button is disabled. The timer counts from the request's send time.
 
-**Tabs (HR and admin only)**: *Off days* (the requests, as above) and *Staffs*; the open tab is remembered in the browser. Everyone else sees the one list, no tabs. The page fits the window: the bar stays put and only the area under it scrolls.
+**Tabs (everyone but staff)**: *Off days* (the requests, as above) and *Staffs*; the open tab is remembered in the browser. Staff see the one list, no tabs. The page fits the window: the bar stays put and only the area under it scrolls.
 
-**Staffs tab** (HR and admin):
+**Staffs tab**: everyone for HR and admin; for a cluster manager the managers and staff of their salons, for a salon manager their staff, both **view only** (no Approve, Reject, marking or delete):
 
-- **Bar**: search by name, and a salon filter (All salons, Cluster managers, each salon).
+- **Bar**: search by name, and a salon filter (All salons, Cluster managers and HR for HR and admin, each salon; hidden for someone with one salon).
 - **Cards**, one per person who takes off days (cluster managers, salon managers, staff; deactivated people only if they have records): name; role · salon (*Inactive* if deactivated); *N days off this month* (approved days and unapproved leave, only the part inside the month; a half day 0.5). 100 cards, then **Load more** (server side).
 - **Person drawer** (a card opens it):
   - Bar, at the right: a **month switch** (this month first; the server returns that month's off days), then an icon-only **info** button. Its popover, styled as the month list: Role, Salon, Account (Active / Inactive), then under the month's name: Waiting, Approved, Unapproved leave, All.
@@ -175,13 +176,13 @@ leave_settings                                            -- one row: id boolean
 | GET | `/leaves` | all five, narrowed by L6 | `status?` (also `document` = waiting on the applicant: a mandatory document or a comp off's worked day, which `pending` then leaves out; `unapproved`), `salonId?`, `mine?`, `month?` (YYYY-MM), `page`; 20 a page |
 | GET | `/leaves/policies` | all five | the settings row (§2.4) plus `noticeExempt` and who changed it |
 | PATCH | `/leaves/policies` | admin | `{noticeDays, sickReportRequired, emergencyProofRequired, adminApproval, hrCanDelete, casualPerMonth, leaveTypes}` |
-| GET | `/leaves/people` | admin, HR | Staffs tab: cluster managers, salon managers and staff (active, or inactive with records), by name, each with this month's `summary` {month, days, waiting, approved, unapproved, total}; `search?`, `salonId?` (`none` = cluster managers), `page`; 100 a page |
-| GET | `/leaves/people/:personId` | admin, HR | that person, the month's `summary`, and their off days touching `month?` (YYYY-MM, default this month), newest first; `page`; 100 a page; `404` for anyone who takes no off days |
+| GET | `/leaves/people` | admin, HR, cluster, manager (narrowed by L6; `403` for a salon not theirs) | Staffs tab: HR, cluster managers, salon managers and staff (active, or inactive with records), by name, each with this month's `summary` {month, days, waiting, approved, unapproved, total}; `search?`, `salonId?` (`none` = cluster managers), `page`; 100 a page |
+| GET | `/leaves/people/:personId` | admin, HR, cluster, manager (narrowed by L6) | that person, the month's `summary`, and their off days touching `month?` (YYYY-MM, default this month), newest first; `page`; 100 a page; `404` for anyone who takes no off days, or is not theirs to see |
 | GET | `/leaves/:id` | in view | one application with `canDecide`, `canCancel`, `cancellableUntil`; the attachment's name, size and type (no link); `404` if not in view |
 | GET | `/leaves/:id/file` | in view | `{url}`: a download link signed when Download is clicked, valid 5 minutes |
 | GET | `/leaves/:id/history` | in view | 20 a page, newest first, with `actorRole` |
-| POST | `/leaves/files` | cluster, manager, staff | multipart, the reports file rules (≤10 MB, image or PDF, sniffed); `413`, `415` |
-| POST | `/leaves` | cluster, manager, staff | `{type, from, to, half, reason?}` only (reason required unless casual) (an `attachmentKey` is `400`); for oneself only. Refuses a type that is off and a start inside the notice |
+| POST | `/leaves/files` | HR, cluster, manager, staff | multipart, the reports file rules (≤10 MB, image or PDF, sniffed); `413`, `415` |
+| POST | `/leaves` | HR, cluster, manager, staff | `{type, from, to, half, reason?}` only (reason required unless casual) (an `attachmentKey` is `400`); for oneself only. Refuses a type that is off and a start inside the notice |
 | POST | `/leaves/:id/attachment` | the applicant | `{attachmentKey, attachmentName?}` while `pending` or `hr_approved`; replaces any earlier file, which is then deleted from storage; logs `attached` |
 | POST | `/leaves/:id/approve` | hr, admin | `{note?}`; per L5 |
 | POST | `/leaves/:id/reject` | hr, admin | `{note}` required |
@@ -197,7 +198,7 @@ Errors:
 - overlap: `409 CONFLICT` with the existing dates;
 - not in a decidable state, HR acting on `hr_approved`, or admin acting on `pending` under *HR then admin*: `409`;
 - approving without a mandatory certificate / proof: `409` ("Ask the applicant to submit it.");
-- cancelling after 15 minutes: `409 RECORD_LOCKED` ("…only within 15 minutes of sending it. Ask HR.").
+- cancelling after 15 minutes: `409 RECORD_LOCKED` ("…only within 15 minutes of sending it. Ask HR.", or "Ask admin." for HR's own).
 
 ### 2.6 Other code the role touches
 
@@ -217,7 +218,7 @@ At most 4 statements per request after the session guard. `POST /leaves`: begin,
 
 ## 5. Tests
 
-Backend `test/leaves.e2e-spec.ts` (50, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); casual leave per month (the limit, per person, other types not counted, rejected and cancelled free the place, counted by start month); only admin deletes, and HR when the policy allows; who sees what; history; the policies endpoints; replaced files deleted and the download link; comp off (one day, reason optional, the worked day before approval, one worked day per comp off); onsite / unapproved leave after a rejection; the Staffs endpoints (who is listed, search and salon filter, a person's month of records, days off counting unapproved leave, HR and admin only).
+Backend `test/leaves.e2e-spec.ts` (59, all passing): HR role and the refusal of every other module; applying (own only, dates, notice with exempt types, types that are off); overlap including parallel applications; deciding under both approval settings (HR then admin, HR only); mandatory and optional certificate / proof, and attaching later; cancelling (the window, `RECORD_LOCKED` after 15 minutes, nobody cancels approved leave); casual leave per month (the limit, per person, other types not counted, rejected and cancelled free the place, counted by start month); only admin deletes, and HR when the policy allows; who sees what; history; the policies endpoints; replaced files deleted and the download link; comp off (one day, reason optional, the worked day before approval, one worked day per comp off); onsite / unapproved leave after a rejection; the Staffs endpoints (who is listed, search and salon filter, a person's month of records, days off counting unapproved leave, a manager's own people only and view only).
 
 `beforeEach` resets the settings row to notice 0, nothing mandatory, HR only, all types, so each test sets only what it checks.
 
@@ -236,8 +237,8 @@ Frontend: the full suite (260) and the build pass; the leave screens were checke
 
 | Draft | As built |
 | --- | --- |
-| Tabs: Requests, Calendar, My leave, Team; count tiles | One list for every role (filter, month, Policies); HR and admin also a Staffs tab (each person's off days by month); no tiles, no calendar screen |
-| A salon manager may apply for their staff (`personId`, `GET /leaves/people`) | Everyone applies only for themselves; `personId` removed. `GET /leaves/people` now serves HR and admin's Staffs tab |
+| Tabs: Requests, Calendar, My leave, Team; count tiles | One list for every role (filter, month, Policies); everyone but staff also a Staffs tab (each person's off days by month); no tiles, no calendar screen |
+| A salon manager may apply for their staff (`personId`, `GET /leaves/people`) | Everyone applies only for themselves; `personId` removed. `GET /leaves/people` now serves the Staffs tab |
 | Contact and cover fields | Removed (0028 drops the columns) |
 | Attachment with the application | Submitted later from the thread; never needed to apply |
 | HR decides, admin on behalf | Admin's choice: HR only, or HR then admin (0031, `hr_approved`) |

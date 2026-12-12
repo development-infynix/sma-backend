@@ -132,8 +132,11 @@ const VISIBLE = `(
   or ($1 = 'cluster' and p.role in ('manager', 'staff') and l.salon_id = any($3::text[]))
 )`;
 
-/** Who takes off days: cluster managers, salon managers and staff. */
-const APPLICANT_ROLES = ['cluster', 'manager', 'staff'];
+/** Who takes off days: everyone but admin. */
+const APPLICANT_ROLES = ['hr', 'cluster', 'manager', 'staff'];
+
+/** HR's own off days skip the HR step: only admin decides, marks or deletes them (L5), never HR. */
+const adminOnly = (row: { person: { role: string } }) => row.person.role === 'hr';
 
 /** A person on the Staffs tab, with this month's off days. */
 export type LeavePerson = {
@@ -151,8 +154,11 @@ export type LeavePerson = {
  */
 export type LeaveSummary = { month: string; days: number; waiting: number; approved: number; unapproved: number; total: number };
 
-/** The LeaveSummary of person `p` (alias) for `month` (a YYYY-MM parameter). */
-const SUMMARY = (month: string) => `
+/**
+ * The LeaveSummary of person `p` (alias) for `month` (a YYYY-MM parameter), counting only leave of the
+ * salons in `salonIds` (a text[] parameter; null = every salon, for HR and admin).
+ */
+const SUMMARY = (month: string, salonIds: string) => `
   (select json_build_object(
      'month', ${month}::text,
      'days', coalesce(sum(case when l.status = 'approved' or l.attendance = 'unapproved'
@@ -163,7 +169,8 @@ const SUMMARY = (month: string) => `
      'total', count(*))
    from (select to_date(${month}::text || '-01', 'YYYY-MM-DD') as ms,
                 (to_date(${month}::text || '-01', 'YYYY-MM-DD') + interval '1 month - 1 day')::date as me) b
-   join leaves l on l.person_id = p.id and l.from_date <= b.me and l.to_date >= b.ms)`;
+   join leaves l on l.person_id = p.id and l.from_date <= b.me and l.to_date >= b.ms
+     and (${salonIds}::text[] is null or l.salon_id = any(${salonIds}::text[])))`;
 
 /** Leave applications and their decisions (leave-module.md). */
 @Injectable()
@@ -231,11 +238,15 @@ export class LeavesService {
   }
 
   /**
-   * Staffs tab (HR and admin): active people who take off days, and anyone deactivated who has records,
-   * by name; a salon manager under the salon they run. 100 a page.
+   * Staffs tab: active people who take off days, and anyone deactivated who has records, by name; a
+   * salon manager under the salon they run. HR and admin get everyone; a cluster manager the managers
+   * and staff of their salons; a salon manager their staff (view only). 100 a page.
    */
-  async people(query: LeavePeopleDto) {
+  async people(actor: Actor, query: LeavePeopleDto) {
     const page = query.page ?? 1;
+    if (query.salonId && query.salonId !== 'none' && !this.seesAllSalons(actor) && !actor.salonIds.includes(query.salonId)) {
+      throw this.outOfScope();
+    }
     const month = todayInKolkata().slice(0, 7);
     const result = await this.pool.query<{ items: LeavePerson[] | null; total: number }>(
       `with people as (
@@ -248,41 +259,45 @@ export class LeavesService {
        chosen as (
          select p.*, s.name as salon_name from people p left join salons s on s.id = p.salon_id
          where ($2::text is null or p.name ilike '%' || $2 || '%')
-           and ($3::text is null or ($3 = 'none' and p.role = 'cluster') or p.salon_id = $3)
+           and ($3::text is null or ($3 = 'none' and p.role in ('cluster', 'hr')) or p.salon_id = $3)
+           and ($6::text[] is null or p.salon_id = any($6::text[]))
        )
        select
          (select json_agg(json_build_object(
                    'id', p.id, 'name', p.name, 'role', p.role, 'active', p.active,
                    'salon', case when p.salon_id is null then null else json_build_object('id', p.salon_id, 'name', p.salon_name) end,
-                   'summary', ${SUMMARY('$4')}) order by p.active desc, lower(p.name), p.id)
+                   'summary', ${SUMMARY('$4', '$6')}) order by p.active desc, lower(p.name), p.id)
           from (select * from chosen order by active desc, lower(name), id limit ${PEOPLE_PAGE_SIZE} offset $5) p) as items,
          (select count(*)::int from chosen) as total`,
-      [APPLICANT_ROLES, query.search?.trim() || null, query.salonId ?? null, month, (page - 1) * PEOPLE_PAGE_SIZE],
+      [this.peopleRoles(actor), query.search?.trim() || null, query.salonId ?? null, month, (page - 1) * PEOPLE_PAGE_SIZE, this.salonScope(actor)],
     );
     const row = result.rows[0]!;
     return { items: row.items ?? [], page, total: row.total, hasMore: page * PEOPLE_PAGE_SIZE < row.total };
   }
 
-  /** One person's off days touching `month` (default this month) for HR and admin, newest first, with the month's totals. 100 a page. */
+  /** One person's off days touching `month` (default this month), for whoever sees that person on the Staffs tab, newest first, with the month's totals. 100 a page. */
   async personLeaves(actor: Actor, personId: string, page: number, month = todayInKolkata().slice(0, 7)) {
     const person = await this.pool.query<Omit<LeavePerson, 'salon'> & { salon: Named | null }>(
       `select p.id, p.name, p.role, p.active,
               (select json_build_object('id', s.id, 'name', s.name) from salons s
                where s.id = p.salon_id or s.manager_id = p.id order by s.id limit 1) as salon,
-              ${SUMMARY('$2')} as summary
-       from users p where p.id = $1 and p.role = any($3::text[])`,
-      [personId, month, APPLICANT_ROLES],
+              ${SUMMARY('$2', '$4')} as summary
+       from users p where p.id = $1 and p.role = any($3::text[])
+         and ($4::text[] is null or p.salon_id = any($4::text[])
+              or exists (select 1 from salons s where s.manager_id = p.id and s.id = any($4::text[])))`,
+      [personId, month, this.peopleRoles(actor), this.salonScope(actor)],
     );
     if (!person.rowCount) {
       throw new HttpException({ code: ErrorCodes.NOT_FOUND, message: 'No such person.' }, HttpStatus.NOT_FOUND);
     }
-    // HR and admin only (the controller's roles): they see every record (L6).
+    // HR and admin see every record; managers only those of their salons (L6).
     const rows = await this.pool.query<Row & { total: number }>(
       `select r.*, count(*) over ()::int as total
-       from (${SELECT} where l.person_id = $1 and l.from_date <= ($3 || '-01')::date + interval '1 month - 1 day' and l.to_date >= ($3 || '-01')::date) r
+       from (${SELECT} where l.person_id = $1 and l.from_date <= ($3 || '-01')::date + interval '1 month - 1 day' and l.to_date >= ($3 || '-01')::date
+             and ($4::text[] is null or l.salon_id = any($4::text[]))) r
        order by r."from" desc, r."createdAt" desc, r.id
        limit ${PEOPLE_PAGE_SIZE} offset $2`,
-      [personId, (page - 1) * PEOPLE_PAGE_SIZE, month],
+      [personId, (page - 1) * PEOPLE_PAGE_SIZE, month, this.salonScope(actor)],
     );
     const rules = await this.rules();
     const total = rows.rows[0]?.total ?? (page === 1 ? 0 : person.rows[0]!.summary.total);
@@ -444,7 +459,7 @@ export class LeavesService {
     return this.get(actor, id);
   }
 
-  /** L3, L8, L10, L11: everyone applies for their own leave only; HR decides. */
+  /** L3, L8, L10, L11: everyone applies for their own leave only; HR decides, and admin alone for HR's own. */
   async apply(actor: Actor, input: ApplyLeaveDto) {
     const today = todayInKolkata();
     const half = input.half ?? 'full';
@@ -471,7 +486,10 @@ export class LeavesService {
       await client.query('begin');
       // Locks the person, so two applications for them cannot both pass the overlap check (L10).
       await client.query('select id from users where id = $1 for update', [personId]);
-      const salonId = actor.role === 'cluster' ? null : (actor.salonIds[0] ?? null);
+      // Cluster managers and HR have no salon of their own (HR's salonIds is every salon).
+      const salonId = actor.role === 'cluster' || actor.role === 'hr' ? null : (actor.salonIds[0] ?? null);
+      // HR's own request starts past the HR step, waiting for admin.
+      const status: LeaveStatus = actor.role === 'hr' ? 'hr_approved' : 'pending';
       const clash = await client.query<{ from: string; to: string }>(
         `select from_date::text as "from", to_date::text as "to" from leaves
          where person_id = $1 and status in ('pending', 'hr_approved', 'approved') and from_date <= $3::date and to_date >= $2::date
@@ -514,13 +532,13 @@ export class LeavesService {
       const id = randomUUID();
       await client.query(
         `with made as (
-           insert into leaves (id, person_id, applied_by, salon_id, type, from_date, to_date, half, reason)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           insert into leaves (id, person_id, applied_by, salon_id, type, from_date, to_date, half, reason, status)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            returning id
          )
          insert into leave_activity_log (leave_id, actor_id, action, note)
          select id, $3, 'applied', null from made`,
-        [id, personId, actor.id, salonId, input.type, input.from, input.to, half, input.reason ?? null],
+        [id, personId, actor.id, salonId, input.type, input.from, input.to, half, input.reason ?? null, status],
       );
       await client.query('commit');
       return this.get(actor, id);
@@ -535,7 +553,8 @@ export class LeavesService {
   /**
    * L5, L13: deciding, never on one's own leave. With admin approval on, HR decides a pending
    * application first (approving moves it to `hr_approved`), then admin decides it; HR's rejection
-   * is final. With it off, HR or admin decides a pending one, and that is final.
+   * is final. With it off, HR or admin decides a pending one, and that is final. HR's own off days
+   * are admin's alone under either setting.
    */
   async decide(actor: Actor, id: string, approve: boolean, note: string | undefined) {
     if (!approve && !note) {
@@ -546,10 +565,11 @@ export class LeavesService {
     }
     const row = await this.find(actor, id);
     if (row.person.id === actor.id) throw this.forbidden('Nobody decides their own off day.');
+    if (actor.role === 'hr' && adminOnly(row)) throw this.forbidden("Only admin decides HR's off days.");
     const settings = await this.settings();
     if (row.status !== 'pending' && row.status !== 'hr_approved') throw this.conflict('This application is no longer waiting for a decision.');
     if (actor.role === 'hr' && row.status !== 'pending') throw this.conflict('HR has already approved this; it is waiting for admin.');
-    if (actor.role === 'admin' && row.status === 'pending' && settings.adminApproval) {
+    if (actor.role === 'admin' && row.status === 'pending' && settings.adminApproval && !adminOnly(row)) {
       throw this.conflict('This is waiting for HR. Admin decides after HR approves.');
     }
     if (approve && row.type === 'comp_off' && !row.workedOn) {
@@ -595,7 +615,7 @@ export class LeavesService {
       throw this.conflict(row.status === 'approved' ? 'An approved off day cannot be cancelled. Admin can delete it.' : 'This application is already closed.');
     }
     if (!own) throw this.forbidden('Only the applicant can cancel their request.');
-    if (Date.now() >= new Date(row.createdAt).getTime() + CANCEL_WINDOW_MINUTES * 60_000) throw this.cancelLocked();
+    if (Date.now() >= new Date(row.createdAt).getTime() + CANCEL_WINDOW_MINUTES * 60_000) throw this.cancelLocked(actor);
     const from: LeaveStatus = row.status;
     const result = await this.pool.query(
       `with changed as (
@@ -610,7 +630,7 @@ export class LeavesService {
       [id, actor.id, from, note ?? null],
     );
     if (!result.rowCount) {
-      if ((await this.find(actor, id)).status === from) throw this.cancelLocked();
+      if ((await this.find(actor, id)).status === from) throw this.cancelLocked(actor);
       throw this.conflict('This application changed. Reload and try again.');
     }
     return this.get(actor, id);
@@ -619,6 +639,7 @@ export class LeavesService {
   /** After a rejection, from its first day: HR or admin marks whether the person was at work. Marked once; the mark is logged. */
   async markAttendance(actor: Actor, id: string, mark: AttendanceMark) {
     const row = await this.find(actor, id);
+    if (actor.role === 'hr' && adminOnly(row)) throw this.forbidden("Only admin marks HR's off days.");
     if (row.status !== 'rejected') throw this.conflict('Only a rejected off day is marked onsite or unapproved leave.');
     if (!ATTENDANCE_TYPES.includes(row.type)) throw this.conflict('Only sick and emergency leave are marked onsite or unapproved leave.');
     if (row.from > todayInKolkata()) throw this.conflict('Mark it once the off day has started.');
@@ -636,10 +657,11 @@ export class LeavesService {
     return this.get(actor, id);
   }
 
-  /** Admin, or HR when the policy allows it: removes the off day for good, with its history and its file. */
+  /** Admin, or HR when the policy allows it (never an HR person's): removes the off day for good, with its history and its file. */
   async remove(actor: Actor, id: string): Promise<{ id: string }> {
     if (actor.role === 'hr' && !(await this.settings()).hrCanDelete) throw this.forbidden('Only admin can delete off days.');
-    await this.find(actor, id);
+    const row = await this.find(actor, id);
+    if (actor.role === 'hr' && adminOnly(row)) throw this.forbidden("Only admin can delete HR's off days.");
     const result = await this.pool.query<{ attachmentKey: string | null }>(
       'delete from leaves where id = $1 returning attachment_key as "attachmentKey"',
       [id],
@@ -658,9 +680,9 @@ export class LeavesService {
     }
   }
 
-  private cancelLocked(): HttpException {
+  private cancelLocked(actor: Actor): HttpException {
     return new HttpException(
-      { code: ErrorCodes.RECORD_LOCKED, message: `A request can be cancelled only within ${CANCEL_WINDOW_MINUTES} minutes of sending it. Ask HR.` },
+      { code: ErrorCodes.RECORD_LOCKED, message: `A request can be cancelled only within ${CANCEL_WINDOW_MINUTES} minutes of sending it. Ask ${actor.role === 'hr' ? 'admin' : 'HR'}.` },
       HttpStatus.CONFLICT,
     );
   }
@@ -701,7 +723,7 @@ export class LeavesService {
     const { adminApproval } = rules;
     const waiting = row.status === 'pending' || row.status === 'hr_approved';
     // Onsite / unapproved leave: asked only of rejected sick and emergency leave, which are often rejected on the day itself.
-    const markable = this.seesAllSalons(actor) && row.status === 'rejected' && ATTENDANCE_TYPES.includes(row.type);
+    const markable = this.seesAllSalons(actor) && !(actor.role === 'hr' && adminOnly(row)) && row.status === 'rejected' && ATTENDANCE_TYPES.includes(row.type);
     const mandatory = (row.type === 'sick' && rules.sickReportRequired) || (row.type === 'emergency' && rules.emergencyProofRequired);
     const { attachmentKey, attachmentName, attachmentSize, attachmentContentType, decidedAt, hrDecidedAt, attendanceAt, createdAt, ...rest } = row;
     const own = row.person.id === actor.id || row.appliedBy.id === actor.id;
@@ -722,11 +744,22 @@ export class LeavesService {
       cancellableUntil: new Date(new Date(createdAt).getTime() + CANCEL_WINDOW_MINUTES * 60_000).toISOString(),
       canDecide:
         row.person.id !== actor.id &&
-        ((actor.role === 'hr' && row.status === 'pending') ||
-          (actor.role === 'admin' && (row.status === 'hr_approved' || (row.status === 'pending' && !adminApproval)))),
+        ((actor.role === 'hr' && row.status === 'pending' && !adminOnly(row)) ||
+          (actor.role === 'admin' && (row.status === 'hr_approved' || (row.status === 'pending' && (!adminApproval || adminOnly(row)))))),
       canCancel:
         (row.status === 'pending' || row.status === 'hr_approved') && own && Date.now() < new Date(createdAt).getTime() + CANCEL_WINDOW_MINUTES * 60_000,
     };
+  }
+
+  /** Whose records the Staffs tab shows (L6): a salon manager their staff; a cluster manager their managers and staff; HR and admin everyone. */
+  private peopleRoles(actor: Actor): string[] {
+    if (this.seesAllSalons(actor)) return APPLICANT_ROLES;
+    return actor.role === 'cluster' ? ['manager', 'staff'] : ['staff'];
+  }
+
+  /** The salons the Staffs tab is limited to; null = all. */
+  private salonScope(actor: Actor): string[] | null {
+    return this.seesAllSalons(actor) ? null : actor.salonIds;
   }
 
   private seesAllSalons(actor: Actor): boolean {

@@ -68,9 +68,88 @@ describe('L3 who applies', () => {
     await apply(staff, { personId: 'st2' }).expect(400);
   });
 
-  it('admin and HR do not apply', async () => {
+  it('admin does not apply', async () => {
     await apply(admin).expect(403);
-    await apply(hr).expect(403);
+  });
+});
+
+describe("L5 HR's own off days go straight to admin", () => {
+  const sick = { type: 'sick', from: today, to: today };
+  const hrOther = async () => {
+    await ctx.db.query("update users set role = 'hr', salon_id = null where id = 'st1'"); // a second HR person
+    return login(ctx, 'nisha');
+  };
+  const restore = () => ctx.db.query("update users set role = 'staff', salon_id = 's1' where id = 'st1'");
+
+  it.each([true, false])('waits for admin with admin approval %s, and HR cannot decide it', async (adminApproval) => {
+    await ctx.db.query('update leave_settings set admin_approval = $1', [adminApproval]);
+    const own = (await apply(hr).expect(201)).body.data;
+    expect(own).toMatchObject({ person: { id: 'h1', role: 'hr' }, salon: null, status: 'hr_approved', hrDecidedBy: null, canDecide: false, canCancel: true });
+    await post(`/leaves/${own.id}/approve`, {}, hr).expect(403);
+    await post(`/leaves/${own.id}/reject`, { note: 'No' }, hr).expect(403);
+    for (const cookie of [cluster, manager, staff]) await get(`/leaves/${own.id}`, cookie).expect(404);
+    expect((await get(`/leaves/${own.id}`, admin)).body.data.canDecide).toBe(true);
+    const done = (await post(`/leaves/${own.id}/approve`, {}, admin).expect(200)).body.data;
+    expect(done).toMatchObject({ status: 'approved', hrDecidedBy: null });
+  });
+
+  it('follows the same rules as everyone else', async () => {
+    await ctx.db.query('update leave_settings set sick_report_required = true, casual_per_month = 1');
+    const own = (await apply(hr, sick).expect(201)).body.data;
+    expect(own.waitingForDocument).toBe(true);
+    await apply(hr, sick).expect(409);
+    await post(`/leaves/${own.id}/approve`, {}, admin).expect(400);
+    const file = (await upload(hr).expect(201)).body.data;
+    await post(`/leaves/${own.id}/attachment`, { attachmentKey: file.key, attachmentName: file.name }, hr).expect(200);
+    await post(`/leaves/${own.id}/approve`, {}, admin).expect(200);
+    await apply(hr, { from: day(31), to: day(31) }).expect(400);
+    const other = (await apply(hr, { type: 'unpaid' }).expect(201)).body.data;
+    await post(`/leaves/${other.id}/cancel`, {}, hr).expect(200);
+  });
+
+  it('HR never marks or deletes one, theirs or another HR person\'s', async () => {
+    await ctx.db.query('update leave_settings set hr_can_delete = true');
+    const own = (await apply(hr, sick).expect(201)).body.data;
+    await del(`/leaves/${own.id}`, hr).expect(403);
+    await post(`/leaves/${own.id}/reject`, { note: 'Needed' }, admin).expect(200);
+    expect((await get(`/leaves/${own.id}`, hr)).body.data).toMatchObject({ canMarkAttendance: false, attendanceOpensOn: null });
+    await post(`/leaves/${own.id}/attendance`, { mark: 'onsite' }, hr).expect(403);
+    const second = await hrOther();
+    try {
+      const theirs = (await apply(second).expect(201)).body.data;
+      expect((await get(`/leaves/${theirs.id}`, hr)).body.data.canDecide).toBe(false);
+      await post(`/leaves/${theirs.id}/approve`, {}, hr).expect(403);
+      await post(`/leaves/${own.id}/attendance`, { mark: 'onsite' }, second).expect(403);
+      await del(`/leaves/${theirs.id}`, hr).expect(403);
+    } finally {
+      await restore();
+    }
+    await post(`/leaves/${own.id}/attendance`, { mark: 'unapproved' }, admin).expect(200);
+    await del(`/leaves/${own.id}`, admin).expect(200);
+  });
+
+  it('a request still waiting for HR when its applicant becomes HR is admin\'s', async () => {
+    await ctx.db.query('update leave_settings set admin_approval = true');
+    const made = (await apply(staff).expect(201)).body.data;
+    await hrOther();
+    try {
+      await post(`/leaves/${made.id}/approve`, {}, hr).expect(403);
+      expect((await get(`/leaves/${made.id}`, admin)).body.data.canDecide).toBe(true);
+      await post(`/leaves/${made.id}/approve`, {}, admin).expect(200);
+    } finally {
+      await restore();
+    }
+  });
+
+  it('HR people are on the Staffs tab for HR and admin only', async () => {
+    const ids = async (cookie: string, q = '') => ((await get('/leaves/people' + q, cookie).expect(200)).body.data.items as Array<{ id: string }>).map((p) => p.id);
+    for (const cookie of [admin, hr]) {
+      expect(await ids(cookie)).toContain('h1');
+      expect(await ids(cookie, '?salonId=none')).toContain('h1');
+    }
+    for (const cookie of [cluster, manager]) expect(await ids(cookie)).not.toContain('h1');
+    await get('/leaves/people/h1', cluster).expect(404);
+    await get('/leaves/people/h1', admin).expect(200);
   });
 });
 
@@ -283,14 +362,14 @@ describe('comp off', () => {
 });
 
 describe('Staffs tab', () => {
-  it('lists the people who take off days, with this year\'s totals, for HR and admin only', async () => {
+  it('lists the people who take off days, with this month\'s totals', async () => {
     const a = (await apply(staff, { from: day(2), to: day(3) }).expect(201)).body.data;
     await post(`/leaves/${a.id}/approve`, {}, hr).expect(200);
     await apply(staff, { from: day(6), to: day(6), half: 'first' }).expect(201);
 
     const people = (await get('/leaves/people', hr).expect(200)).body.data;
     const roles = new Set(people.items.map((p: { role: string }) => p.role));
-    expect([...roles].every((r) => ['cluster', 'manager', 'staff'].includes(r as string))).toBe(true);
+    expect([...roles].sort()).toEqual(['cluster', 'hr', 'manager', 'staff']); // everyone but admin
     const nisha = people.items.find((p: { id: string }) => p.id === 'st1');
     expect(nisha).toMatchObject({ name: expect.any(String), salon: { id: 's1' }, active: true });
     // This month: only the days inside it (a casual off day 2 days ahead may fall in next month).
@@ -301,8 +380,8 @@ describe('Staffs tab', () => {
 
     const nameOf = nisha.name as string;
     expect((await get(`/leaves/people?search=${encodeURIComponent(nameOf.slice(0, 4).toLowerCase())}`, admin)).body.data.items.map((p: { id: string }) => p.id)).toContain('st1');
-    expect((await get('/leaves/people?salonId=none', hr)).body.data.items.every((p: { role: string }) => p.role === 'cluster')).toBe(true);
-    for (const cookie of [manager, cluster, staff]) await get('/leaves/people', cookie).expect(403);
+    expect((await get('/leaves/people?salonId=none', hr)).body.data.items.every((p: { role: string }) => ['cluster', 'hr'].includes(p.role))).toBe(true);
+    await get('/leaves/people', staff).expect(403);
   });
 
   it('counts unapproved leave as days off', async () => {
@@ -328,7 +407,47 @@ describe('Staffs tab', () => {
     expect((await get('/leaves/people/st1?month=2020-01', hr)).body.data).toMatchObject({ items: [], total: 0, person: { summary: { total: 0, days: 0 } } });
     await get('/leaves/people/st1?month=2020-13', hr).expect(400);
     await get('/leaves/people/nobody', hr).expect(404);
-    await get('/leaves/people/st1', manager).expect(403);
+    await get('/leaves/people/st1', staff).expect(403);
+  });
+
+  it('a cluster manager sees their managers and staff, a salon manager their staff, view only', async () => {
+    type Person = { id: string; role: string; salon: { id: string } | null };
+    const people = async (cookie: string) => (await get('/leaves/people', cookie).expect(200)).body.data.items as Person[];
+    const mine = await people(manager);
+    expect(mine.map((p) => p.id)).toContain('st1');
+    expect(mine.every((p) => p.role === 'staff' && p.salon?.id === 's1')).toBe(true);
+    const theirs = await people(cluster);
+    expect(theirs.map((p) => p.id)).toEqual(expect.arrayContaining(['m1', 'st1']));
+    expect(theirs.every((p) => ['manager', 'staff'].includes(p.role) && ['s1', 's2', 's3'].includes(p.salon!.id))).toBe(true);
+    expect((await people(otherManager)).map((p) => p.id)).not.toContain('st1');
+    await get('/leaves/people?salonId=s4', manager).expect(403);
+    await get('/leaves/people?salonId=s4', cluster).expect(403);
+
+    const sick = (await apply(staff, { type: 'sick', from: today, to: today }).expect(201)).body.data;
+    for (const cookie of [manager, cluster]) {
+      const records = (await get('/leaves/people/st1', cookie).expect(200)).body.data;
+      expect(records).toMatchObject({ total: 1, person: { summary: { waiting: 1 } } });
+      expect(records.items[0]).toMatchObject({ id: sick.id, canDecide: false, canCancel: false, canMarkAttendance: false });
+      await get(`/leaves/${sick.id}/history`, cookie).expect(200);
+      await post(`/leaves/${sick.id}/approve`, {}, cookie).expect(403);
+      await post(`/leaves/${sick.id}/reject`, { note: 'No' }, cookie).expect(403);
+      await del(`/leaves/${sick.id}`, cookie).expect(403);
+    }
+    // Once HR decides, they see the update.
+    await post(`/leaves/${sick.id}/approve`, {}, hr).expect(200);
+    expect((await get('/leaves/people/st1', manager)).body.data.items[0].status).toBe('approved');
+
+    await get('/leaves/people/m1', manager).expect(404); // not their staff
+    await get('/leaves/people/m4', cluster).expect(404); // another cluster
+    await get('/leaves/people/c1', cluster).expect(404);
+    await get('/leaves/people/st1', otherManager).expect(404);
+  });
+
+  it("a manager sees only their salon's records of someone who moved there", async () => {
+    await apply(staff, { from: today, to: today }).expect(201);
+    await ctx.db.query("update leaves set salon_id = 's4' where person_id = 'st1'");
+    expect((await get('/leaves/people/st1', manager)).body.data).toMatchObject({ total: 0, items: [], person: { summary: { total: 0 } } });
+    expect((await get('/leaves/people/st1', hr)).body.data.total).toBe(1);
   });
 });
 

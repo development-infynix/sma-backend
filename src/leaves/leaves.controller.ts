@@ -37,16 +37,16 @@ export class LeavesController {
     return this.leaves.saveSettings(actor, input);
   }
 
-  /** Staffs tab: everyone who takes off days, with this year's totals; 100 a page. */
+  /** Staffs tab: the people this person sees (L6), with this month's totals; 100 a page. */
   @Get('people')
-  @Roles('admin', 'hr')
-  people(@Query() query: LeavePeopleDto) {
-    return this.leaves.people(query);
+  @Roles('admin', 'hr', 'cluster', 'manager')
+  people(@CurrentActor() actor: Actor, @Query() query: LeavePeopleDto) {
+    return this.leaves.people(actor, query);
   }
 
   /** One person's off days in a month (default this month), newest first; 100 a page. */
   @Get('people/:personId')
-  @Roles('admin', 'hr')
+  @Roles('admin', 'hr', 'cluster', 'manager')
   personLeaves(@CurrentActor() actor: Actor, @Param('personId') personId: string, @Query() query: PersonLeavesDto) {
     return this.leaves.personLeaves(actor, personId, query.page ?? 1, query.month);
   }
@@ -62,7 +62,7 @@ export class LeavesController {
   }
 
   @Post('files')
-  @Roles('cluster', 'manager', 'staff')
+  @Roles('hr', 'cluster', 'manager', 'staff')
   async upload(@CurrentActor() actor: Actor, @Req() request: FastifyRequest) {
     if (!request.isMultipart()) throw noFile();
     try {
@@ -77,7 +77,7 @@ export class LeavesController {
   }
 
   @Post()
-  @Roles('cluster', 'manager', 'staff')
+  @Roles('hr', 'cluster', 'manager', 'staff')
   apply(@CurrentActor() actor: Actor, @Body() input: ApplyLeaveDto) {
     return this.leaves.apply(actor, input);
   }
@@ -105,7 +105,7 @@ export class LeavesController {
   /** Comp off: the applicant picks the past day they worked. */
   @Post(':id/worked-on')
   @HttpCode(HttpStatus.OK)
-  @Roles('cluster', 'manager', 'staff')
+  @Roles('hr', 'cluster', 'manager', 'staff')
   workedOn(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: LeaveWorkedOnDto) {
     return this.leaves.setWorkedOn(actor, id, input.date);
   }
@@ -134,7 +134,7 @@ export class LeavesController {
   /** The applicant adds a report (e.g. a medical certificate) to a waiting application. */
   @Post(':id/attachment')
   @HttpCode(HttpStatus.OK)
-  @Roles('cluster', 'manager', 'staff')
+  @Roles('hr', 'cluster', 'manager', 'staff')
   attach(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: LeaveAttachDto) {
     return this.leaves.attach(actor, id, input);
   }
