@@ -138,7 +138,7 @@ Notes that matter when implementing:
 
 ## 6. Menu / navigation access
 
-Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-42), plus the hard-coded Settings screen for admin, cluster and salon managers. Admin can turn the 10 registered permission menus on or off per role (`role_menus`); Deep clean, Contests and Incentives are not built, so they are greyed out, last before Settings, and cannot be switched yet. Settings is not a permission, and Checklists is locked off for staff. A menu that is off is not shown, its address redirects to the landing page, and its API answers 403.
+Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-42), plus the hard-coded Settings screen for admin, cluster and salon managers. Admin can turn the 10 registered permission menus on or off per role (`role_menus`); Dashboard, Deep clean, Contests and Incentives are not built, so they are greyed out, last before Settings, and cannot be switched yet. Settings is not a permission, and Checklists is locked off for staff. A menu that is off is not shown, its address redirects to the landing page, and its API answers 403.
 
 | Route | Screen | admin | cluster | manager | staff |
 |---|---|---|---|---|---|
@@ -168,8 +168,8 @@ If this menu is off, the first menu the person has (`landingRoute(actor)`, BR-42
 
 | Role | Redirect |
 |---|---|
-| `admin` | `/dashboard` |
-| `cluster` | `/dashboard` |
+| `admin` | `/sales` (until Dashboard is built) |
+| `cluster` | `/sales` (until Dashboard is built) |
 | `manager` | `/today` |
 | `staff` | `/tasks` |
 
