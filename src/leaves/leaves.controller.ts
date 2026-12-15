@@ -48,7 +48,7 @@ export class LeavesController {
   @Get('people/:personId')
   @Roles('admin', 'hr', 'cluster', 'manager')
   personLeaves(@CurrentActor() actor: Actor, @Param('personId') personId: string, @Query() query: PersonLeavesDto) {
-    return this.leaves.personLeaves(actor, personId, query.page ?? 1, query.month);
+    return this.leaves.personLeaves(actor, personId, query.page ?? 1, query.month, query.all === 'true');
   }
 
   @Get(':id')

@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  ValidateIf,
   IsInt,
   IsOptional,
   IsString,
@@ -80,6 +81,15 @@ export class ListLeavesDto {
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM.' })
   month?: string;
 
+  /** Off days touching these dates (both needed): who is away today, or this week. */
+  @ValidateIf((o: ListLeavesDto) => o.to !== undefined || o.from !== undefined)
+  @Matches(DATE, { message: 'from must be a date (YYYY-MM-DD).' })
+  from?: string;
+
+  @ValidateIf((o: ListLeavesDto) => o.to !== undefined || o.from !== undefined)
+  @Matches(DATE, { message: 'to must be a date (YYYY-MM-DD).' })
+  to?: string;
+
   @Type(() => Number)
   @IsOptional()
   @IsInt()
@@ -113,6 +123,11 @@ export class PersonLeavesDto extends LeavePageDto {
   @IsOptional()
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'month must be YYYY-MM.' })
   month?: string;
+
+  /** Every month's off days, newest first (the summary stays this month's). */
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  all?: 'true' | 'false';
 }
 
 /** POST /leaves/:id/worked-on: for comp off, the past day the applicant worked. */
