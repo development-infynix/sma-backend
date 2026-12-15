@@ -16,7 +16,7 @@ permissions), one round trip per statement, no query inside a loop.
 | D1 | One **Calendar** module covers tasks, meetings and announcements: one table, one screen, **one `calendar` menu**. It replaces the placeholder `tasks` and `notices` menus. Staff land on `/calendar`. |
 | D2 | **Followups are held.** They are not in the schema or the API until they are picked up again. |
 | D3 | **Task assignment goes down the chain.** Admin can assign to anyone except another admin, a cluster manager to their salons' managers and staff, a salon manager to their salon's staff, and staff only to themselves. Everyone may also assign a task to themselves. One assignee per task. |
-| D4 | **Who sees a task:** the creator, the assignee, and everyone above the assignee: the manager of the assignee's salon, that salon's cluster manager, and admin. This is the same rule as Reports D11. |
+| D4 | **Who sees a task:** the creator, the assignee and admin only (changed 2026-12-15: salon and cluster managers no longer see the tasks of the people under them). |
 | D5 | **Tasks are fully featured:** review with reject, **hold** until a date, **cancel requests**, **extension requests**, and **Failed** when the deadline passes. Every step goes into the task's **History tab**. |
 | D6 | **Failed** is set by a background job when an open task's deadline passes, and logged. The creator (or admin) recovers it with a new deadline, by reassigning it, by approving a pending extension, or by cancelling it. |
 | D7 | **Cancel:** the assignee *requests* it with a reason, and the creator approves or declines. The creator (or admin) can always cancel directly. A cancelled task can be **deleted or reassigned** by the creator. |

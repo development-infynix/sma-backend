@@ -130,14 +130,19 @@ describe('assigning tasks (D3)', () => {
 });
 
 describe('who sees a task (D4)', () => {
-  it('creator, assignee, and those above the assignee; 404 for everyone else', async () => {
+  it('the creator, the assignee and admin only; 404 for everyone else (managers above included)', async () => {
     const forStaff = await task(anjali, 'st1');
-    for (const cookie of [anjali, nisha, rahul, admin]) await get(`/calendar/${forStaff.id}`, cookie).expect(200);
-    for (const cookie of [fathima, meera]) {
+    for (const cookie of [anjali, nisha, admin]) await get(`/calendar/${forStaff.id}`, cookie).expect(200);
+    for (const cookie of [rahul, fathima, meera]) {
       await get(`/calendar/${forStaff.id}`, cookie).expect(404);
       await get(`/calendar/${forStaff.id}/history`, cookie).expect(404);
       await act(cookie, forStaff, 'start').expect(404);
     }
+
+    // A cluster manager's task for a salon's staff: that salon's manager does not see it.
+    const overManager = await task(rahul, 'st1');
+    await get(`/calendar/${overManager.id}`, anjali).expect(404);
+    await get(`/calendar/${overManager.id}`, nisha).expect(200);
 
     const forManager = await task(rahul, 'm1');
     await get(`/calendar/${forManager.id}`, anjali).expect(200);
@@ -157,7 +162,8 @@ describe('who sees a task (D4)', () => {
       ((await get(`/calendar?from=${day}&to=${day}${query}`, cookie).expect(200)).body.data.items as Event[]).map((e) => e.id);
     expect(await ids(anjali)).toEqual([mine.id]);
     expect(await ids(anjali, '&assigneeId=st2')).toEqual([]);
-    expect((await ids(rahul)).sort()).toEqual([mine.id, other.id].sort());
+    expect(await ids(rahul)).toEqual([]);
+    expect((await ids(admin)).sort()).toEqual([mine.id, other.id].sort());
     expect(await ids(nisha, '&mine=true')).toEqual([mine.id]);
     expect(await ids(rahul, '&mine=true')).toEqual([]);
     expect(await ids(anjali, '&status=failed')).toEqual([]);
@@ -200,7 +206,7 @@ describe('the reviewed workflow', () => {
   it('refuses the wrong person (403), an impossible step (400) and a stale view (409)', async () => {
     const t = await task(anjali, 'st1');
     await act(anjali, t, 'start').expect(403);
-    await act(rahul, t, 'cancel').expect(403);
+    await act(rahul, t, 'cancel').expect(404);
     expect((await act(nisha, t, 'submit').expect(400)).body.error.code).toBe('INVALID_TRANSITION');
     await act(nisha, t, 'start', { note: 'extra' }).expect(400);
     await step(nisha, t, 'start');
