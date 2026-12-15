@@ -225,13 +225,15 @@ export class EventActionDto {
   assigneeId?: string;
 }
 
-/** GET /calendar: events in an India date range, at most 62 days. */
+/** GET /calendar: events in an India date range, at most 62 days; with neither date, every event, latest change first. */
 export class ListEventsDto {
+  @IsOptional()
   @Matches(DATE, { message: 'from must be a date (YYYY-MM-DD).' })
-  from!: string;
+  from?: string;
 
+  @IsOptional()
   @Matches(DATE, { message: 'to must be a date (YYYY-MM-DD).' })
-  to!: string;
+  to?: string;
 
   @IsOptional()
   @IsIn(EVENT_TYPES, { message: 'type must be task, meeting or announcement.' })

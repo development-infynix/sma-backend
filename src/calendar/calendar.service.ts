@@ -246,21 +246,27 @@ export class CalendarService {
     @InjectDisk(FILES_DISK) private readonly files: StorageDisk,
   ) {}
 
-  /** Events in an India date range: a task on its deadline day, others on every day they span. */
+  /**
+   * Events in an India date range: a task on its deadline day, others on every day they span.
+   * With neither date: every event the caller can see, latest change first (the Updates list).
+   */
   async list(
     actor: Actor,
-    query: { from: string; to: string; type?: EventType; status?: string; assigneeId?: string; mine?: boolean },
+    query: { from?: string; to?: string; type?: EventType; status?: string; assigneeId?: string; mine?: boolean },
   ): Promise<{ items: CalendarEvent[]; truncated: boolean }> {
-    if (!isDate(query.from) || !isDate(query.to)) throw invalid('Use real dates (YYYY-MM-DD).');
-    const days = daysBetween(query.from, query.to) + 1;
-    if (days < 1) throw invalid('to must be on or after from.');
-    if (days > MAX_RANGE_DAYS) throw invalid(`A range can cover at most ${MAX_RANGE_DAYS} days.`);
+    const ranged = query.from !== undefined || query.to !== undefined;
+    if (ranged) {
+      if (!query.from || !query.to || !isDate(query.from) || !isDate(query.to)) throw invalid('Use real dates (YYYY-MM-DD).');
+      const days = daysBetween(query.from, query.to) + 1;
+      if (days < 1) throw invalid('to must be on or after from.');
+      if (days > MAX_RANGE_DAYS) throw invalid(`A range can cover at most ${MAX_RANGE_DAYS} days.`);
+    }
     const result = await this.pool.query<Row>(
       `select ${COLUMNS}
        from calendar_events e
        ${JOINS}
        where ${VISIBLE}
-         and (case when e.type = 'task'
+         and ($4::date is null or case when e.type = 'task'
                 then e.ends_at >= ($4::date::timestamp at time zone 'Asia/Kolkata')
                  and e.ends_at < (($5::date + 1)::timestamp at time zone 'Asia/Kolkata')
                 else e.starts_at < (($5::date + 1)::timestamp at time zone 'Asia/Kolkata')
@@ -270,9 +276,9 @@ export class CalendarService {
          and ($7::text is null or ${EFFECTIVE_STATUS} = $7)
          and ($8::text is null or e.assignee_id = $8)
          and (not $9::boolean or e.created_by = $1 or e.assignee_id = $1)
-       order by e.ends_at, e.id
+       order by case when $4::date is null then e.updated_at end desc, e.ends_at, e.id
        limit ${LIST_CAP + 1}`,
-      [actor.id, actor.role, actor.salonIds, query.from, query.to, query.type ?? null,
+      [actor.id, actor.role, actor.salonIds, query.from ?? null, query.to ?? null, query.type ?? null,
         query.status ?? null, query.assigneeId ?? null, query.mine ?? false],
     );
     const rows = result.rows.slice(0, LIST_CAP);
