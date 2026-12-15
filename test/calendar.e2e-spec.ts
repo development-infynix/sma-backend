@@ -706,7 +706,7 @@ describe('notices (announcements without dates)', () => {
   });
 });
 
-type Grouped = Event & { group: { id: string; total: number; done: number; tasks: Array<{ id: string; assignee: { id: string } | null; status: string }> } | null };
+type Grouped = Event & { group: { id: string; total: number; done: number; tasks: Array<{ id: string; assignee: { id: string } | null; status: string; deadline: string }> } | null };
 
 describe('tasks for several people (a group, one task each)', () => {
   const group = (cookie: string, assigneeIds: string[], extra: object = {}) =>
@@ -770,6 +770,10 @@ describe('give more time (the creator, one task only)', () => {
     const untouched = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
     expect(new Date(untouched.endsAt).getTime()).toBe(new Date(made.endsAt).getTime());
     expect((await history(rahul, made.id))[0]).toMatchObject({ action: 'extend', note: 'Stock arrives tomorrow' });
+    // The group lists each person's own deadline.
+    const deadlines = new Map((given as Grouped).group!.tasks.map((t) => [t.id, new Date(t.deadline).getTime()]));
+    expect(deadlines.get(made.id)).toBe(new Date(later).getTime());
+    expect(deadlines.get(other.id)).toBe(new Date(made.endsAt).getTime());
 
     // Not earlier than the current deadline; not by the assignee.
     await act(rahul, given, 'extend', { deadline: inHours(3) }).expect(400);
