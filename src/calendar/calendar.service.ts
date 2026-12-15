@@ -156,9 +156,8 @@ const JOINS = `left join users cu on cu.id = e.created_by
        left join salons s on s.id = e.salon_id`;
 
 /**
- * Who sees an event. $1 caller id, $2 role, $3 salons. Needs JOINS (au).
- * - A task (D4, down the chain): admin; the creator; the assignee; a cluster manager the tasks of
- *   their salons' managers and staff; a salon manager their salon's staff.
+ * Who sees an event. $1 caller id, $2 role, $3 salons.
+ * - A task (D4): admin, the creator and the assignee only.
  * - A meeting (D9): its members (the creator is one) and admin.
  * - An announcement (D10): admin, the poster, and everyone in its salons (all salons, or the chosen
  *   ones: staff by their salon, managers and cluster managers by the salons they run).
@@ -166,9 +165,7 @@ const JOINS = `left join users cu on cu.id = e.created_by
 const VISIBLE = `((e.type = 'task' and (
           $2::text = 'admin'
           or e.created_by = $1::text
-          or e.assignee_id = $1::text
-          or ($2 = 'cluster' and e.salon_id = any($3::text[]) and au.role in ('manager', 'staff'))
-          or ($2 = 'manager' and e.salon_id = any($3::text[]) and au.role = 'staff')))
+          or e.assignee_id = $1::text))
        or (e.type = 'meeting' and ($2 = 'admin'
           or exists (select 1 from calendar_meeting_members mm where mm.event_id = e.id and mm.user_id = $1::text)))
        or (e.type = 'announcement' and ($2 = 'admin' or e.created_by = $1::text
