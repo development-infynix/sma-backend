@@ -61,7 +61,7 @@ export type CalendarEvent = {
   location: string | null;
   members: Person[] | null;
   /** A task made for several people: every task of the group (for its creator and admin; null otherwise). */
-  group: { id: string; total: number; done: number; tasks: Array<{ id: string; assignee: { id: string; name: string } | null; status: string }> } | null;
+  group: { id: string; total: number; done: number; tasks: Array<{ id: string; assignee: { id: string; name: string } | null; status: string; deadline: string }> } | null;
   audience: { all: boolean; salons: Array<{ id: string; name: string }> } | null;
   image: { url: string; name: string; contentType: string } | null;
   createdAt: string;
@@ -98,7 +98,7 @@ type Row = {
   salonName: string | null;
   priority: string | null;
   groupId: string | null;
-  groupTasks: Array<{ id: string; assigneeId: string | null; assigneeName: string | null; status: string }> | null;
+  groupTasks: Array<{ id: string; assigneeId: string | null; assigneeName: string | null; status: string; endsAt: string }> | null;
   rejectCount: number;
   previousStatus: TaskStatus | null;
   holdReason: string | null;
@@ -132,7 +132,7 @@ const COLUMNS = `e.id, e.type, e.title, e.description, ${EFFECTIVE_STATUS} as st
        e.priority, e.group_id as "groupId",
        case when e.group_id is not null then
          (select json_agg(json_build_object('id', g.id, 'assigneeId', g.assignee_id, 'assigneeName', gu.name,
-                  'status', ${GROUP_STATUS}) order by gu.name, g.id)
+                  'status', ${GROUP_STATUS}, 'endsAt', g.ends_at) order by gu.name, g.id)
           from calendar_events g left join users gu on gu.id = g.assignee_id where g.group_id = e.group_id)
        end as "groupTasks",
        e.reject_count as "rejectCount", e.previous_status as "previousStatus",
@@ -1223,6 +1223,8 @@ function toEvent(row: Row, actor: Actor): CalendarEvent {
             id: task.id,
             assignee: task.assigneeId ? { id: task.assigneeId, name: task.assigneeName ?? 'Someone' } : null,
             status: task.status,
+            // Each person's own deadline: Give more time moves one task only.
+            deadline: new Date(task.endsAt).toISOString(),
           })),
         }
       : null,
