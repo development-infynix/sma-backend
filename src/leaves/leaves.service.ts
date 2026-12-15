@@ -215,6 +215,7 @@ export class LeavesService {
                 or ($6 = 'true' and ((v.person->>'id') = $2 or (v."appliedBy"->>'id') = $2))
                 or ($6 = 'false' and (v.person->>'id') <> $2))
            and ($8::text is null or (v."from" <= $8 || '-31' and v."to" >= $8 || '-01'))
+           and ($9::text is null or (v."from" <= $10 and v."to" >= $9))
        )
        select
          (select json_agg(c order by
@@ -225,7 +226,8 @@ export class LeavesService {
                          case when $4 <> 'pending' then "createdAt" end desc, id
                 limit ${PAGE_SIZE} offset $7) c) as items,
          (select count(*)::int from chosen) as total`,
-      [actor.role, actor.id, actor.salonIds, status, query.salonId ?? null, query.mine ?? null, (page - 1) * PAGE_SIZE, query.month ?? null],
+      [actor.role, actor.id, actor.salonIds, status, query.salonId ?? null, query.mine ?? null, (page - 1) * PAGE_SIZE, query.month ?? null,
+        query.from ?? null, query.to ?? null],
     );
     const row = result.rows[0]!;
     const rules = await this.rules();
@@ -276,7 +278,7 @@ export class LeavesService {
   }
 
   /** One person's off days touching `month` (default this month), for whoever sees that person on the Staffs tab, newest first, with the month's totals. 100 a page. */
-  async personLeaves(actor: Actor, personId: string, page: number, month = todayInKolkata().slice(0, 7)) {
+  async personLeaves(actor: Actor, personId: string, page: number, month = todayInKolkata().slice(0, 7), all = false) {
     const person = await this.pool.query<Omit<LeavePerson, 'salon'> & { salon: Named | null }>(
       `select p.id, p.name, p.role, p.active,
               (select json_build_object('id', s.id, 'name', s.name) from salons s
@@ -293,14 +295,16 @@ export class LeavesService {
     // HR and admin see every record; managers only those of their salons (L6).
     const rows = await this.pool.query<Row & { total: number }>(
       `select r.*, count(*) over ()::int as total
-       from (${SELECT} where l.person_id = $1 and l.from_date <= ($3 || '-01')::date + interval '1 month - 1 day' and l.to_date >= ($3 || '-01')::date
+       from (${SELECT} where l.person_id = $1
+             and ($5 or (l.from_date <= ($3 || '-01')::date + interval '1 month - 1 day' and l.to_date >= ($3 || '-01')::date))
              and ($4::text[] is null or l.salon_id = any($4::text[]))) r
        order by r."from" desc, r."createdAt" desc, r.id
        limit ${PEOPLE_PAGE_SIZE} offset $2`,
-      [personId, (page - 1) * PEOPLE_PAGE_SIZE, month, this.salonScope(actor)],
+      [personId, (page - 1) * PEOPLE_PAGE_SIZE, month, this.salonScope(actor), all],
     );
     const rules = await this.rules();
-    const total = rows.rows[0]?.total ?? (page === 1 ? 0 : person.rows[0]!.summary.total);
+    // Past the last page there are no rows: the month's count stands in (for all months, 0 is only right on page 1).
+    const total = rows.rows[0]?.total ?? (page === 1 || all ? 0 : person.rows[0]!.summary.total);
     return {
       person: person.rows[0]!,
       items: rows.rows.map((row) => this.toLeave(actor, row, rules)),

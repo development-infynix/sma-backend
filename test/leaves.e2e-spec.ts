@@ -406,6 +406,19 @@ describe('Staffs tab', () => {
     expect((await get(`/leaves/people/st1?month=${otherDay.slice(0, 7)}`, hr)).body.data.items.map((i: { id: string }) => i.id)).toEqual([later.id]);
     expect((await get('/leaves/people/st1?month=2020-01', hr)).body.data).toMatchObject({ items: [], total: 0, person: { summary: { total: 0, days: 0 } } });
     await get('/leaves/people/st1?month=2020-13', hr).expect(400);
+    // Every month at once (the user drawer's Off days tab), newest first.
+    const every = (await get('/leaves/people/st1?all=true', hr).expect(200)).body.data;
+    expect(every.items.map((i: { id: string }) => i.id)).toEqual(later.from > first.from ? [later.id, first.id] : [first.id, later.id]);
+    expect(every.total).toBe(2);
+    await get('/leaves/people/st1?all=maybe', hr).expect(400);
+
+    // Off days touching a range of dates (who is away today, or this week).
+    const touching = async (from: string, to: string) =>
+      ((await get(`/leaves?from=${from}&to=${to}`, hr).expect(200)).body.data.items as Array<{ id: string }>).map((i) => i.id);
+    expect(await touching(day(2), day(2))).toContain(first.id);
+    expect(await touching(day(2), day(2))).not.toContain(later.id);
+    expect(await touching(day(0), day(1))).not.toContain(first.id);
+    await get(`/leaves?from=${day(2)}`, hr).expect(400);
     await get('/leaves/people/nobody', hr).expect(404);
     await get('/leaves/people/st1', staff).expect(403);
   });
