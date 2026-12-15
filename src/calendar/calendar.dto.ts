@@ -42,9 +42,17 @@ export class CreateEventDto {
   description?: string;
 
   // Task
-  @ValidateIf((o: CreateEventDto) => o.type === 'task')
+  @ValidateIf((o: CreateEventDto) => o.type === 'task' && o.assigneeIds === undefined)
   @Matches(ID, { message: 'assigneeId must be a user id.' })
   assigneeId?: string;
+
+  /** Several people: one task each, made together as a group. Instead of assigneeId. */
+  @ValidateIf((o: CreateEventDto) => o.type === 'task' && o.assigneeIds !== undefined)
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Choose at least one person.' })
+  @ArrayMaxSize(50, { message: 'At most 50 people.' })
+  @Matches(ID, { each: true, message: 'assigneeIds must be user ids.' })
+  assigneeIds?: string[];
 
   @ValidateIf((o: CreateEventDto) => o.type === 'task')
   @Matches(MOMENT, { message: MOMENT_MESSAGE })

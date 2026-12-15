@@ -117,6 +117,16 @@ describe('assigning tasks (D3)', () => {
     expect((await ids(rahul, '?limit=1&selected=st2'))).toEqual(['st2']);
     expect(await ids(rahul, '?q=%25')).toEqual([]);
   });
+
+  it('the people picker searches by name, email and salon', async () => {
+    const ids = async (q: string) =>
+      ((await get(`/calendar/people?limit=50&q=${encodeURIComponent(q)}`, rahul).expect(200)).body.data as Array<{ id: string }>)
+        .map((p) => p.id).sort((a, b) => a.localeCompare(b));
+    expect(await ids('anjali@example')).toEqual(['m1']);
+    // Edappally (s1): its manager and its staff; the cluster manager who runs it.
+    expect(await ids('edappally')).toEqual(expect.arrayContaining(['m1', 'st1', 'c1']));
+    expect(await ids('edappally')).not.toContain('m2');
+  });
 });
 
 describe('who sees a task (D4)', () => {
@@ -687,5 +697,58 @@ describe('notices (announcements without dates)', () => {
     const a = (await announce(anjali, { audienceSalonIds: ['s1'] }).expect(201)).body.data as Event & { kind: string };
     expect(a).toMatchObject({ kind: 'event', status: 'scheduled', phase: 'live' });
     await announce(anjali, { audienceSalonIds: ['s1'], kind: 'event', startDate: undefined }).expect(400);
+  });
+});
+
+type Grouped = Event & { group: { id: string; total: number; done: number; tasks: Array<{ id: string; assignee: { id: string } | null; status: string }> } | null };
+
+describe('tasks for several people (a group, one task each)', () => {
+  const group = (cookie: string, assigneeIds: string[], extra: object = {}) =>
+    send('post', '/calendar', cookie, { type: 'task', title: 'Send the stock count', assigneeIds, deadline: inHours(48), ...extra });
+
+  it('makes one task per person, each with its own workflow, and counts the group progress', async () => {
+    const made = (await group(rahul, ['m1', 'm2', 'm1']).expect(201)).body.data as Grouped;
+    expect(made.group).toMatchObject({ total: 2, done: 0 });
+    expect(made.group!.tasks.map((t) => t.assignee?.id).sort((a, b) => String(a).localeCompare(String(b)))).toEqual(['m1', 'm2']);
+
+    // Anjali (m1) sees and works only her own task; no group details for an assignee.
+    const mine = (await get('/calendar', anjali).expect(200)).body.data.items as Grouped[];
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.group).toBeNull();
+    const started = await step(anjali, mine[0]!, 'start');
+    await step(anjali, started, 'submit');
+    const review = (await get(`/calendar/${mine[0]!.id}`, rahul).expect(200)).body.data as Grouped;
+    const done = await step(rahul, review, 'approve');
+    expect((done as Grouped).group).toMatchObject({ total: 2, done: 1 });
+  });
+
+  it('refuses the whole group when one person is out of scope, and both assignee fields at once', async () => {
+    await group(rahul, ['m1', 'm4']).expect(403);
+    expect((await ctx.db.query('select count(*)::int as n from calendar_events')).rows[0].n).toBe(0);
+    await send('post', '/calendar', rahul, { type: 'task', title: 'x', assigneeId: 'm1', assigneeIds: ['m2'], deadline: inHours(48) }).expect(400);
+    await group(rahul, []).expect(400);
+  });
+
+  it('an edit reaches every task of the group that can still be edited', async () => {
+    const made = (await group(rahul, ['m1', 'm2']).expect(201)).body.data as Grouped;
+    const other = made.group!.tasks.find((t) => t.id !== made.id)!;
+    // The other person submits for review: under review it keeps its title.
+    const theirs = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
+    const cookie = theirs.assignee?.id === 'm1' ? anjali : fathima;
+    await step(cookie, await step(cookie, theirs, 'start'), 'submit');
+    await send('patch', `/calendar/${made.id}`, rahul, { title: 'Send the stock count by 6 pm' }).expect(200);
+    expect(((await get(`/calendar/${made.id}`, rahul).expect(200)).body.data as Event).title).toBe('Send the stock count by 6 pm');
+    expect(((await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event).title).toBe('Send the stock count');
+
+    // Back to in progress (rejected), the next edit reaches it too.
+    const onReview = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
+    await step(rahul, onReview, 'reject', { note: 'Add the colour stock' });
+    await send('patch', `/calendar/${made.id}`, rahul, { title: 'Send the full stock count' }).expect(200);
+    expect(((await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event).title).toBe('Send the full stock count');
+  });
+
+  it('a single assignee is still a plain task', async () => {
+    expect(((await group(rahul, ['m1']).expect(201)).body.data as Grouped).group).toBeNull();
+    expect(((await assign(rahul, 'm1').expect(201)).body.data as Grouped).group).toBeNull();
   });
 });

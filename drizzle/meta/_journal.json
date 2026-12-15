@@ -288,6 +288,13 @@
       "when": 1797059221469,
       "tag": "0040_remove_approvals_staff_menus",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797318715856,
+      "tag": "0041_calendar_task_groups",
+      "breakpoints": true
     }
   ]
 }
