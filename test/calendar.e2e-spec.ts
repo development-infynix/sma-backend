@@ -173,7 +173,7 @@ describe('who sees a task (D4)', () => {
 describe('the reviewed workflow', () => {
   it('start, submit, reject (note required), resubmit, approve; each step logged', async () => {
     let t = await task(anjali, 'st1');
-    expect(actions(t)).toEqual(['cancel', 'hold', 'reassign']);
+    expect(actions(t)).toEqual(['cancel', 'extend', 'hold', 'reassign']);
     expect(t.permissions).toMatchObject({ canEdit: true, canDelete: false });
     const seen = (await get(`/calendar/${t.id}`, nisha).expect(200)).body.data as Event;
     expect(actions(seen)).toEqual(['hold', 'request_cancel', 'request_extension', 'start']);
@@ -228,9 +228,9 @@ describe('the reviewed workflow', () => {
 describe('a self-assigned task', () => {
   it('skips review, cancel requests and extension requests', async () => {
     let t = await task(nisha, 'st1');
-    expect(actions(t)).toEqual(['cancel', 'hold', 'reassign', 'start']);
+    expect(actions(t)).toEqual(['cancel', 'extend', 'hold', 'reassign', 'start']);
     t = await step(nisha, t, 'start');
-    expect(actions(t)).toEqual(['cancel', 'complete', 'hold', 'reassign']);
+    expect(actions(t)).toEqual(['cancel', 'complete', 'extend', 'hold', 'reassign']);
     expect((await act(nisha, t, 'submit').expect(400)).body.error.code).toBe('INVALID_TRANSITION');
     t = await step(nisha, t, 'complete');
     expect(t.status).toBe('completed');
@@ -247,7 +247,7 @@ describe('hold (D8)', () => {
     t = await step(nisha, t, 'hold', { holdUntil: inHours(5), holdReason: 'Stock late' });
     expect(t.hold).toMatchObject({ reason: 'Stock late' });
     expect(actions(t)).toEqual(['request_cancel']);
-    expect(actions((await get(`/calendar/${t.id}`, anjali).expect(200)).body.data as Event)).toEqual(['cancel', 'reassign', 'resume']);
+    expect(actions((await get(`/calendar/${t.id}`, anjali).expect(200)).body.data as Event)).toEqual(['cancel', 'extend', 'reassign', 'resume']);
     await act(nisha, t, 'resume').expect(403);
     t = await step(anjali, t, 'resume');
     expect(t).toMatchObject({ status: 'in_progress', hold: null });
@@ -273,7 +273,7 @@ describe('failed (D6)', () => {
     await overdue(t.id);
     const failed = (await get(`/calendar/${t.id}`, anjali).expect(200)).body.data as Event;
     expect(failed.status).toBe('failed');
-    expect(actions(failed)).toEqual(['cancel', 'reassign']);
+    expect(actions(failed)).toEqual(['cancel', 'extend', 'reassign']);
     await send('patch', `/calendar/${t.id}`, anjali, { deadline: inHours(-2) }).expect(400);
     const revived = (await send('patch', `/calendar/${t.id}`, anjali, { deadline: inHours(24) }).expect(200)).body.data as Event;
     expect(revived.status).toBe('assigned');
@@ -750,5 +750,31 @@ describe('tasks for several people (a group, one task each)', () => {
   it('a single assignee is still a plain task', async () => {
     expect(((await group(rahul, ['m1']).expect(201)).body.data as Grouped).group).toBeNull();
     expect(((await assign(rahul, 'm1').expect(201)).body.data as Grouped).group).toBeNull();
+  });
+});
+
+describe('give more time (the creator, one task only)', () => {
+  it('moves only this task of a group, revives a failed one, and is the creator\'s alone', async () => {
+    const made = (await send('post', '/calendar', rahul, { type: 'task', title: 'Send the stock count', assigneeIds: ['m1', 'm2'], deadline: inHours(2) })
+      .expect(201)).body.data as Grouped;
+    const other = made.group!.tasks.find((t) => t.id !== made.id)!;
+    const later = inHours(30);
+    const given = await step(rahul, made, 'extend', { deadline: later, note: 'Stock arrives tomorrow' });
+    expect(new Date(given.endsAt).getTime()).toBe(new Date(later).getTime());
+    const untouched = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
+    expect(new Date(untouched.endsAt).getTime()).toBe(new Date(made.endsAt).getTime());
+    expect((await history(rahul, made.id))[0]).toMatchObject({ action: 'extend', note: 'Stock arrives tomorrow' });
+
+    // Not earlier than the current deadline; not by the assignee.
+    await act(rahul, given, 'extend', { deadline: inHours(3) }).expect(400);
+    const theirs = (await get(`/calendar/${made.id}`, made.assignee?.id === 'm1' ? anjali : fathima).expect(200)).body.data as Event;
+    expect(actions(theirs)).not.toContain('extend');
+    await act(made.assignee?.id === 'm1' ? anjali : fathima, theirs, 'extend', { deadline: inHours(40) }).expect(403);
+
+    // A failed task comes back as assigned.
+    await overdue(other.id);
+    const failed = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
+    expect(failed.status).toBe('failed');
+    expect((await step(rahul, failed, 'extend', { deadline: inHours(24) })).status).toBe('assigned');
   });
 });

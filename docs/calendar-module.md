@@ -85,6 +85,7 @@ Actors: **A** is the assignee, **C** the creator, **S** admin, and **sys** the b
 | `approve_extension` | any open status, with a request pending | `failed` → `assigned`, otherwise unchanged | C, S | the deadline becomes the requested date, or another date after the current deadline and after now (D16) |
 | `decline_extension` | any open status, with a request pending | (unchanged) | C, S | optional `note` |
 | `withdraw_extension` | any open status, with a request pending | (unchanged) | A | – |
+| `extend` (Give more time) | `assigned`, `in_progress`, `on_hold`, `failed` | `failed` → `assigned`, otherwise unchanged | C, S | `deadline` required, after the current deadline and after now; optional `note`. Only this task, also in a group (Edit changes the whole group). Closes a pending extension request. |
 | `reassign` | `assigned`, `in_progress`, `on_hold`, `failed`, `cancelled` | `assigned` | C, S | `assigneeId` in scope (D3); a new deadline if the old one has passed. Resets the reject count and clears hold, cancel and extension fields. |
 | `fail` | `assigned`, `in_progress` | `failed` | sys | deadline < now |
 
