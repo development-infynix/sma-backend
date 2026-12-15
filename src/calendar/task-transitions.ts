@@ -44,6 +44,7 @@ export const TASK_ACTIONS = [
   'approve_extension',
   'decline_extension',
   'withdraw_extension',
+  'extend',
   'reassign',
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
@@ -122,6 +123,8 @@ export const TASK_RULES: readonly TaskRule[] = [
   },
   { action: 'decline_extension', label: 'Decline extension', from: OPEN_STATUSES, to: 'same', who: ['C', 'S'], mode: 'reviewed', fields: { note: 'optional' }, extension: true },
   { action: 'withdraw_extension', label: 'Withdraw extension request', from: OPEN_STATUSES, to: 'same', who: ['A'], mode: 'reviewed', extension: true },
+  // The creator (or admin) gives this one task a later deadline, with no request needed; a failed task is revived.
+  { action: 'extend', label: 'Give more time', from: ['assigned', 'in_progress', 'on_hold', 'failed'], to: 'same', who: ['C', 'S'], mode: 'both', fields: { deadline: 'required', note: 'optional' } },
   {
     action: 'reassign',
     label: 'Reassign',
@@ -134,7 +137,7 @@ export const TASK_RULES: readonly TaskRule[] = [
 ];
 
 /** The actions that close a pending extension request, with a log entry (D15). */
-export const CLOSES_EXTENSION: ReadonlySet<TaskAction> = new Set(['approve', 'complete', 'approve_cancel', 'cancel']);
+export const CLOSES_EXTENSION: ReadonlySet<TaskAction> = new Set(['approve', 'complete', 'approve_cancel', 'cancel', 'extend']);
 
 export type TaskState = {
   status: TaskStatus;

@@ -678,6 +678,18 @@ export class CalendarService {
           });
           break;
         }
+        case 'extend': {
+          // Only this task: a group's other tasks keep their deadlines (Edit changes the whole group).
+          const deadline = new Date(moment(value('deadline')!));
+          if (deadline <= row.endsAt || deadline <= dbNow) {
+            throw invalid('Pick a new deadline after the current one and in the future.');
+          }
+          set.ends_at = deadline.toISOString();
+          const to = row.status === 'failed' ? 'assigned' : row.status;
+          if (to !== row.status) set.status = to;
+          logs.push({ action: rule.action, from: row.status, to, note: value('note'), meta: { from: row.endsAt.toISOString(), to: deadline.toISOString() } });
+          break;
+        }
         case 'decline_extension':
         case 'withdraw_extension':
           Object.assign(set, { extension_until: null, extension_reason: null });
