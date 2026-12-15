@@ -60,6 +60,8 @@ export type CalendarEvent = {
   kind: AnnouncementKind | null;
   location: string | null;
   members: Person[] | null;
+  /** A task made for several people: every task of the group (for its creator and admin; null otherwise). */
+  group: { id: string; total: number; done: number; tasks: Array<{ id: string; assignee: { id: string; name: string } | null; status: string }> } | null;
   audience: { all: boolean; salons: Array<{ id: string; name: string }> } | null;
   image: { url: string; name: string; contentType: string } | null;
   createdAt: string;
@@ -95,6 +97,8 @@ type Row = {
   salonId: string | null;
   salonName: string | null;
   priority: string | null;
+  groupId: string | null;
+  groupTasks: Array<{ id: string; assigneeId: string | null; assigneeName: string | null; status: string }> | null;
   rejectCount: number;
   previousStatus: TaskStatus | null;
   holdReason: string | null;
@@ -116,13 +120,22 @@ type Row = {
   updatedAt: Date;
 };
 
+/** EFFECTIVE_STATUS for `g`, another task of the same group. */
+const GROUP_STATUS = EFFECTIVE_STATUS.replace(/\be\./g, 'g.');
+
 /** One column list for every read and write; `e` is the event (a table or a CTE's rows). */
 const COLUMNS = `e.id, e.type, e.title, e.description, ${EFFECTIVE_STATUS} as status, e.status as "storedStatus",
        e.starts_at as "startsAt", e.ends_at as "endsAt",
        e.created_by as "createdBy", cu.name as "createdByName", cu.role as "createdByRole",
        e.assignee_id as "assigneeId", au.name as "assigneeName", au.role as "assigneeRole",
        e.salon_id as "salonId", s.name as "salonName",
-       e.priority, e.reject_count as "rejectCount", e.previous_status as "previousStatus",
+       e.priority, e.group_id as "groupId",
+       case when e.group_id is not null then
+         (select json_agg(json_build_object('id', g.id, 'assigneeId', g.assignee_id, 'assigneeName', gu.name,
+                  'status', ${GROUP_STATUS}) order by gu.name, g.id)
+          from calendar_events g left join users gu on gu.id = g.assignee_id where g.group_id = e.group_id)
+       end as "groupTasks",
+       e.reject_count as "rejectCount", e.previous_status as "previousStatus",
        e.hold_reason as "holdReason", e.hold_until as "holdUntil",
        e.cancel_reason as "cancelReason", e.remarks,
        e.extension_until as "extensionUntil", e.extension_reason as "extensionReason",
@@ -203,7 +216,7 @@ type LogEntry = { action: string; from: string | null; to: string | null; note: 
 
 /** The fields each type takes on create and edit (§2.8); another type's fields are a 400. */
 const CREATE_FIELDS: Record<EventType, readonly string[]> = {
-  task: ['type', 'title', 'description', 'assigneeId', 'deadline', 'priority'],
+  task: ['type', 'title', 'description', 'assigneeId', 'assigneeIds', 'deadline', 'priority'],
   meeting: ['type', 'title', 'description', 'startsAt', 'durationMinutes', 'location', 'memberIds'],
   announcement: ['type', 'kind', 'title', 'description', 'startDate', 'endDate', 'audienceAll', 'audienceSalonIds', 'imageKey'],
 };
@@ -218,6 +231,7 @@ export type CreateInput = {
   title: string;
   description?: string;
   assigneeId?: string;
+  assigneeIds?: string[];
   deadline?: string;
   priority?: string;
   startsAt?: string;
@@ -231,7 +245,7 @@ export type CreateInput = {
   imageKey?: string;
   kind?: AnnouncementKind;
 };
-export type EditInput = Partial<Omit<CreateInput, 'type' | 'description' | 'kind'>> & { description?: string | null; removeImage?: boolean };
+export type EditInput = Partial<Omit<CreateInput, 'type' | 'description' | 'kind' | 'assigneeIds'>> & { description?: string | null; removeImage?: boolean };
 
 /** A step's work: the saved row, and stored files to delete once it commits. */
 type Work = (client: PoolClient, row: Row, who: Set<Who>, dbNow: Date, later: string[]) => Promise<Row>;
@@ -335,7 +349,7 @@ export class CalendarService {
 
   /**
    * The assignee picker (D3) or the meeting member picker (§2.5): people the caller may pick, searched
-   * on the server; `selected` first.
+   * on the server by name, email or salon (their own salon, or for a cluster manager any salon they run); `selected` first.
    */
   async people(actor: Actor, query: { purpose?: 'task' | 'meeting'; q?: string; limit?: number; selected?: string }) {
     const meeting = query.purpose === 'meeting';
@@ -343,14 +357,18 @@ export class CalendarService {
     const scope = meeting ? INVITABLE : ASSIGNABLE;
     const limit = query.limit ?? 20;
     const search = query.q?.trim() ? `%${query.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
-    const result = await this.pool.query<{ id: string; name: string; role: string; salonName: string | null }>(
-      `select id, name, role, "salonName" from (
-         (select u.id, u.name, u.role, (select name from salons where id = ${TASK_SALON}) as "salonName", 0 as rank
+    const result = await this.pool.query<{ id: string; name: string; role: string; email: string | null; salonName: string | null }>(
+      `select id, name, role, email, "salonName" from (
+         (select u.id, u.name, u.role, u.email, (select name from salons where id = ${TASK_SALON}) as "salonName", 0 as rank
           from users u where ${scope} and u.id = $6)
          union all
-         (select u.id, u.name, u.role, (select name from salons where id = ${TASK_SALON}) as "salonName", 1 as rank
+         (select u.id, u.name, u.role, u.email, (select name from salons where id = ${TASK_SALON}) as "salonName", 1 as rank
           from users u
-          where ${scope} and ($4::text is null or u.name ilike $4) and u.id is distinct from $6
+          where ${scope}
+            and ($4::text is null or u.name ilike $4 or u.email ilike $4
+                 or (select name from salons where id = ${TASK_SALON}) ilike $4
+                 or exists (select 1 from salons cs where cs.cluster_id = u.id and cs.archived = false and cs.name ilike $4))
+            and u.id is distinct from $6
           order by u.name limit $5)
        ) picked
        order by rank, name
@@ -365,26 +383,54 @@ export class CalendarService {
     onlyFields(input, CREATE_FIELDS[input.type]);
     if (input.type === 'meeting') return this.createMeeting(actor, input);
     if (input.type === 'announcement') return this.createAnnouncement(actor, input);
-    return this.createTask(actor, input as CreateInput & { assigneeId: string; deadline: string });
+    if (input.assigneeId !== undefined && input.assigneeIds !== undefined) {
+      throw invalid('Choose assigneeId or assigneeIds, not both.');
+    }
+    const ids = input.assigneeIds ? [...new Set(input.assigneeIds)] : [input.assigneeId!];
+    const task = input as CreateInput & { deadline: string };
+    if (ids.length === 1) return this.present(await this.insertTask(this.pool, actor, { ...task, assigneeId: ids[0]! }, null), actor);
+    return this.createTaskGroup(actor, task, ids);
+  }
+
+  /** One task for each person, made together under one group id; all or none. */
+  private async createTaskGroup(actor: Actor, input: CreateInput & { deadline: string }, ids: string[]): Promise<CalendarEvent> {
+    const groupId = randomUUID();
+    const client = await this.pool.connect();
+    let first: string;
+    try {
+      await client.query('begin');
+      const rows: Row[] = [];
+      for (const assigneeId of ids) rows.push(await this.insertTask(client, actor, { ...input, assigneeId }, groupId));
+      first = rows[0]!.id;
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return this.get(actor, first);
   }
 
   /** A task, to someone the caller may assign to (D3), due in the future (D14). One statement. */
-  private async createTask(
+  private async insertTask(
+    db: Pool | PoolClient,
     actor: Actor,
     input: { title: string; description?: string; assigneeId: string; deadline: string; priority?: string },
-  ): Promise<CalendarEvent> {
+    groupId: string | null,
+  ): Promise<Row> {
     const title = cleanTitle(input.title);
     const description = cleanText(input.description);
     const deadline = moment(input.deadline);
-    const result = await this.pool.query<Row & { targetFound: boolean; targetActive: boolean; targetAllowed: boolean; futureDeadline: boolean }>(
+    const result = await db.query<Row & { targetFound: boolean; targetActive: boolean; targetAllowed: boolean; futureDeadline: boolean }>(
       `with target as (
          select u.id, u.active, ${ASSIGNABLE} as allowed, ${TASK_SALON} as salon_id
          from users u where u.id = $4
        ),
        ins as (
          insert into calendar_events (id, type, title, description, status, starts_at, ends_at,
-                                      created_by, assignee_id, salon_id, priority)
-         select $5, 'task', $6, $7, 'assigned', now(), $8::timestamptz, $1, t.id, t.salon_id, $9
+                                      created_by, assignee_id, salon_id, priority, group_id)
+         select $5, 'task', $6, $7, 'assigned', now(), $8::timestamptz, $1, t.id, t.salon_id, $9, $10::text
          from target t
          where t.allowed and $8::timestamptz > now()
          returning *
@@ -401,10 +447,10 @@ export class CalendarService {
        left join target t on true
        left join (select ${COLUMNS} from ins e ${JOINS}) made on true`,
       [actor.id, actor.role, actor.salonIds, input.assigneeId, randomUUID(), title, description, deadline,
-        input.priority ?? 'normal'],
+        input.priority ?? 'normal', groupId],
     );
     const row = result.rows[0]!;
-    if (row.id) return this.present(row, actor);
+    if (row.id) return row;
     if (!row.targetFound || !row.targetActive) throw invalid('Choose an active person to assign the task to.');
     if (!row.targetAllowed) throw outOfScope('You cannot assign a task to this person.');
     throw invalid('The deadline must be in the future.');
@@ -457,8 +503,56 @@ export class CalendarService {
         }
       }
       if (!Object.keys(changes).length) return row;
-      return this.write(client, actor, id, set, [
+      const saved = await this.write(client, actor, id, set, [
         { action: 'edited', from: to ? row.status : null, to, note: null, meta: { changes } },
+      ]);
+      if (row.groupId) await this.editGroup(client, actor, row, dbNow, input);
+      return saved;
+    }
+  }
+
+  /**
+   * A group's edit reaches every other task of the group that can still be edited (assigned, in
+   * progress, on hold or failed); tasks under review, completed or cancelled keep what they had.
+   */
+  private async editGroup(client: PoolClient, actor: Actor, row: Row, dbNow: Date, input: EditInput): Promise<void> {
+    const others = await client.query<{ id: string }>(
+      'select id from calendar_events where group_id = $1 and id <> $2 order by id', [row.groupId, row.id]);
+    for (const { id } of others.rows) {
+      await settleTasks(client, id);
+      const locked = await client.query<Row>(
+        `select ${COLUMNS} from calendar_events e ${JOINS} where e.id = $1 for update of e`,
+        [id],
+      );
+      const other = locked.rows[0];
+      if (!other || !EDITABLE_STATUSES.includes(other.status as TaskStatus)) continue;
+      const set: Change = {};
+      const changes: Record<string, unknown> = {};
+      if (input.title !== undefined) {
+        const title = cleanTitle(input.title);
+        if (title !== other.title) { set.title = title; changes.title = [other.title, title]; }
+      }
+      if (input.description !== undefined) {
+        const description = cleanText(input.description ?? undefined);
+        if (description !== other.description) { set.description = description; changes.description = true; }
+      }
+      if (input.priority !== undefined && input.priority !== other.priority) {
+        set.priority = input.priority;
+        changes.priority = [other.priority, input.priority];
+      }
+      let to: TaskStatus | null = null;
+      if (input.deadline !== undefined) {
+        const deadline = new Date(moment(input.deadline));
+        if (deadline.getTime() !== other.endsAt.getTime() && deadline > dbNow
+            && !(other.status === 'on_hold' && other.holdUntil && deadline < other.holdUntil)) {
+          set.ends_at = deadline.toISOString();
+          changes.deadline = [other.endsAt.toISOString(), set.ends_at];
+          if (other.status === 'failed') { set.status = 'assigned'; to = 'assigned'; }
+        }
+      }
+      if (!Object.keys(changes).length) continue;
+      await this.write(client, actor, id, set, [
+        { action: 'edited', from: to ? other.status : null, to, note: null, meta: { changes, group: true } },
       ]);
     }
   }
@@ -923,6 +1017,8 @@ export class CalendarService {
       const row = locked.rows[0];
       if (!row) throw notFound();
       saved = await work(client, row, whoOn(row, actor.id, actor.role === 'admin'), row.dbNow, later);
+      // A group's progress is read in the same statement as the write, so before it: read it again.
+      if (saved.groupId) saved = (await this.find(client, actor, saved.id)) ?? saved;
       await client.query('commit');
     } catch (error) {
       await client.query('rollback');
@@ -1109,6 +1205,18 @@ function toEvent(row: Row, actor: Actor): CalendarEvent {
     kind: row.kind,
     location: row.location,
     members: row.members,
+    group: row.groupId && row.groupTasks && (who.has('C') || who.has('S'))
+      ? {
+          id: row.groupId,
+          total: row.groupTasks.length,
+          done: row.groupTasks.filter((task) => task.status === 'completed').length,
+          tasks: row.groupTasks.map((task) => ({
+            id: task.id,
+            assignee: task.assigneeId ? { id: task.assigneeId, name: task.assigneeName ?? 'Someone' } : null,
+            status: task.status,
+          })),
+        }
+      : null,
     audience: row.type === 'announcement' ? { all: Boolean(row.audienceAll), salons: row.audienceSalons } : null,
     image: null,
     createdAt: row.createdAt.toISOString(),

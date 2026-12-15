@@ -25,6 +25,8 @@ export const calendarEvents = pgTable(
     /** The assignee's salon when assigned (D13), kept for scope; null for a cluster manager. */
     salonId: text('salon_id').references(() => salons.id, { onDelete: 'set null' }),
     priority: text('priority'),
+    /** Tasks made together for several people share it (one task each); null for a single task. */
+    groupId: text('group_id'),
     rejectCount: integer('reject_count').notNull().default(0),
     /** Where `resume`, `decline_cancel` and `withdraw_cancel` return to. */
     previousStatus: text('previous_status'),
@@ -56,6 +58,7 @@ export const calendarEvents = pgTable(
     index('calendar_events_type_ends_at_idx').on(table.type, table.endsAt),
     index('calendar_events_starts_at_idx').on(table.startsAt),
     index('calendar_events_assignee_id_idx').on(table.assigneeId),
+    index('calendar_events_group_id_idx').on(table.groupId),
     index('calendar_events_created_by_idx').on(table.createdBy),
     index('calendar_events_salon_id_idx').on(table.salonId),
     // The background job's two scans (§2.3): overdue open tasks, and holds that have ended.
