@@ -26,6 +26,8 @@ import {
 
 /** The most events one list returns (§2.8); more sets `truncated`. */
 const LIST_CAP = 2000;
+/** The Updates list (no dates): cards a page. */
+export const PAGE_SIZE = 50;
 const HISTORY_PAGE = 20;
 /** A list covers at most this many India days. */
 const MAX_RANGE_DAYS = 62;
@@ -62,6 +64,8 @@ export type CalendarEvent = {
   members: Person[] | null;
   /** A task made for several people: every task of the group (for its creator and admin; null otherwise). */
   group: { id: string; total: number; done: number; tasks: Array<{ id: string; assignee: { id: string; name: string } | null; status: string; deadline: string }> } | null;
+  /** After an edit of a group's task: the others the edit did not reach (under review, completed or cancelled), or whose deadline it could not move. */
+  skipped?: Array<{ id: string; name: string; reason: string }>;
   audience: { all: boolean; salons: Array<{ id: string; name: string }> } | null;
   image: { url: string; name: string; contentType: string } | null;
   createdAt: string;
@@ -122,6 +126,12 @@ type Row = {
 
 /** EFFECTIVE_STATUS for `g`, another task of the same group. */
 const GROUP_STATUS = EFFECTIVE_STATUS.replace(/\be\./g, 'g.');
+
+/** The status as the list shows it, for every type (the Updates filter). */
+const SHOWN_STATE = `case
+  when e.type = 'task' then ${EFFECTIVE_STATUS}
+  when e.kind = 'notice' or e.status = 'cancelled' then e.status
+  when now() < e.starts_at then 'upcoming' when now() < e.ends_at then 'live' else 'ended' end`;
 
 /** One column list for every read and write; `e` is the event (a table or a CTE's rows). */
 const COLUMNS = `e.id, e.type, e.title, e.description, ${EFFECTIVE_STATUS} as status, e.status as "storedStatus",
@@ -263,9 +273,10 @@ export class CalendarService {
    */
   async list(
     actor: Actor,
-    query: { from?: string; to?: string; type?: EventType; status?: string; assigneeId?: string; mine?: boolean },
-  ): Promise<{ items: CalendarEvent[]; truncated: boolean }> {
+    query: { from?: string; to?: string; type?: EventType; status?: string; assigneeId?: string; mine?: boolean; page?: number; state?: string },
+  ): Promise<{ items: CalendarEvent[]; truncated: boolean; page?: number; pageSize?: number; total?: number; totalPages?: number }> {
     const ranged = query.from !== undefined || query.to !== undefined;
+    if (!ranged) return this.listPage(actor, query);
     if (ranged) {
       if (!query.from || !query.to || !isDate(query.from) || !isDate(query.to)) throw invalid('Use real dates (YYYY-MM-DD).');
       const days = daysBetween(query.from, query.to) + 1;
@@ -294,6 +305,42 @@ export class CalendarService {
     );
     const rows = result.rows.slice(0, LIST_CAP);
     return { items: await Promise.all(rows.map((row) => this.present(row, actor))), truncated: result.rows.length > LIST_CAP };
+  }
+
+  /**
+   * The Updates list: every visible event, latest change first, 50 a page. A task group is one card:
+   * its latest-changed task the caller sees (which carries the whole group).
+   */
+  private async listPage(
+    actor: Actor, query: { type?: EventType; status?: string; state?: string; page?: number },
+  ): Promise<{ items: CalendarEvent[]; truncated: boolean; page: number; pageSize: number; total: number; totalPages: number }> {
+    const page = query.page ?? 1;
+    const result = await this.pool.query<Row & { total: string }>(
+      `with shown as (
+         select e.id, e.updated_at,
+                row_number() over (partition by coalesce(e.group_id, e.id) order by e.updated_at desc, e.id) as nth
+         from calendar_events e ${JOINS}
+         where ${VISIBLE}
+           and ($4::text is null or e.type = $4)
+           and ($5::text is null or ${EFFECTIVE_STATUS} = $5)
+           and ($6::text is null or (${SHOWN_STATE}) = $6)
+       ), cards as (
+         select id, updated_at, count(*) over () as total from shown where nth = 1
+         order by updated_at desc, id limit ${PAGE_SIZE} offset $7
+       )
+       select ${COLUMNS}, c.total::text as total
+       from cards c join calendar_events e on e.id = c.id ${JOINS}
+       order by c.updated_at desc, c.id`,
+      [actor.id, actor.role, actor.salonIds, query.type ?? null, query.status ?? null, query.state ?? null, (page - 1) * PAGE_SIZE],
+    );
+    // Past the last page there are no rows: count again for the total.
+    const total: number = result.rows.length
+      ? Number(result.rows[0]!.total)
+      : page === 1 ? 0 : (await this.listPage(actor, { ...query, page: 1 })).total;
+    return {
+      items: await Promise.all(result.rows.map((row) => this.present(row, actor))),
+      truncated: false, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    };
   }
 
   async get(actor: Actor, id: string): Promise<CalendarEvent> {
@@ -455,16 +502,21 @@ export class CalendarService {
 
   /** Edits an event's fields (never its status), with only that type's fields. */
   async update(actor: Actor, id: string, input: EditInput): Promise<CalendarEvent> {
-    return this.inEvent(actor, id, async (client, row, who, dbNow, later) => {
+    const skipped: NonNullable<CalendarEvent['skipped']> = [];
+    const event = await this.inEvent(actor, id, async (client, row, who, dbNow, later) => {
       onlyFields(input, EDIT_FIELDS[row.type]);
       if (row.type === 'meeting') return this.editMeeting(client, actor, row, who, dbNow, input);
       if (row.type === 'announcement') return this.editAnnouncement(client, actor, row, who, input, later);
-      return this.editTask(client, actor, row, who, dbNow, input);
+      return this.editTask(client, actor, row, who, dbNow, input, skipped);
     });
+    return skipped.length ? { ...event, skipped } : event;
   }
 
   /** Edits a task's fields (§2.3): by the creator or admin, while assigned, in progress, on hold or failed. */
-  private async editTask(client: PoolClient, actor: Actor, row: Row, who: Set<Who>, dbNow: Date, input: EditInput): Promise<Row> {
+  private async editTask(
+    client: PoolClient, actor: Actor, row: Row, who: Set<Who>, dbNow: Date, input: EditInput,
+    skipped: NonNullable<CalendarEvent['skipped']> = [],
+  ): Promise<Row> {
     const id = row.id;
     {
       if (!who.has('C') && !who.has('S')) throw forbidden('Only the person who created this task can edit it.');
@@ -503,7 +555,7 @@ export class CalendarService {
       const saved = await this.write(client, actor, id, set, [
         { action: 'edited', from: to ? row.status : null, to, note: null, meta: { changes } },
       ]);
-      if (row.groupId) await this.editGroup(client, actor, row, dbNow, input);
+      if (row.groupId) skipped.push(...await this.editGroup(client, actor, row, dbNow, input));
       return saved;
     }
   }
@@ -512,7 +564,8 @@ export class CalendarService {
    * A group's edit reaches every other task of the group that can still be edited (assigned, in
    * progress, on hold or failed); tasks under review, completed or cancelled keep what they had.
    */
-  private async editGroup(client: PoolClient, actor: Actor, row: Row, dbNow: Date, input: EditInput): Promise<void> {
+  private async editGroup(client: PoolClient, actor: Actor, row: Row, dbNow: Date, input: EditInput) {
+    const skipped: NonNullable<CalendarEvent['skipped']> = [];
     const others = await client.query<{ id: string }>(
       'select id from calendar_events where group_id = $1 and id <> $2 order by id', [row.groupId, row.id]);
     for (const { id } of others.rows) {
@@ -522,7 +575,12 @@ export class CalendarService {
         [id],
       );
       const other = locked.rows[0];
-      if (!other || !EDITABLE_STATUSES.includes(other.status as TaskStatus)) continue;
+      if (!other) continue;
+      const name = other.assigneeName ?? 'Someone';
+      if (!EDITABLE_STATUSES.includes(other.status as TaskStatus)) {
+        skipped.push({ id, name, reason: statusLabel(other.status) });
+        continue;
+      }
       const set: Change = {};
       const changes: Record<string, unknown> = {};
       if (input.title !== undefined) {
@@ -545,6 +603,8 @@ export class CalendarService {
           set.ends_at = deadline.toISOString();
           changes.deadline = [other.endsAt.toISOString(), set.ends_at];
           if (other.status === 'failed') { set.status = 'assigned'; to = 'assigned'; }
+        } else if (deadline.getTime() !== other.endsAt.getTime()) {
+          skipped.push({ id, name, reason: 'deadline kept: on hold past the new deadline' });
         }
       }
       if (!Object.keys(changes).length) continue;
@@ -552,6 +612,7 @@ export class CalendarService {
         { action: 'edited', from: to ? other.status : null, to, note: null, meta: { changes, group: true } },
       ]);
     }
+    return skipped;
   }
 
   /** One workflow step (§2.3), or cancelling a meeting or announcement. `from` is the status the caller saw: if it has moved on, 409. */

@@ -742,14 +742,17 @@ describe('tasks for several people (a group, one task each)', () => {
     const theirs = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
     const cookie = theirs.assignee?.id === 'm1' ? anjali : fathima;
     await step(cookie, await step(cookie, theirs, 'start'), 'submit');
-    await send('patch', `/calendar/${made.id}`, rahul, { title: 'Send the stock count by 6 pm' }).expect(200);
+    const edited = (await send('patch', `/calendar/${made.id}`, rahul, { title: 'Send the stock count by 6 pm' }).expect(200)).body.data as Event & { skipped?: unknown };
+    // The edit says whom it did not reach, and why.
+    expect(edited.skipped).toEqual([{ id: other.id, name: (theirs.assignee as unknown as { name: string }).name, reason: 'on review' }]);
     expect(((await get(`/calendar/${made.id}`, rahul).expect(200)).body.data as Event).title).toBe('Send the stock count by 6 pm');
     expect(((await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event).title).toBe('Send the stock count');
 
     // Back to in progress (rejected), the next edit reaches it too.
     const onReview = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
     await step(rahul, onReview, 'reject', { note: 'Add the colour stock' });
-    await send('patch', `/calendar/${made.id}`, rahul, { title: 'Send the full stock count' }).expect(200);
+    const all = (await send('patch', `/calendar/${made.id}`, rahul, { title: 'Send the full stock count' }).expect(200)).body.data as Event & { skipped?: unknown };
+    expect(all.skipped).toBeUndefined();
     expect(((await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event).title).toBe('Send the full stock count');
   });
 
@@ -786,5 +789,43 @@ describe('give more time (the creator, one task only)', () => {
     const failed = (await get(`/calendar/${other.id}`, rahul).expect(200)).body.data as Event;
     expect(failed.status).toBe('failed');
     expect((await step(rahul, failed, 'extend', { deadline: inHours(24) })).status).toBe('assigned');
+  });
+});
+
+describe('the Updates list (no dates): 50 cards a page', () => {
+  type Page = { items: Event[]; page: number; pageSize: number; total: number; totalPages: number };
+  const list = async (cookie: string, query = '') => (await get(`/calendar?${query}`, cookie).expect(200)).body.data as Page;
+
+  it('pages by 50, latest change first; a group is one card; the filter works on the server', async () => {
+    // Other tests of this file made events too: count from what is there.
+    const before = (await list(anjali)).total;
+    for (let i = 0; i < 51; i += 1) await task(anjali, 'st1', { title: `Task ${i}` });
+    const grouped = (await send('post', '/calendar', rahul, { type: 'task', title: 'Group task', assigneeIds: ['m1', 'm2'], deadline: inHours(5) })
+      .expect(201)).body.data as Grouped;
+
+    const first = await list(anjali);
+    // Anjali (m1) is also one of the group: 52 cards, the group's the latest.
+    const total = before + 52;
+    expect(first).toMatchObject({ page: 1, pageSize: 50, total, totalPages: Math.ceil(total / 50) });
+    expect(first.items).toHaveLength(50);
+    expect(first.items.slice(0, 3).map((e) => e.title)).toEqual(['Group task', 'Task 50', 'Task 49']);
+    expect((await list(anjali, 'page=2')).items[0]!.title).toBe('Task 1');
+    const past = await list(anjali, 'page=99');
+    expect(past.items).toEqual([]);
+    expect(past.total).toBe(total);
+
+    // The creator sees the group as one card; each assignee sees their own task.
+    const theirs = await list(rahul, 'type=task');
+    expect(theirs.items.filter((e) => e.title === 'Group task')).toHaveLength(1);
+    expect(grouped.group!.tasks.map((t) => t.id)).toContain(theirs.items.find((e) => e.title === 'Group task')!.id);
+    expect((await list(fathima)).items.map((e) => e.title)).toContain('Group task');
+
+    // The status as shown, on the server.
+    const failed = first.items[1]!;
+    await overdue(failed.id);
+    expect((await list(anjali, 'state=failed')).items.map((e) => e.id)).toEqual([failed.id]);
+    expect((await list(anjali, 'type=meeting')).items.every((e) => e.type === 'meeting')).toBe(true);
+    await get('/calendar?state=sleeping', anjali).expect(400);
+    await get('/calendar?page=0', anjali).expect(400);
   });
 });

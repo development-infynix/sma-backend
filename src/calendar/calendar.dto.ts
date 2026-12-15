@@ -234,6 +234,9 @@ export class EventActionDto {
 }
 
 /** GET /calendar: events in an India date range, at most 62 days; with neither date, every event, latest change first. */
+/** The Updates filter: the status as shown, for every type. */
+export const EVENT_STATES = [...TASK_STATUSES, 'upcoming', 'live', 'ended', 'published', 'revoked'] as const;
+
 export class ListEventsDto {
   @IsOptional()
   @Matches(DATE, { message: 'from must be a date (YYYY-MM-DD).' })
@@ -260,6 +263,18 @@ export class ListEventsDto {
   @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
   @IsBoolean({ message: 'mine must be true or false.' })
   mine?: boolean;
+
+  /** With no dates: the page of the list (50 cards a page, a task group counted once). */
+  @Type(() => Number)
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  /** With no dates: the status as shown, for every type (a task status, or upcoming, live, ended, cancelled, published, revoked). */
+  @IsOptional()
+  @IsIn(EVENT_STATES, { message: 'state must be a status of a task, meeting or announcement.' })
+  state?: (typeof EVENT_STATES)[number];
 }
 
 /** GET /calendar/:id/history. */
