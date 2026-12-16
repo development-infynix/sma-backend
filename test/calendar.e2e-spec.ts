@@ -24,6 +24,11 @@ type Event = {
   members: Array<{ id: string }> | null;
   audience: { all: boolean; salons: Array<{ id: string }> } | null;
   image: { url: string; name: string; contentType: string } | null;
+  acknowledgement: {
+    mine: string | null;
+    canAcknowledge: boolean;
+    tracking: { done: number; total: number; people: Array<{ id: string; at: string | null }> } | null;
+  } | null;
   permissions: { canEdit: boolean; canDelete: boolean; actions: Action[] };
 };
 type Entry = { action: string; fromStatus: string | null; toStatus: string | null; note: string | null; meta: Record<string, unknown>; actor: { id: string } | null };
@@ -590,6 +595,45 @@ describe('announcements (D10, D18)', () => {
     await announce(anjali).expect(400);
     await announce(rahul, { audienceSalonIds: ['s1', 's2'] }).expect(201);
     await announce(rahul, { audienceSalonIds: ['s4'] }).expect(403);
+  });
+
+  it('are acknowledged by the people they are for; the poster and admin see who has', async () => {
+    const n = await announcement(anjali, { kind: 'notice', audienceSalonIds: ['s1'], startDate: undefined, endDate: undefined });
+    type Ack = NonNullable<Event['acknowledgement']>;
+    const ack = async (cookie: string) => (await get(`/calendar/${n.id}`, cookie).expect(200)).body.data.acknowledgement as Ack;
+    const acknowledge = (cookie: string) => send('post', `/calendar/${n.id}/acknowledge`, cookie);
+
+    const before = await ack(anjali);
+    expect(before).toMatchObject({ mine: null, canAcknowledge: false, tracking: { done: 0 } });
+    const names = before.tracking!.people.map((p) => p.id);
+    expect(names).toEqual(expect.arrayContaining(['st1', 'c1']));
+    expect(names).not.toContain('m1');
+    expect(names).not.toContain('m2');
+    expect(before.tracking!.total).toBe(names.length);
+    expect(await ack(nisha)).toEqual({ mine: null, canAcknowledge: true, tracking: null });
+
+    const done = (await acknowledge(nisha).expect(200)).body.data as Event;
+    expect(done.acknowledgement).toMatchObject({ canAcknowledge: false, tracking: null });
+    expect(done.acknowledgement!.mine).toEqual(expect.any(String));
+    await acknowledge(nisha).expect(200);
+    for (const cookie of [anjali, admin]) {
+      const seen = await ack(cookie);
+      expect(seen.tracking).toMatchObject({ done: 1, total: names.length });
+      expect(seen.tracking!.people[0]).toMatchObject({ id: 'st1', at: expect.any(String) });
+    }
+    // Not for them, their own, or a task.
+    await acknowledge(fathima).expect(404);
+    await acknowledge(anjali).expect(403);
+    await acknowledge(admin).expect(403);
+    const work = await task(admin, 'm1');
+    await send('post', `/calendar/${work.id}/acknowledge`, anjali).expect(400);
+    expect(work.acknowledgement).toBeNull();
+
+    // Withdrawn: no more acknowledging; the ones given stay.
+    await send('post', `/calendar/${n.id}/actions`, anjali, { action: 'revoke', from: 'published' }).expect(200);
+    expect(await ack(rahul)).toMatchObject({ mine: null, canAcknowledge: false });
+    await acknowledge(rahul).expect(400);
+    expect((await ack(anjali)).tracking!.done).toBe(1);
   });
 
   it('belong to Notices: without it a role neither sees nor posts them; Updates can leave them out', async () => {
