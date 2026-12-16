@@ -616,6 +616,14 @@ describe('announcements (D10, D18)', () => {
     expect(done.acknowledgement).toMatchObject({ canAcknowledge: false, tracking: null });
     expect(done.acknowledgement!.mine).toEqual(expect.any(String));
     await acknowledge(nisha).expect(200);
+    // Once in the history, by who acknowledged.
+    const trail = (await get(`/calendar/${n.id}/history`, anjali).expect(200)).body.data.items as Array<{ action: string; actor: { id: string } | null }>;
+    expect(trail.filter((entry) => entry.action === 'acknowledged')).toMatchObject([{ actor: { id: 'st1' } }]);
+    const acks = async (cookie: string) =>
+      ((await get(`/calendar/${n.id}/history`, cookie).expect(200)).body.data.items as Array<{ action: string }>).filter((e) => e.action === 'acknowledged').length;
+    expect(await acks(nisha)).toBe(1);
+    expect(await acks(admin)).toBe(1);
+    expect(await acks(rahul)).toBe(0);
     for (const cookie of [anjali, admin]) {
       const seen = await ack(cookie);
       expect(seen.tracking).toMatchObject({ done: 1, total: names.length });
