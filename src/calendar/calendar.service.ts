@@ -397,6 +397,9 @@ export class CalendarService {
        left join users a on a.id = l.actor_id
        where l.event_id = $4
          and exists (select 1 from calendar_events e ${JOINS} where e.id = $4 and ${visible(actor)})
+         -- Who acknowledged is for the poster and admin; anyone else sees only their own.
+         and (l.action <> 'acknowledged' or l.actor_id = $1 or $2 = 'admin'
+              or exists (select 1 from calendar_events pe where pe.id = $4 and pe.created_by = $1))
        order by l.created_at desc, l.id desc
        limit ${HISTORY_PAGE + 1} offset $5`,
       [actor.id, actor.role, actor.salonIds, id, (page - 1) * HISTORY_PAGE],
@@ -1052,8 +1055,15 @@ export class CalendarService {
     if (row.type !== 'announcement') throw invalid('Only an announcement can be acknowledged.');
     if (actor.role === 'admin' || row.createdBy === actor.id) throw forbidden('You posted this, so there is nothing to acknowledge.');
     if (row.status === 'revoked' || row.status === 'cancelled') throw transition(`This ${row.kind === 'notice' ? 'notice' : 'announcement'} was withdrawn.`);
+    // Logged once, with the acknowledgement (History shows it); the announcement itself does not change.
     await this.pool.query(
-      'insert into calendar_acknowledgements (event_id, user_id) values ($1, $2) on conflict do nothing',
+      `with ack as (
+         insert into calendar_acknowledgements (event_id, user_id) values ($1, $2)
+         on conflict do nothing
+         returning event_id
+       )
+       insert into calendar_event_log (event_id, actor_id, action)
+       select event_id, $2, 'acknowledged' from ack`,
       [id, actor.id],
     );
     return this.present(row, actor);
