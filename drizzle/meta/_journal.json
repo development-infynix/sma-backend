@@ -295,6 +295,13 @@
       "when": 1797318715856,
       "tag": "0041_calendar_task_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797319715856,
+      "tag": "0042_notices_menu",
+      "breakpoints": true
     }
   ]
 }

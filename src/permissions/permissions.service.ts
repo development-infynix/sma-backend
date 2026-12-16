@@ -24,7 +24,7 @@ export class PermissionsService {
     return { cluster: of('cluster'), manager: of('manager'), staff: of('staff'), hr: of('hr') };
   }
 
-  async save(actor: Actor, role: string, menus: PermissionKey[]): Promise<PermissionKey[]> {
+  async save(actor: Actor, role: string, menus: PermissionKey[], withNotices = false): Promise<PermissionKey[]> {
     if (!isMenuRole(role)) throw this.invalid('Choose cluster manager, salon manager, staff or HR.');
     // A menu's tabs are dropped with the menu; a menu with tabs cannot stay on with none of them.
     const kept = menus.filter((key) => !isTabKey(key) || menus.includes(TAB_PARENT[key]));
@@ -38,7 +38,7 @@ export class PermissionsService {
     }
     if (!kept.length) throw this.invalid('Leave at least one menu on.');
 
-    const wanted = orderMenus(kept);
+    let wanted = orderMenus(kept);
     const client = await this.pool.connect();
     try {
       await client.query('begin');
@@ -46,6 +46,8 @@ export class PermissionsService {
       await client.query("select pg_advisory_xact_lock(hashtext('role_menus'))");
       const rows = await client.query<{ menu: string }>('select menu from role_menus where role = $1', [role]);
       const before = orderMenus(rows.rows.map((row) => row.menu));
+      // A screen without Notices leaves it as it was.
+      if (!withNotices) wanted = orderMenus([...wanted.filter((menu) => menu !== 'notices'), ...before.filter((menu) => menu === 'notices')]);
       const on = wanted.filter((menu) => !before.includes(menu));
       const off = before.filter((menu) => !wanted.includes(menu));
       if (on.length > 0 || off.length > 0) {

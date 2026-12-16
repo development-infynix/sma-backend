@@ -2,9 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'deepclean', 'contests', 'incentives', 'checklists', 'sales:targets', 'sales:payments'],
-  manager: ['sales', 'clients', 'calendar', 'deepclean', 'contests', 'checklists', 'sales:targets', 'sales:payments'],
-  staff: ['calendar'],
+  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'incentives', 'checklists', 'sales:targets', 'sales:payments'],
+  manager: ['sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'checklists', 'sales:targets', 'sales:payments'],
+  staff: ['calendar', 'notices'],
   hr: ['leaves'],
 };
 
@@ -32,11 +32,14 @@ beforeEach(async () => {
 const get = (path: string, cookie: string) => ctx.http().get(API + path).set('Cookie', cookie);
 const save = (role: string, menus: unknown, cookie = admin) =>
   ctx.http().put(`${API}/permissions/${role}`).set('Origin', ORIGIN).set('Cookie', cookie).send({ menus });
+/** A save from a screen that lists Notices (the artifact UI). */
+const saveAll = (role: string, menus: unknown) =>
+  ctx.http().put(`${API}/permissions/${role}`).set('Origin', ORIGIN).set('Cookie', admin).send({ menus, withNotices: true });
 
 describe('BR-42 menu permissions', () => {
   it('start as the menus each role had, in the migration', async () => {
     const rows = await ctx.db.query<{ role: string; n: number }>('select role, count(*)::int as n from role_menus group by role order by role');
-    expect(rows.rows).toEqual([{ role: 'cluster', n: 10 }, { role: 'hr', n: 1 }, { role: 'manager', n: 8 }, { role: 'staff', n: 1 }]);
+    expect(rows.rows).toEqual([{ role: 'cluster', n: 11 }, { role: 'hr', n: 1 }, { role: 'manager', n: 9 }, { role: 'staff', n: 2 }]);
     expect((await get('/permissions', admin).expect(200)).body.data).toEqual(DEFAULTS);
   });
 
@@ -76,13 +79,28 @@ describe('BR-42 menu permissions', () => {
   it('are part of the signed-in person, and change on the next request', async () => {
     expect((await get('/auth/me', manager)).body.data.menus).toEqual(DEFAULTS.manager);
     expect((await get('/auth/me', admin)).body.data.menus).toEqual([]);
-    const saved = await save('manager', ['reports', 'sales', 'sales:payments']).expect(200);
+    const saved = await saveAll('manager', ['reports', 'sales', 'sales:payments']).expect(200);
     expect(saved.body.data).toEqual(['sales', 'reports', 'sales:payments']);
     expect((await get('/auth/me', manager)).body.data.menus).toEqual(['sales', 'reports', 'sales:payments']);
     expect((await get('/bootstrap', manager)).body.data.user.menus).toEqual(['sales', 'reports', 'sales:payments']);
     const signedIn = await ctx.http().post(`${API}/auth/login`).set('Origin', ORIGIN).send({ username: 'anjali', password: 'Anjali@1234' }).expect(200);
     expect(signedIn.body.data.user.menus).toEqual(['sales', 'reports', 'sales:payments']);
     expect((await get('/auth/me', cluster)).body.data.menus).toEqual(DEFAULTS.cluster);
+  });
+
+  it('Notices: a screen without it leaves it as it was; one with it turns it on and off', async () => {
+    await saveAll('manager', DEFAULTS.manager).expect(200);
+    // main's Permissions screen does not list Notices: its saves keep the setting.
+    await save('manager', ['sales', 'sales:payments']).expect(200);
+    expect((await get('/permissions', admin)).body.data.manager).toEqual(['sales', 'notices', 'sales:payments']);
+    await saveAll('manager', ['sales', 'sales:payments']).expect(200);
+    expect((await get('/permissions', admin)).body.data.manager).toEqual(['sales', 'sales:payments']);
+    await save('manager', ['sales', 'notices', 'sales:payments']).expect(200);
+    expect((await get('/permissions', admin)).body.data.manager).toEqual(['sales', 'sales:payments']);
+    await saveAll('manager', ['notices']).expect(200);
+    expect((await get('/permissions', admin)).body.data.manager).toEqual(['notices']);
+    await ctx.http().put(`${API}/permissions/manager`).set('Origin', ORIGIN).set('Cookie', admin).send({ menus: ['sales'], withNotices: 'yes' }).expect(400);
+    await saveAll('hr', ['leaves', 'notices']).expect(400);
   });
 
   it('Settings is no menu permission: managers keep their accounts and log, within their scope', async () => {
@@ -123,7 +141,7 @@ describe('BR-42 menu permissions', () => {
   it('two saves at once leave one of them whole', async () => {
     await Promise.all([save('staff', ['calendar', 'sales', 'sales:payments']), save('staff', ['deepclean', 'contests'])]);
     const result = (await get('/permissions', admin)).body.data.staff;
-    expect([['sales', 'calendar', 'sales:payments'], ['deepclean', 'contests']]).toContainEqual(result);
+    expect([['sales', 'calendar', 'notices', 'sales:payments'], ['notices', 'deepclean', 'contests']]).toContainEqual(result);
   });
 
   it('add no statement to a request', async () => {

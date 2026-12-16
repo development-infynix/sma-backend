@@ -18,6 +18,6 @@ export class PermissionsController {
 
   @Put(':role')
   save(@CurrentActor() actor: Actor, @Param('role') role: string, @Body() input: SaveMenusDto) {
-    return this.permissions.save(actor, role, input.menus);
+    return this.permissions.save(actor, role, input.menus, input.withNotices ?? false);
   }
 }

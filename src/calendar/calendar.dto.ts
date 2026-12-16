@@ -250,6 +250,11 @@ export class ListEventsDto {
   @IsIn(EVENT_TYPES, { message: 'type must be task, meeting or announcement.' })
   type?: EventType;
 
+  /** Every type but this one (the artifact's Updates leaves announcements to Notices). */
+  @IsOptional()
+  @IsIn(EVENT_TYPES, { message: 'except must be task, meeting or announcement.' })
+  except?: EventType;
+
   @IsOptional()
   @IsIn(TASK_STATUSES, { message: 'status must be a task status.' })
   status?: (typeof TASK_STATUSES)[number];
