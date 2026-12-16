@@ -73,6 +73,13 @@ export class CalendarController {
     return this.calendar.act(actor, id, input);
   }
 
+  /** The caller acknowledges an announcement made for them. */
+  @Post(':id/acknowledge')
+  @HttpCode(HttpStatus.OK)
+  acknowledge(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.calendar.acknowledge(actor, id);
+  }
+
   @Delete(':id')
   remove(@CurrentActor() actor: Actor, @Param('id') id: string) {
     return this.calendar.remove(actor, id);

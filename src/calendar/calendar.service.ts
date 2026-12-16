@@ -68,6 +68,15 @@ export type CalendarEvent = {
   skipped?: Array<{ id: string; name: string; reason: string }>;
   audience: { all: boolean; salons: Array<{ id: string; name: string }> } | null;
   image: { url: string; name: string; contentType: string } | null;
+  /**
+   * An announcement's acknowledgements (null for tasks and meetings): when the caller acknowledged it,
+   * whether they still can (everyone it is for, not its poster), and for its poster and admin, who has.
+   */
+  acknowledgement: {
+    mine: string | null;
+    canAcknowledge: boolean;
+    tracking: { done: number; total: number; people: Array<{ id: string; name: string; role: string; at: string | null }> } | null;
+  } | null;
   createdAt: string;
   updatedAt: string;
   permissions: {
@@ -1036,6 +1045,62 @@ export class CalendarService {
     ]);
   }
 
+  /** The caller acknowledges an announcement made for them (not their own; not once revoked or cancelled). Once only. */
+  async acknowledge(actor: Actor, id: string): Promise<CalendarEvent> {
+    const row = await this.find(this.pool, actor, id);
+    if (!row) throw notFound();
+    if (row.type !== 'announcement') throw invalid('Only an announcement can be acknowledged.');
+    if (actor.role === 'admin' || row.createdBy === actor.id) throw forbidden('You posted this, so there is nothing to acknowledge.');
+    if (row.status === 'revoked' || row.status === 'cancelled') throw transition(`This ${row.kind === 'notice' ? 'notice' : 'announcement'} was withdrawn.`);
+    await this.pool.query(
+      'insert into calendar_acknowledgements (event_id, user_id) values ($1, $2) on conflict do nothing',
+      [id, actor.id],
+    );
+    return this.present(row, actor);
+  }
+
+  /**
+   * Who an announcement is for: everyone still active who can see it (staff, salon managers and cluster
+   * managers with Notices, in its salons) but its poster, and anyone who already acknowledged it.
+   */
+  private async acknowledgement(row: Row, actor: Actor): Promise<NonNullable<CalendarEvent['acknowledgement']>> {
+    const tracker = actor.role === 'admin' || row.createdBy === actor.id;
+    const withdrawn = row.status === 'revoked' || row.status === 'cancelled';
+    if (!tracker) {
+      const mine = await this.pool.query<{ at: Date }>(
+        'select acknowledged_at as at from calendar_acknowledgements where event_id = $1 and user_id = $2',
+        [row.id, actor.id],
+      );
+      const at = mine.rows[0]?.at.toISOString() ?? null;
+      return { mine: at, canAcknowledge: !at && !withdrawn, tracking: null };
+    }
+    const people = await this.pool.query<{ id: string; name: string; role: string; at: Date | null }>(
+      `select u.id, u.name, u.role, a.acknowledged_at as at
+       from calendar_events e
+       join users u on u.id is distinct from e.created_by
+       left join calendar_acknowledgements a on a.event_id = e.id and a.user_id = u.id
+       where e.id = $1
+         and (a.user_id is not null or (
+           u.active and u.role in ('staff', 'manager', 'cluster')
+           and exists (select 1 from role_menus rm where rm.role = u.role and rm.menu = 'notices')
+           and exists (
+             select 1 from salons s
+             where s.archived = false
+               and (e.audience_all or s.id = any(e.audience_salon_ids))
+               and ((u.role = 'staff' and s.id = u.salon_id)
+                 or (u.role = 'manager' and s.manager_id = u.id)
+                 or (u.role = 'cluster' and s.cluster_id = u.id)))))
+       order by a.acknowledged_at is null, a.acknowledged_at, u.name`,
+      [row.id],
+    );
+    const list = people.rows.map((p) => ({ id: p.id, name: p.name, role: p.role, at: p.at?.toISOString() ?? null }));
+    return {
+      mine: null,
+      canAcknowledge: false,
+      tracking: { done: list.filter((p) => p.at).length, total: list.length, people: list },
+    };
+  }
+
   /**
    * Deletes an event (P9): a task by its creator or admin once cancelled; a meeting by its creator;
    * an event announcement by its poster or admin; a notice by its poster or admin once revoked.
@@ -1127,6 +1192,7 @@ export class CalendarService {
   /** The API shape, with a 15-minute signed link for an announcement image (the key never leaves the server). */
   private async present(row: Row, actor: Actor): Promise<CalendarEvent> {
     const event = toEvent(row, actor);
+    if (row.type === 'announcement') event.acknowledgement = await this.acknowledgement(row, actor);
     if (row.imageKey) {
       const url = await this.files.signedUrl(row.imageKey, { expiresIn: '15m', filename: row.imageName ?? undefined, disposition: 'inline' });
       event.image = { url, name: row.imageName ?? 'image', contentType: row.imageContentType ?? 'image/jpeg' };
@@ -1315,6 +1381,7 @@ function toEvent(row: Row, actor: Actor): CalendarEvent {
       : null,
     audience: row.type === 'announcement' ? { all: Boolean(row.audienceAll), salons: row.audienceSalons } : null,
     image: null,
+    acknowledgement: null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     permissions,

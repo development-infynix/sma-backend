@@ -302,6 +302,13 @@
       "when": 1797319715856,
       "tag": "0042_notices_menu",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797398571716,
+      "tag": "0043_calendar_acknowledgements",
+      "breakpoints": true
     }
   ]
 }

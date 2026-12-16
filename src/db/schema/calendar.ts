@@ -138,3 +138,14 @@ export const calendarEventLog = pgTable(
   },
   (table) => [index('calendar_event_log_event_idx').on(table.eventId, table.id.desc())],
 );
+
+/** Who has acknowledged an announcement, and when: one row a person, never changed. */
+export const calendarAcknowledgements = pgTable(
+  'calendar_acknowledgements',
+  {
+    eventId: text('event_id').notNull().references(() => calendarEvents.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.eventId, table.userId] })],
+);
