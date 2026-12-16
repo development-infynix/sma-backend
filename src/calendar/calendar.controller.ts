@@ -8,9 +8,12 @@ import { Roles } from '../common/roles.decorator.js';
 import { CreateEventDto, EventActionDto, HistoryDto, ListEventsDto, PeopleDto, UpdateEventDto } from './calendar.dto.js';
 import { CalendarService, IMAGE_MAX_BYTES } from './calendar.service.js';
 
-/** Tasks, meetings and announcements (calendar-module.md). Everyone with the Calendar menu; admin always. */
+/**
+ * Tasks, meetings and announcements (calendar-module.md). Everyone with Calendar (tasks, meetings) or
+ * Notices (announcements); the service keeps each to its types. Admin always.
+ */
 @Controller('calendar')
-@Menus('calendar')
+@Menus('calendar', 'notices')
 @Roles('admin', 'cluster', 'manager', 'staff')
 export class CalendarController {
   constructor(private readonly calendar: CalendarService) {}

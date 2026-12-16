@@ -592,6 +592,35 @@ describe('announcements (D10, D18)', () => {
     await announce(rahul, { audienceSalonIds: ['s4'] }).expect(403);
   });
 
+  it('belong to Notices: without it a role neither sees nor posts them; Updates can leave them out', async () => {
+    const all = await announcement(admin, { audienceAll: true });
+    const work = await task(admin, 'm1');
+    const types = async (cookie: string, query = '') =>
+      ((await get(`/calendar${query}`, cookie).expect(200)).body.data.items as Event[]).map((e) => e.type).sort();
+    expect(await types(anjali)).toEqual(['announcement', 'task']);
+    expect(await types(anjali, '?except=announcement')).toEqual(['task']);
+    expect(await types(anjali, `?from=${today}&to=${addDays(today, 7)}&except=announcement`)).toEqual(['task']);
+    await get('/calendar?except=notice', anjali).expect(400);
+
+    await ctx.db.query("delete from role_menus where role = 'manager' and menu = 'notices'");
+    try {
+      expect(await types(anjali)).toEqual(['task']);
+      await get(`/calendar/${all.id}`, anjali).expect(404);
+      await get(`/calendar/${work.id}`, anjali).expect(200);
+      await announce(anjali, { audienceSalonIds: ['s1'] }).expect(403);
+      await upload(anjali, 'a.png', PNG).expect(403);
+      // Notices alone: announcements, no tasks or meetings.
+      await ctx.db.query("delete from role_menus where role = 'manager' and menu = 'calendar'");
+      await ctx.db.query("insert into role_menus (role, menu) values ('manager', 'notices')");
+      expect(await types(anjali)).toEqual(['announcement']);
+      await get(`/calendar/${work.id}`, anjali).expect(404);
+      await assign(anjali, 'st1').expect(403);
+      await announce(anjali, { audienceSalonIds: ['s1'] }).expect(201);
+    } finally {
+      await ctx.db.query("insert into role_menus (role, menu) values ('manager', 'calendar'), ('manager', 'notices') on conflict do nothing");
+    }
+  });
+
   it('refuses past starts, reversed or too-long ranges, no description, and other types\' fields', async () => {
     const to = { audienceSalonIds: ['s1'] };
     await announce(anjali, { ...to, startDate: addDays(today, -1) }).expect(400);

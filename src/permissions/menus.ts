@@ -6,6 +6,7 @@ export const MENUS = [
   'sales',
   'clients',
   'calendar',
+  'notices',
   'deepclean',
   'contests',
   'incentives',

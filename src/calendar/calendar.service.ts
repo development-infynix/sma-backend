@@ -8,7 +8,7 @@ import { daysBetween, isDate, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
-import type { EventType } from './calendar.dto.js';
+import { EVENT_TYPES, type EventType } from './calendar.dto.js';
 import { EFFECTIVE_STATUS, settleTasks } from './settle.js';
 import {
   CLOSES_EXTENSION,
@@ -181,6 +181,24 @@ const VISIBLE = `((e.type = 'task' and (
        or (e.type = 'announcement' and ($2 = 'admin' or e.created_by = $1::text
           or e.audience_all or e.audience_salon_ids && $3::text[])))`;
 
+/**
+ * The types a role's menus open: Updates (calendar) tasks and meetings, Notices announcements. Admin
+ * has every type.
+ */
+export function eventTypes(actor: Actor): EventType[] {
+  if (actor.role === 'admin') return [...EVENT_TYPES];
+  return [
+    ...(actor.menus.includes('calendar') ? (['task', 'meeting'] as const) : []),
+    ...(actor.menus.includes('notices') ? (['announcement'] as const) : []),
+  ];
+}
+
+/** VISIBLE, narrowed to the types the caller's menus open (fixed names, never input). */
+function visible(actor: Actor): string {
+  const types = eventTypes(actor);
+  return types.length ? `(${VISIBLE} and e.type in (${types.map((type) => `'${type}'`).join(', ')}))` : 'false';
+}
+
 /** Whom the caller may assign a task to (D3), for a user `u`. $1 caller id, $2 role, $3 salons. */
 const ASSIGNABLE = `(u.active and (
          u.id = $1::text
@@ -273,7 +291,7 @@ export class CalendarService {
    */
   async list(
     actor: Actor,
-    query: { from?: string; to?: string; type?: EventType; status?: string; assigneeId?: string; mine?: boolean; page?: number; state?: string },
+    query: { from?: string; to?: string; type?: EventType; except?: EventType; status?: string; assigneeId?: string; mine?: boolean; page?: number; state?: string },
   ): Promise<{ items: CalendarEvent[]; truncated: boolean; page?: number; pageSize?: number; total?: number; totalPages?: number }> {
     const ranged = query.from !== undefined || query.to !== undefined;
     if (!ranged) return this.listPage(actor, query);
@@ -287,7 +305,7 @@ export class CalendarService {
       `select ${COLUMNS}
        from calendar_events e
        ${JOINS}
-       where ${VISIBLE}
+       where ${visible(actor)}
          and ($4::date is null or case when e.type = 'task'
                 then e.ends_at >= ($4::date::timestamp at time zone 'Asia/Kolkata')
                  and e.ends_at < (($5::date + 1)::timestamp at time zone 'Asia/Kolkata')
@@ -298,10 +316,11 @@ export class CalendarService {
          and ($7::text is null or ${EFFECTIVE_STATUS} = $7)
          and ($8::text is null or e.assignee_id = $8)
          and (not $9::boolean or e.created_by = $1 or e.assignee_id = $1)
+         and ($10::text is null or e.type <> $10)
        order by case when $4::date is null then e.updated_at end desc, e.ends_at, e.id
        limit ${LIST_CAP + 1}`,
       [actor.id, actor.role, actor.salonIds, query.from ?? null, query.to ?? null, query.type ?? null,
-        query.status ?? null, query.assigneeId ?? null, query.mine ?? false],
+        query.status ?? null, query.assigneeId ?? null, query.mine ?? false, query.except ?? null],
     );
     const rows = result.rows.slice(0, LIST_CAP);
     return { items: await Promise.all(rows.map((row) => this.present(row, actor))), truncated: result.rows.length > LIST_CAP };
@@ -312,7 +331,7 @@ export class CalendarService {
    * its latest-changed task the caller sees (which carries the whole group).
    */
   private async listPage(
-    actor: Actor, query: { type?: EventType; status?: string; state?: string; page?: number },
+    actor: Actor, query: { type?: EventType; except?: EventType; status?: string; state?: string; page?: number },
   ): Promise<{ items: CalendarEvent[]; truncated: boolean; page: number; pageSize: number; total: number; totalPages: number }> {
     const page = query.page ?? 1;
     const result = await this.pool.query<Row & { total: string }>(
@@ -320,10 +339,11 @@ export class CalendarService {
          select e.id, e.updated_at,
                 row_number() over (partition by coalesce(e.group_id, e.id) order by e.updated_at desc, e.id) as nth
          from calendar_events e ${JOINS}
-         where ${VISIBLE}
+         where ${visible(actor)}
            and ($4::text is null or e.type = $4)
            and ($5::text is null or ${EFFECTIVE_STATUS} = $5)
            and ($6::text is null or (${SHOWN_STATE}) = $6)
+           and ($8::text is null or e.type <> $8)
        ), cards as (
          select id, updated_at, count(*) over () as total from shown where nth = 1
          order by updated_at desc, id limit ${PAGE_SIZE} offset $7
@@ -331,7 +351,7 @@ export class CalendarService {
        select ${COLUMNS}, c.total::text as total
        from cards c join calendar_events e on e.id = c.id ${JOINS}
        order by c.updated_at desc, c.id`,
-      [actor.id, actor.role, actor.salonIds, query.type ?? null, query.status ?? null, query.state ?? null, (page - 1) * PAGE_SIZE],
+      [actor.id, actor.role, actor.salonIds, query.type ?? null, query.status ?? null, query.state ?? null, (page - 1) * PAGE_SIZE, query.except ?? null],
     );
     // Past the last page there are no rows: count again for the total.
     const total: number = result.rows.length
@@ -367,7 +387,7 @@ export class CalendarService {
        from calendar_event_log l
        left join users a on a.id = l.actor_id
        where l.event_id = $4
-         and exists (select 1 from calendar_events e ${JOINS} where e.id = $4 and ${VISIBLE})
+         and exists (select 1 from calendar_events e ${JOINS} where e.id = $4 and ${visible(actor)})
        order by l.created_at desc, l.id desc
        limit ${HISTORY_PAGE + 1} offset $5`,
       [actor.id, actor.role, actor.salonIds, id, (page - 1) * HISTORY_PAGE],
@@ -425,6 +445,9 @@ export class CalendarService {
   /** A new event of any type, with only that type's fields (§2.8). */
   async create(actor: Actor, input: CreateInput): Promise<CalendarEvent> {
     onlyFields(input, CREATE_FIELDS[input.type]);
+    if (!eventTypes(actor).includes(input.type)) {
+      throw forbidden(input.type === 'announcement' ? 'Your role does not have Notices.' : 'Your role does not have Updates.');
+    }
     if (input.type === 'meeting') return this.createMeeting(actor, input);
     if (input.type === 'announcement') return this.createAnnouncement(actor, input);
     if (input.assigneeId !== undefined && input.assigneeIds !== undefined) {
@@ -1047,6 +1070,7 @@ export class CalendarService {
   /** An announcement image (§2.6): JPEG, PNG or WebP up to 2 MB, typed from its bytes, stored under the uploader. */
   async upload(actor: Actor, input: { buffer: Buffer; filename: string }): Promise<{ key: string; name: string; contentType: string }> {
     if (actor.role === 'staff') throw forbidden('Staff do not post announcements.');
+    if (!eventTypes(actor).includes('announcement')) throw forbidden('Your role does not have Notices.');
     if (input.buffer.length > IMAGE_MAX_BYTES) {
       throw error(ErrorCodes.FILE_TOO_LARGE, HttpStatus.PAYLOAD_TOO_LARGE, 'An image can be at most 2 MB.');
     }
@@ -1080,7 +1104,7 @@ export class CalendarService {
       const locked = await client.query<Row & { dbNow: Date }>(
         `select ${COLUMNS}, now() as "dbNow"
          from calendar_events e ${JOINS}
-         where e.id = $4 and ${VISIBLE}
+         where e.id = $4 and ${visible(actor)}
          for update of e`,
         [actor.id, actor.role, actor.salonIds, id],
       );
@@ -1212,7 +1236,7 @@ export class CalendarService {
 
   private async find(db: Pool | PoolClient, actor: Actor, id: string): Promise<Row | undefined> {
     const result = await db.query<Row>(
-      `select ${COLUMNS} from calendar_events e ${JOINS} where e.id = $4 and ${VISIBLE}`,
+      `select ${COLUMNS} from calendar_events e ${JOINS} where e.id = $4 and ${visible(actor)}`,
       [actor.id, actor.role, actor.salonIds, id],
     );
     return result.rows[0];
