@@ -163,8 +163,9 @@ describe('Sales targets', () => {
       .send({ reason: 'test' }).expect(200);
     const salon = (await getTargets(admin).expect(200)).body.data.salons.find((item: { id: string }) => item.id === 's3');
     expect(salon.achieved).toBe(1200);
+    expect(salon).toMatchObject({ achievedService: 1000, achievedProduct: 200, payments: 1 });
     const next = (await getTargets(admin, shiftMonth(thisMonth(), 1)).expect(200)).body.data.salons.find((item: { id: string }) => item.id === 's3');
-    expect(next.achieved).toBe(0);
+    expect(next).toMatchObject({ achieved: 0, achievedService: 0, achievedProduct: 0, payments: 0 });
   });
 
   it('reads targets in one handler statement', async () => {

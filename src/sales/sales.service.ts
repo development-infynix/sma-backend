@@ -35,6 +35,10 @@ type TargetRow = {
   product: number;
   /** Paid sales this month (service + product), for the progress bar. */
   achieved: number;
+  /** The same split by service and product, and how many paid payments made it. */
+  achievedService: number;
+  achievedProduct: number;
+  payments: number;
 };
 
 /**
@@ -73,14 +77,18 @@ export class SalesService {
       `with t as (
          select s.id, s.name, u.name as "managerName", s.cluster_id as "clusterId", cu.name as "clusterName",
                 coalesce(x.service, 0) as service, coalesce(x.product, 0) as product,
-                coalesce(a.achieved, 0) as achieved
+                coalesce(a.achieved, 0) as achieved,
+                coalesce(a.service, 0) as "achievedService", coalesce(a.product, 0) as "achievedProduct",
+                coalesce(a.payments, 0) as payments
          from salons s
          left join users u on u.id = s.manager_id
          left join users cu on cu.id = s.cluster_id
          left join sales_targets x on x.salon_id = s.id and x.month = $2::date
          -- Paid sales this month, for the card's progress bar; cancelled payments never count.
          left join lateral (
-           select sum(p.service + p.product)::bigint as achieved from payments p
+           select sum(p.service + p.product)::bigint as achieved, sum(p.service)::bigint as service,
+                  sum(p.product)::bigint as product, count(*)::int as payments
+           from payments p
            where p.salon_id = s.id and p.status = 'paid'
              and p.paid_on >= $2::date and p.paid_on < ($2::date + interval '1 month')::date
          ) a on true
@@ -89,7 +97,8 @@ export class SalesService {
        select coalesce((select json_agg(json_build_object(
                 'id', t.id, 'name', t.name, 'managerName', t."managerName",
                 'clusterId', t."clusterId", 'clusterName', t."clusterName",
-                'service', t.service, 'product', t.product, 'achieved', t.achieved)
+                'service', t.service, 'product', t.product, 'achieved', t.achieved,
+                'achievedService', t."achievedService", 'achievedProduct', t."achievedProduct", 'payments', t.payments)
                 order by (t."clusterName" is null), t."clusterName", t.name) from t), '[]') as salons,
               coalesce((select bool_or(t.service > 0 or t.product > 0) from t), false) as "hasAny",
               (select target_close_day from sales_settings limit 1) as "closeDay"`,
