@@ -458,7 +458,7 @@ export class CalendarService {
   async create(actor: Actor, input: CreateInput): Promise<CalendarEvent> {
     onlyFields(input, CREATE_FIELDS[input.type]);
     if (!eventTypes(actor).includes(input.type)) {
-      throw forbidden(input.type === 'announcement' ? 'Your role does not have Notices.' : 'Your role does not have Updates.');
+      throw forbidden(input.type === 'announcement' ? 'Your role does not have Notices.' : 'Your role does not have Tasks & meetings.');
     }
     if (input.type === 'meeting') return this.createMeeting(actor, input);
     if (input.type === 'announcement') return this.createAnnouncement(actor, input);
