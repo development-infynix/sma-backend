@@ -9,13 +9,8 @@ export const lists = pgTable(
     name: text('name').notNull(),
     sort: integer('sort').notNull(),
     editable: boolean('editable').notNull().default(true),
-    /** Points each of the salon's staff and its manager earn when the day is finally approved; null: none. */
-    points: integer('points'),
   },
-  (table) => [
-    check('lists_kind_check', sql`${table.kind} in ('day', 'closing', 'deepclean')`),
-    check('lists_points_check', sql`${table.points} is null or ${table.points} > 0`),
-  ],
+  (table) => [check('lists_kind_check', sql`${table.kind} in ('day', 'closing', 'deepclean')`)],
 );
 
 export const listItems = pgTable(
@@ -27,6 +22,11 @@ export const listItems = pgTable(
       .references(() => lists.id),
     text: text('text').notNull(),
     sort: integer('sort').notNull(),
+    /** Optional points; a checklist is worth the sum of its items' (points.md). */
+    points: integer('points'),
   },
-  (table) => [index('list_items_list_id_sort_idx').on(table.listId, table.sort)],
+  (table) => [
+    index('list_items_list_id_sort_idx').on(table.listId, table.sort),
+    check('list_items_points_check', sql`${table.points} is null or ${table.points} > 0`),
+  ],
 );
