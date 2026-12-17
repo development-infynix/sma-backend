@@ -126,9 +126,9 @@ export type DayList = {
   /** When its manager submitted this list; it is then locked. */
   submittedAt: string | null;
   submittedByName: string | null;
-  /** What each of the salon's staff and its manager earn once the day is finally approved; null: none. */
+  /** Its items' points added up: what each of the salon's staff and its manager earn once the day is finally approved; null: none. */
   points: number | null;
-  items: Array<{ id: string; text: string; checked: boolean }>;
+  items: Array<{ id: string; text: string; checked: boolean; points: number | null }>;
 };
 export type Day = DaySummary & { submittedByName: string | null; fillClosed: boolean; lists: DayList[] };
 
@@ -474,8 +474,8 @@ export class RecordsService {
     );
     if (made.rowCount === 0) return;
     await client.query(
-      `insert into record_items (record_id, item_id, list_id, list_name, list_sort, list_points, text, sort)
-       select $1, i.id, l.id, l.name, l.sort, l.points, i.text, i.sort
+      `insert into record_items (record_id, item_id, list_id, list_name, list_sort, text, sort, points)
+       select $1, i.id, l.id, l.name, l.sort, i.text, i.sort, i.points
        from list_items i join lists l on l.id = i.list_id
        where l.kind = 'day'`,
       [id],
@@ -503,8 +503,8 @@ export class RecordsService {
                                                   'submittedAt', ls.submitted_at, 'submittedByName', lb.name)
                                 order by x.list_sort, x.list_id)
                 from (
-                  select list_id, list_name, list_sort, max(list_points) as points,
-                         json_agg(json_build_object('id', item_id, 'text', text, 'checked', checked)
+                  select list_id, list_name, list_sort, sum(points)::int as points,
+                         json_agg(json_build_object('id', item_id, 'text', text, 'checked', checked, 'points', points)
                                   order by sort, item_id) as items
                   from record_items where record_id = r.id
                   group by list_id, list_name, list_sort
@@ -512,9 +512,10 @@ export class RecordsService {
                 left join record_list_submissions ls on ls.record_id = r.id and ls.list_id = x.list_id
                 left join users lb on lb.id = ls.submitted_by
               ) when $2::date = $3::date then (
-                select json_agg(json_build_object('id', l.id, 'name', l.name, 'points', l.points, 'submittedAt', null,
+                select json_agg(json_build_object('id', l.id, 'name', l.name, 'submittedAt', null,
+                                                  'points', (select sum(i.points)::int from list_items i where i.list_id = l.id),
                                                   'submittedByName', null, 'items', (
-                         select coalesce(json_agg(json_build_object('id', i.id, 'text', i.text, 'checked', false)
+                         select coalesce(json_agg(json_build_object('id', i.id, 'text', i.text, 'checked', false, 'points', i.points)
                                                   order by i.sort, i.id), '[]')
                          from list_items i where i.list_id = l.id
                        )) order by l.sort, l.id)

@@ -20,11 +20,12 @@ An award is given once: `(source, source_id, source_key, user_id)` is unique.
 
 ## Checklists (first source)
 
-- Admin may give each checklist points (a whole number, 1 to 1000) or none. Settings → Checklists, the award button on the list.
-- A salon day copies each list's points when it starts, as it copies the items (BR-16).
-- When the day is finally approved, each list with points gives them to every active staff member of the
-  salon and to its manager. Finally approved means: admin's approval, or the cluster manager's when admin
-  approval is off.
+- Admin may give each checklist item points (a whole number, 1 to 1000) or none: Settings → Checklists,
+  the award button on the item. A checklist is worth the sum of its items' points.
+- A salon day copies each item's points when it starts, as it copies the items (BR-16).
+- When the day is finally approved, each list gives the sum of its items' points to every active staff
+  member of the salon and to its manager (one award per person per list). Finally approved means:
+  admin's approval, or the cluster manager's when admin approval is off.
 - Nothing before the final approval; a day that is never approved gives nothing.
 
 ## Reading

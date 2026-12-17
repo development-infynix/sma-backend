@@ -16,9 +16,9 @@ export type PointAward = {
 export type PointsMonth = { month: string; total: number; awards: PointAward[] };
 
 /**
- * A salon day's final approval: each of its lists with points gives them to every active staff
- * member of the salon and to its manager, once (points.md). The points are the ones the day started
- * with. Call inside the approval's transaction.
+ * A salon day's final approval: each of its lists gives the sum of its items' points to every
+ * active staff member of the salon and to its manager, once (points.md). The points are the ones the
+ * day started with. Call inside the approval's transaction.
  */
 export async function awardChecklistPoints(client: PoolClient, recordId: string): Promise<void> {
   await client.query(
@@ -27,9 +27,9 @@ export async function awardChecklistPoints(client: PoolClient, recordId: string)
      from records r
      join salons s on s.id = r.salon_id
      join (
-       select list_id, max(list_name) as list_name, max(list_points) as points
+       select list_id, max(list_name) as list_name, sum(points)::int as points
        from record_items where record_id = $1 group by list_id
-     ) l on l.points is not null
+     ) l on l.points > 0
      join users u on u.active
        and ((u.role = 'staff' and u.salon_id = r.salon_id) or (u.role = 'manager' and u.id = s.manager_id))
      where r.id = $1

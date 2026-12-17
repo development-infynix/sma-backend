@@ -1,0 +1,1 @@
+ALTER TABLE "record_items" DROP COLUMN "list_points";

@@ -5,8 +5,12 @@ import { ErrorCodes } from '../common/codes.js';
 import { addDays, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 
-export type ChecklistItem = { id: string; text: string };
-/** `points`: what each of the salon's staff and its manager earn per approved day; null gives none. */
+/** `points`: optional; null gives none. */
+export type ChecklistItem = { id: string; text: string; points: number | null };
+/**
+ * `points`: the sum of its items' (null when none has any): what each of the salon's staff and its
+ * manager earn for an approved day (points.md).
+ */
 export type Checklist = { id: string; name: string; points: number | null; items: ChecklistItem[] };
 /**
  * Checklist config: India times (HH:MM) after which the day's checklist cannot change / be
@@ -71,8 +75,8 @@ export class ChecklistsService {
 
   async list(client: Pool | PoolClient = this.pool): Promise<Checklist[]> {
     const result = await client.query<Checklist>(
-      `select l.id, l.name, l.points,
-              coalesce(json_agg(json_build_object('id', i.id, 'text', i.text) order by i.sort, i.id)
+      `select l.id, l.name, sum(i.points)::int as points,
+              coalesce(json_agg(json_build_object('id', i.id, 'text', i.text, 'points', i.points) order by i.sort, i.id)
                        filter (where i.id is not null), '[]') as items
        from lists l
        left join list_items i on i.list_id = l.id
@@ -139,13 +143,13 @@ export class ChecklistsService {
     return this.deadlines();
   }
 
-  createList(name: string, items: string[], points: number | null = null): Promise<Checklist[]> {
+  createList(name: string, items: string[]): Promise<Checklist[]> {
     return this.edit(async (client) => {
       const id = randomUUID();
       await client.query(
-        `insert into lists (id, kind, name, sort, points)
-         select $1, 'day', $2, coalesce(max(sort), 0) + 1, $3 from lists where kind = 'day'`,
-        [id, name, points],
+        `insert into lists (id, kind, name, sort)
+         select $1, 'day', $2, coalesce(max(sort), 0) + 1 from lists where kind = 'day'`,
+        [id, name],
       );
       for (const [index, text] of items.entries()) {
         await client.query('insert into list_items (id, list_id, text, sort) values ($1, $2, $3, $4)', [
@@ -165,11 +169,11 @@ export class ChecklistsService {
     });
   }
 
-  /** A checklist's points (null: none). Days already started keep the points they started with. */
-  setPoints(id: string, points: number | null): Promise<Checklist[]> {
+  /** An item's points (null: none). Days already started keep the points they started with. */
+  setItemPoints(itemId: string, points: number | null): Promise<Checklist[]> {
     return this.edit(async (client) => {
-      await this.dayList(client, id);
-      await client.query('update lists set points = $2 where id = $1', [id, points]);
+      await this.dayItem(client, itemId);
+      await client.query('update list_items set points = $2 where id = $1', [itemId, points]);
     });
   }
 
