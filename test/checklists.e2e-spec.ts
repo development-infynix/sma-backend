@@ -39,6 +39,7 @@ beforeEach(async () => {
   await ctx.db.query("delete from settings where key in ('checklist_submit_by', 'checklist_approve_by', 'checklist_admin_approval')");
   await ctx.db.query('delete from checklist_days_off');
   await ctx.db.query('delete from point_awards');
+  await ctx.db.query('delete from record_rejections');
   await ctx.db.query('delete from records');
   await ctx.db.query('update list_items set points = null');
   await ctx.db.query("update salons set created_at = now() - interval '60 days'");
@@ -236,6 +237,69 @@ describe('approvals', () => {
     await submitAll();
     expect((await approve(divya).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
     expect((await approve(rahul, 's4').expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
+  });
+});
+
+describe('rejections', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  const approve = (cookie: string) => send('post', `/records/s1/${today}/approve`, cookie);
+  const reject = (cookie: string, body: object = { note: 'Floor not mopped' }) => send('post', `/records/s1/${today}/reject`, cookie, body);
+  const upload = (cookie: string, name = 'floor.png', buffer = PNG) =>
+    ctx.http().post(`${API}/records/files`).set('Origin', ORIGIN).set('Cookie', cookie).attach('file', buffer, name);
+  const submitAll = async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+  };
+
+  it('the cluster manager rejects at their turn with a note and photos; final, seen by the manager', async () => {
+    expect((await reject(rahul).expect(409)).body.error.code).toBe('CHECKLIST_INCOMPLETE');
+    await submitAll();
+    await reject(admin).expect(403); // the cluster manager's turn first
+    await reject(anjali).expect(403);
+    await reject(rahul, { note: '   ' }).expect(400);
+
+    await upload(anjali).expect(403);
+    await upload(rahul, 'notes.txt', Buffer.from('hello')).expect(415);
+    const photo = (await upload(rahul).expect(201)).body.data as { key: string };
+    expect(photo.key).toMatch(/^records\/c1\//);
+    const adminPhoto = (await upload(admin).expect(201)).body.data as { key: string };
+    expect((await reject(rahul, { note: 'x', photos: [adminPhoto.key] }).expect(400)).body.error.message).toBe('That photo does not belong to you.');
+    await reject(rahul, { note: 'x', photos: Array.from({ length: 6 }, (_, i) => `records/c1/${i}.png`) }).expect(400);
+
+    const rejected = (await reject(rahul, { note: 'Floor not mopped', photos: [photo.key] }).expect(200)).body.data;
+    expect(rejected).toMatchObject({ approval: 'rejected', rejectedBy: 'Rahul Menon', rejectionNote: 'Floor not mopped' });
+    expect(rejected.rejectionPhotos).toHaveLength(1);
+    expect(rejected.rejectionPhotos[0].url).toContain('/api/v1/files');
+
+    const seen = await day(anjali);
+    expect(seen).toMatchObject({ approval: 'rejected', rejectionNote: 'Floor not mopped' });
+    expect((seen as unknown as { rejectionPhotos: unknown[] }).rejectionPhotos).toHaveLength(1);
+    const listed = (await get(`/records?from=${today}&to=${today}&salonIds=s1`, anjali).expect(200)).body.data[0];
+    expect(listed).toMatchObject({ approval: 'rejected', rejectedBy: 'Rahul Menon' });
+
+    // Final: no approval, no second rejection, no points.
+    expect((await approve(rahul).expect(409)).body.error.message).toBe('This day was rejected.');
+    expect((await approve(admin).expect(409)).body.error.message).toBe('This day was rejected.');
+    await reject(rahul).expect(409);
+    expect((await get('/points/mine', nisha).expect(200)).body.data.total).toBe(0);
+  });
+
+  it('admin rejects after the cluster manager approved; no points', async () => {
+    const [first] = await lists();
+    await send('put', `/checklists/items/${first!.items[0]!.id}/points`, admin, { points: 5 }).expect(200);
+    await submitAll();
+    await approve(rahul).expect(200);
+    await reject(rahul).expect(409); // already approved at their level
+    const rejected = (await reject(admin, { note: 'Photos from the visit show the shelves empty' }).expect(200)).body.data;
+    expect(rejected).toMatchObject({ approval: 'rejected', rejectedBy: 'Head Office Admin', clusterApprovedBy: 'Rahul Menon' });
+    expect((await get('/points/mine', nisha).expect(200)).body.data.total).toBe(0);
+  });
+
+  it('a day already finally approved cannot be rejected', async () => {
+    await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: false }).expect(200);
+    await submitAll();
+    await approve(rahul).expect(200);
+    await reject(admin).expect(409);
   });
 });
 
