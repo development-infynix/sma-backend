@@ -1,4 +1,4 @@
-import { boolean, check, date, index, integer, pgTable, primaryKey, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import { boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { salons, users } from './organization.js';
 
@@ -61,6 +61,24 @@ export const recordApprovals = pgTable(
     primaryKey({ columns: [table.recordId, table.level] }),
     check('record_approvals_level_check', sql`${table.level} in ('cluster', 'admin')`),
   ],
+);
+
+/**
+ * A submitted salon day rejected by whoever's turn it was to approve it (the cluster manager, or admin
+ * after them): final, so the day is never approved and gives no points. A note, and up to five photos
+ * (storage keys under `records/<rejecter>/`).
+ */
+export const recordRejections = pgTable(
+  'record_rejections',
+  {
+    recordId: text('record_id').primaryKey().references(() => records.id, { onDelete: 'cascade' }),
+    level: text('level').notNull(),
+    rejectedBy: text('rejected_by').notNull().references(() => users.id),
+    rejectedAt: timestamp('rejected_at', { withTimezone: true }).notNull().defaultNow(),
+    note: text('note').notNull(),
+    photos: jsonb('photos').$type<Array<{ key: string; name: string; contentType: string }>>().notNull().default([]),
+  },
+  (table) => [check('record_rejections_level_check', sql`${table.level} in ('cluster', 'admin')`)],
 );
 
 /** The day's items as they were when it started; `item_id` points at the original row. */

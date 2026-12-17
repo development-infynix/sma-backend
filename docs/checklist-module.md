@@ -111,6 +111,13 @@ figures or deep cleaning for now; those can be added later.
     ("The cluster manager approves first." while it waits for them; admin alone when the salon has no cluster manager).
     Needs every list submitted (`CHECKLIST_INCOMPLETE`); each level once (`RECORD_LOCKED`). Every day carries
     `approval` (waiting_cluster / waiting_admin / approved), `needsCluster` and who approved each level and when.
+  - `POST /records/:salonId/:date/reject` `{note, photos?}` (2026-12-17): whoever's turn it is to approve (the same
+    checks as approving) rejects the day instead, with a note (1–1000 characters) and up to five photo keys from
+    `POST /records/files` (multipart `file`, JPEG/PNG/WebP, at most 10 MB, cluster manager or admin; keys under
+    `records/<their id>/`, only their own accepted). Final: `approval` becomes `rejected`, approving or rejecting again is
+    `RECORD_LOCKED` ("This day was rejected."), and no points are given. A day already finally approved cannot be
+    rejected. Table `record_rejections(record_id, level, rejected_by, rejected_at, note, photos jsonb)` (migration
+    0047). Every day carries `rejectedAt`, `rejectedBy`, `rejectionNote`; one day also `rejectionPhotos` (signed links).
   - `GET /checklists/config` (admin, managers) and `PUT /checklists/config` (admin) `{submitBy, approveBy, exemptDays}`:
     `exemptDays` are weekdays 0 (Sunday) … 6, at most 6 (table `checklist_days_off(from_date, days)`, a PUT adds the row from tomorrow; ticking or submitting on one is
     `RECORD_LOCKED` "There is no checklist today.", started or not);

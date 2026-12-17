@@ -330,6 +330,13 @@
       "when": 1797502758708,
       "tag": "0046_drop_list_points",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797508031364,
+      "tag": "0047_record_rejections",
+      "breakpoints": true
     }
   ]
 }

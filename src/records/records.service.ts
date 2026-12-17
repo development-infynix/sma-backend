@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { InjectDisk, type StorageDisk } from '@nestjs/storage';
 import type { Pool, PoolClient } from 'pg';
 import type { Actor } from '../auth/actor.js';
 import { ErrorCodes } from '../common/codes.js';
@@ -8,12 +9,14 @@ import { ADMIN_APPROVAL, APPROVE_BY, parseDays, SUBMIT_BY } from '../checklists/
 import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
 import { awardChecklistPoints } from '../points/points.service.js';
+import { safeFilename, sniffFile } from '../storage/file-type.js';
+import { FILES_DISK } from '../storage/storage.options.js';
 
 /** not started / in progress: today; missed: an earlier day never submitted. */
 export type DayStatus = 'not_started' | 'in_progress' | 'submitted' | 'missed' | 'exempt';
 
 /** Where a submitted day is in its two approvals; null until the day is submitted. */
-export type Approval = 'waiting_cluster' | 'waiting_admin' | 'approved' | 'expired' | null;
+export type Approval = 'waiting_cluster' | 'waiting_admin' | 'approved' | 'rejected' | 'expired' | null;
 
 export type DaySummary = {
   salonId: string;
@@ -38,6 +41,10 @@ export type DaySummary = {
   clusterApprovedBy: string | null;
   adminApprovedAt: string | null;
   adminApprovedBy: string | null;
+  /** Rejected by whoever's turn it was: final, no points. */
+  rejectedAt: string | null;
+  rejectedBy: string | null;
+  rejectionNote: string | null;
 };
 
 type ApprovalRow = {
@@ -51,6 +58,10 @@ type ApprovalRow = {
   cluster_by: string | null;
   admin_at: Date | null;
   admin_by: string | null;
+  rejected_at: Date | null;
+  rejected_by: string | null;
+  rejection_note: string | null;
+  rejection_photos: Array<{ key: string; name: string; contentType: string }> | null;
 };
 
 /** The approval columns every day query adds (salon `s`, record `r`); `day` is the SQL for the day's date. */
@@ -62,11 +73,14 @@ const approvalColumns = (day: string) => `(select days from checklist_days_off w
               coalesce((select value from settings where key = '${ADMIN_APPROVAL}'), '') <> 'off' as admin_approval,
               coalesce(ca.final, false) as cluster_final,
               ca.approved_at as cluster_at, cu.name as cluster_by,
-              aa.approved_at as admin_at, au.name as admin_by`;
+              aa.approved_at as admin_at, au.name as admin_by,
+              rj.rejected_at, ru.name as rejected_by, rj.note as rejection_note, rj.photos as rejection_photos`;
 const APPROVAL_JOINS = `left join record_approvals ca on ca.record_id = r.id and ca.level = 'cluster'
        left join users cu on cu.id = ca.approved_by
        left join record_approvals aa on aa.record_id = r.id and aa.level = 'admin'
-       left join users au on au.id = aa.approved_by`;
+       left join users au on au.id = aa.approved_by
+       left join record_rejections rj on rj.record_id = r.id
+       left join users ru on ru.id = rj.rejected_by`;
 
 /** A weekday with no checklist (admin's config). */
 function isExempt(date: string, exemptDays: string | null): boolean {
@@ -98,7 +112,9 @@ function approvalOf(submitted: boolean, date: string, row: ApprovalRow) {
   const needsAdmin = !row.cluster_final && (row.admin_approval || !row.needs_cluster);
   const approval: Approval = !submitted
     ? null
-    : row.admin_at || (row.cluster_at && !needsAdmin)
+    : row.rejected_at
+      ? 'rejected'
+      : row.admin_at || (row.cluster_at && !needsAdmin)
       ? 'approved'
       : approvalsClosed(date, row.approve_by)
         ? 'expired'
@@ -117,6 +133,9 @@ function approvalOf(submitted: boolean, date: string, row: ApprovalRow) {
     clusterApprovedBy: row.cluster_by,
     adminApprovedAt: row.admin_at ? row.admin_at.toISOString() : null,
     adminApprovedBy: row.admin_by,
+    rejectedAt: row.rejected_at ? row.rejected_at.toISOString() : null,
+    rejectedBy: row.rejected_by,
+    rejectionNote: row.rejection_note,
   };
 }
 
@@ -130,7 +149,13 @@ export type DayList = {
   points: number | null;
   items: Array<{ id: string; text: string; checked: boolean; points: number | null }>;
 };
-export type Day = DaySummary & { submittedByName: string | null; fillClosed: boolean; lists: DayList[] };
+export type Day = DaySummary & {
+  submittedByName: string | null;
+  fillClosed: boolean;
+  lists: DayList[];
+  /** A rejected day's photos, each a short-lived link. */
+  rejectionPhotos: Array<{ url: string; name: string }>;
+};
 
 type DayRow = ApprovalRow & {
   salon_name: string;
@@ -140,6 +165,11 @@ type DayRow = ApprovalRow & {
   submitted_by_name: string | null;
   lists: DayList[] | null;
 };
+
+/** Rejection photos: phone pictures, so up to 10 MB each, at most five a day. */
+export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+export const MAX_PHOTOS = 5;
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 /** The longest range one list request may cover. */
 export const MAX_RANGE_DAYS = 92;
@@ -151,7 +181,10 @@ export const MAX_RANGE_DAYS = 92;
  */
 @Injectable()
 export class RecordsService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    @InjectDisk(FILES_DISK) private readonly files: StorageDisk,
+  ) {}
 
   async listDays(
     actor: Actor,
@@ -215,7 +248,7 @@ export class RecordsService {
        order by d.day desc, s.name, s.id`,
       [salonIds, start, end],
     );
-    return result.rows.map(({ exempt_days, submit_by, approve_by, needs_cluster, admin_approval, cluster_final, cluster_at, cluster_by, admin_at, admin_by, ...row }) => ({
+    return result.rows.map(({ exempt_days, submit_by, approve_by, needs_cluster, admin_approval, cluster_final, cluster_at, cluster_by, admin_at, admin_by, rejected_at, rejected_by, rejection_note, rejection_photos, ...row }) => ({
       ...row,
       submittedAt: row.submittedAt ? row.submittedAt.toISOString() : null,
       status: this.status(row.status, row.date, today, submit_by, exempt_days),
@@ -230,6 +263,10 @@ export class RecordsService {
         cluster_by,
         admin_at,
         admin_by,
+        rejected_at,
+        rejected_by,
+        rejection_note,
+        rejection_photos,
       }),
     }));
   }
@@ -396,50 +433,9 @@ export class RecordsService {
    * (admin alone when the salon has no cluster manager). Each level once, in that order.
    */
   async approve(actor: Actor, salonId: string, date: string): Promise<Day> {
-    this.checkDate(date);
-    if (actor.role !== 'cluster' && actor.role !== 'admin') {
-      throw new HttpException(
-        { code: ErrorCodes.FORBIDDEN, message: 'Only the cluster manager or admin approves a checklist.' },
-        HttpStatus.FORBIDDEN,
-      );
-    }
-    assertSalonAccess(actor, salonId);
-    const { submitBy, approveBy, adminApproval } = await this.deadlines();
-    if (!approvalsOpen(date, submitBy)) throw this.locked(`Approvals open at ${clockLabel(submitBy!)}, when the checklists close.`);
-    if (approvalsClosed(date, approveBy)) {
-      throw this.locked(`Approvals for this day closed at ${clockLabel(approveBy!)}.`);
-    }
+    const { adminApproval } = await this.checkApprover(actor, salonId, date, 'approve');
     return this.inTransaction(async (client) => {
-      const found = await client.query<{ id: string; status: string; needs_cluster: boolean }>(
-        `select r.id, r.status, s.cluster_id is not null as needs_cluster
-         from records r join salons s on s.id = r.salon_id
-         where r.salon_id = $1 and r.date = $2 for update of r`,
-        [salonId, date],
-      );
-      const record = found.rows[0];
-      if (!record || record.status !== 'submitted') {
-        throw new HttpException(
-          { code: ErrorCodes.CHECKLIST_INCOMPLETE, message: 'Every list must be submitted before the day can be approved.' },
-          HttpStatus.CONFLICT,
-        );
-      }
-      const done = await client.query<{ level: string }>('select level from record_approvals where record_id = $1', [record.id]);
-      const levels = done.rows.map((row) => row.level);
-      const level = actor.role === 'cluster' ? 'cluster' : 'admin';
-      if (levels.includes(level)) throw this.locked('This day is already approved at your level.');
-      if (level === 'admin' && record.needs_cluster && !adminApproval) {
-        throw new HttpException(
-          { code: ErrorCodes.FORBIDDEN, message: "Admin approval is off: the cluster manager's approval is final." },
-          HttpStatus.FORBIDDEN,
-        );
-      }
-      if (level === 'admin' && record.needs_cluster && !levels.includes('cluster')) {
-        throw new HttpException(
-          { code: ErrorCodes.FORBIDDEN, message: 'The cluster manager approves first.' },
-          HttpStatus.FORBIDDEN,
-        );
-      }
-      if (level === 'cluster' && levels.includes('admin')) throw this.locked('Admin has already approved this day.');
+      const { record, level } = await this.turn(client, actor, salonId, date, adminApproval, 'approves');
       // With admin approval off, the cluster manager's approval is final, and stays so.
       await client.query('insert into record_approvals (record_id, level, approved_by, final) values ($1, $2, $3, $4)', [
         record.id,
@@ -451,6 +447,113 @@ export class RecordsService {
       if (level === 'admin' || !adminApproval) await awardChecklistPoints(client, record.id);
       return this.readDay(client, salonId, date);
     });
+  }
+
+  /**
+   * Whoever's turn it is to approve a submitted day may reject it instead, with a note and up to five
+   * photos they uploaded (`upload`). Final: the day is never approved and gives no points.
+   */
+  async reject(actor: Actor, salonId: string, date: string, note: string, photoKeys: string[] = []): Promise<Day> {
+    const { adminApproval } = await this.checkApprover(actor, salonId, date, 'reject');
+    const photos = await Promise.all(photoKeys.map((key) => this.ownPhoto(actor, key)));
+    return this.inTransaction(async (client) => {
+      const { record, level } = await this.turn(client, actor, salonId, date, adminApproval, 'rejects');
+      await client.query(
+        'insert into record_rejections (record_id, level, rejected_by, note, photos) values ($1, $2, $3, $4, $5::jsonb)',
+        [record.id, level, actor.id, note, JSON.stringify(photos)],
+      );
+      return this.readDay(client, salonId, date);
+    });
+  }
+
+  /** A rejection photo (§ rejections): multipart image, at most 10 MB; returns its key for `reject`. */
+  async upload(actor: Actor, input: { buffer: Buffer; filename: string }): Promise<{ key: string; name: string; contentType: string }> {
+    if (actor.role !== 'cluster' && actor.role !== 'admin') {
+      throw new HttpException({ code: ErrorCodes.FORBIDDEN, message: 'Only the cluster manager or admin rejects a checklist.' }, HttpStatus.FORBIDDEN);
+    }
+    if (input.buffer.length > PHOTO_MAX_BYTES) {
+      throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+    }
+    const detected = sniffFile(input.buffer, input.filename);
+    if (!detected || !PHOTO_TYPES.has(detected.contentType)) {
+      throw new HttpException({ code: ErrorCodes.INVALID_IMAGE, message: 'Use a JPEG, PNG or WebP photo.' }, HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+    }
+    const key = `records/${actor.id}/${randomUUID()}.${detected.extension}`;
+    const name = safeFilename(input.filename);
+    await this.files.put(key, input.buffer, {
+      contentType: detected.contentType,
+      contentLength: input.buffer.length,
+      contentDisposition: `inline; filename="${name}"`,
+      metadata: { originalname: name },
+    });
+    return { key, name, contentType: detected.contentType };
+  }
+
+  /** Role, salon and the approval window, before any write. */
+  private async checkApprover(actor: Actor, salonId: string, date: string, verb: 'approve' | 'reject') {
+    this.checkDate(date);
+    if (actor.role !== 'cluster' && actor.role !== 'admin') {
+      throw new HttpException(
+        { code: ErrorCodes.FORBIDDEN, message: `Only the cluster manager or admin ${verb === 'approve' ? 'approves' : 'rejects'} a checklist.` },
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    assertSalonAccess(actor, salonId);
+    const deadlines = await this.deadlines();
+    if (!approvalsOpen(date, deadlines.submitBy)) throw this.locked(`Approvals open at ${clockLabel(deadlines.submitBy!)}, when the checklists close.`);
+    if (approvalsClosed(date, deadlines.approveBy)) {
+      throw this.locked(`Approvals for this day closed at ${clockLabel(deadlines.approveBy!)}.`);
+    }
+    return deadlines;
+  }
+
+  /**
+   * The locked, submitted day and the caller's level, once it is their turn: the cluster manager first,
+   * then admin (unless the cluster manager's approval is final); never after a rejection.
+   */
+  private async turn(client: PoolClient, actor: Actor, salonId: string, date: string, adminApproval: boolean, verb: string) {
+    const found = await client.query<{ id: string; status: string; needs_cluster: boolean; rejected: boolean }>(
+      `select r.id, r.status, s.cluster_id is not null as needs_cluster,
+              exists (select 1 from record_rejections x where x.record_id = r.id) as rejected
+       from records r join salons s on s.id = r.salon_id
+       where r.salon_id = $1 and r.date = $2 for update of r`,
+      [salonId, date],
+    );
+    const record = found.rows[0];
+    if (!record || record.status !== 'submitted') {
+      throw new HttpException(
+        { code: ErrorCodes.CHECKLIST_INCOMPLETE, message: 'Every list must be submitted before the day can be approved.' },
+        HttpStatus.CONFLICT,
+      );
+    }
+    if (record.rejected) throw this.locked('This day was rejected.');
+    const done = await client.query<{ level: string; final: boolean }>('select level, final from record_approvals where record_id = $1', [record.id]);
+    const levels = done.rows.map((row) => row.level);
+    const level = actor.role === 'cluster' ? 'cluster' : 'admin';
+    if (levels.includes(level)) throw this.locked('This day is already approved at your level.');
+    // A day already finally approved (the cluster manager's, while admin approval was off) is not rejected.
+    if (verb === 'rejects' && done.rows.some((row) => row.final)) throw this.locked('This day is already approved.');
+    if (level === 'admin' && record.needs_cluster && !adminApproval) {
+      throw new HttpException(
+        { code: ErrorCodes.FORBIDDEN, message: "Admin approval is off: the cluster manager's approval is final." },
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    if (level === 'admin' && record.needs_cluster && !levels.includes('cluster')) {
+      throw new HttpException({ code: ErrorCodes.FORBIDDEN, message: `The cluster manager ${verb} first.` }, HttpStatus.FORBIDDEN);
+    }
+    if (level === 'cluster' && levels.includes('admin')) throw this.locked('Admin has already approved this day.');
+    return { record, level };
+  }
+
+  /** A photo the caller uploaded (never someone else's key). */
+  private async ownPhoto(actor: Actor, key: string): Promise<{ key: string; name: string; contentType: string }> {
+    const invalid = (message: string) => new HttpException({ code: ErrorCodes.VALIDATION, message }, HttpStatus.BAD_REQUEST);
+    if (!key.startsWith(`records/${actor.id}/`) || key.includes('..')) throw invalid('That photo does not belong to you.');
+    if (!(await this.files.exists(key))) throw invalid('That uploaded photo does not exist.');
+    const stat = await this.files.stat(key);
+    if (!PHOTO_TYPES.has(stat.contentType)) throw invalid('That upload is not a photo.');
+    return { key, name: stat.metadata.originalname || key.split('/').pop() || 'photo', contentType: stat.contentType };
   }
 
   /** Items of a submitted list cannot change. */
@@ -547,6 +650,12 @@ export class RecordsService {
       /** Ticking and submitting is over for this day. */
       fillClosed: date !== todayInKolkata() || fillingClosed(date, row.submit_by) || isExempt(date, row.exempt_days),
       lists,
+      rejectionPhotos: await Promise.all(
+        (row.rejection_photos ?? []).map(async (photo) => ({
+          url: await this.files.signedUrl(photo.key, { expiresIn: '15m', filename: photo.name, disposition: 'inline' }),
+          name: photo.name,
+        })),
+      ),
     };
   }
 
