@@ -13,6 +13,7 @@ import {
   Max,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -37,6 +38,22 @@ export class CreateListDto extends ListNameDto {
   @MinLength(1, { each: true, message: 'Items cannot be empty.' })
   @MaxLength(200, { each: true, message: 'Items are at most 200 characters.' })
   items!: string[];
+
+  /** Optional points for the new checklist. */
+  @IsOptional()
+  @IsInt({ message: 'Points are a whole number.' })
+  @Min(1, { message: 'Points are at least 1. Leave it empty for no points.' })
+  @Max(1000, { message: 'Points are at most 1000.' })
+  points?: number;
+}
+
+/** A checklist's points; null takes them off. */
+export class ListPointsDto {
+  @ValidateIf((input: ListPointsDto) => input.points !== null)
+  @IsInt({ message: 'Points are a whole number.' })
+  @Min(1, { message: 'Points are at least 1. Leave it empty for no points.' })
+  @Max(1000, { message: 'Points are at most 1000.' })
+  points!: number | null;
 }
 
 export class ItemTextDto {
