@@ -38,7 +38,9 @@ afterAll(async () => {
 beforeEach(async () => {
   await ctx.db.query("delete from settings where key in ('checklist_submit_by', 'checklist_approve_by', 'checklist_admin_approval')");
   await ctx.db.query('delete from checklist_days_off');
+  await ctx.db.query('delete from point_awards');
   await ctx.db.query('delete from records');
+  await ctx.db.query('update lists set points = null');
   await ctx.db.query("update salons set created_at = now() - interval '60 days'");
 });
 
@@ -234,6 +236,72 @@ describe('approvals', () => {
     await submitAll();
     expect((await approve(divya).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
     expect((await approve(rahul, 's4').expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
+  });
+});
+
+describe('points', () => {
+  const approve = (cookie: string) => send('post', `/records/s1/${today}/approve`, cookie);
+  const setPoints = (list: string, points: number | null, cookie = admin) => send('put', `/checklists/${list}/points`, cookie, { points });
+  const mine = async (cookie: string) => (await get('/points/mine', cookie).expect(200)).body.data as { total: number; awards: Array<{ label: string; points: number; earnedOn: string; salonName: string }> };
+  const submitAll = async () => {
+    for (const id of await itemIds()) await tick(id).expect(200);
+    expect((await submit()).status).toBe(200);
+  };
+
+  it('admin gives a checklist points, or none; only whole numbers from 1', async () => {
+    const [first] = await lists();
+    expect((await setPoints(first!.id, 10).expect(200)).body.data[0]).toMatchObject({ id: first!.id, points: 10 });
+    expect((await setPoints(first!.id, null).expect(200)).body.data[0].points).toBeNull();
+    await setPoints(first!.id, 0).expect(400);
+    await setPoints(first!.id, 2.5).expect(400);
+    await setPoints(first!.id, 5, rahul).expect(403);
+    await setPoints('nope', 5).expect(404);
+  });
+
+  it('the final approval gives each list\'s points to the salon\'s staff and manager, once', async () => {
+    const [first, second] = await lists();
+    await setPoints(first!.id, 10).expect(200);
+    await setPoints(second!.id, 5).expect(200);
+    const started = await day();
+    expect(started.lists.map((list) => (list as { points: number | null }).points).slice(0, 2)).toEqual([10, 5]);
+    await submitAll();
+    // A change after the day started is for later days.
+    await setPoints(first!.id, 50).expect(200);
+
+    await approve(rahul).expect(200);
+    expect((await mine(nisha)).total).toBe(0); // admin approval still to come
+    await approve(admin).expect(200);
+
+    const staff = await mine(nisha);
+    expect(staff.total).toBe(15);
+    expect(staff.awards).toHaveLength(2);
+    expect(staff.awards).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: first!.name, points: 10, earnedOn: today, salonName: 'Edappally' }),
+      expect.objectContaining({ label: second!.name, points: 5, earnedOn: today, salonName: 'Edappally' }),
+    ]));
+    expect((await mine(anjali)).total).toBe(15);
+    expect((await mine(fathima)).total).toBe(0); // another salon
+    expect((await mine(rahul)).total).toBe(0);
+    await get('/points/mine', admin).expect(403);
+    expect((await get(`/points/mine?month=${today.slice(0, 7)}`, nisha).expect(200)).body.data.total).toBe(15);
+    await get('/points/mine?month=2026-13', nisha).expect(400);
+  });
+
+  it('with admin approval off, the cluster manager\'s approval gives them', async () => {
+    await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: false }).expect(200);
+    const [first] = await lists();
+    await setPoints(first!.id, 7).expect(200);
+    await submitAll();
+    await approve(rahul).expect(200);
+    expect((await mine(nisha)).total).toBe(7);
+    expect((await mine(anjali)).total).toBe(7);
+  });
+
+  it('a day with no points gives none', async () => {
+    await submitAll();
+    await approve(rahul).expect(200);
+    await approve(admin).expect(200);
+    expect((await mine(nisha)).total).toBe(0);
   });
 });
 

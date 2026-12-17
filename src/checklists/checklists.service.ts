@@ -6,7 +6,8 @@ import { addDays, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 
 export type ChecklistItem = { id: string; text: string };
-export type Checklist = { id: string; name: string; items: ChecklistItem[] };
+/** `points`: what each of the salon's staff and its manager earn per approved day; null gives none. */
+export type Checklist = { id: string; name: string; points: number | null; items: ChecklistItem[] };
 /**
  * Checklist config: India times (HH:MM) after which the day's checklist cannot change / be
  * approved (null: no limit), and weekdays with no checklist (0 Sunday … 6 Saturday).
@@ -70,7 +71,7 @@ export class ChecklistsService {
 
   async list(client: Pool | PoolClient = this.pool): Promise<Checklist[]> {
     const result = await client.query<Checklist>(
-      `select l.id, l.name,
+      `select l.id, l.name, l.points,
               coalesce(json_agg(json_build_object('id', i.id, 'text', i.text) order by i.sort, i.id)
                        filter (where i.id is not null), '[]') as items
        from lists l
@@ -138,13 +139,13 @@ export class ChecklistsService {
     return this.deadlines();
   }
 
-  createList(name: string, items: string[]): Promise<Checklist[]> {
+  createList(name: string, items: string[], points: number | null = null): Promise<Checklist[]> {
     return this.edit(async (client) => {
       const id = randomUUID();
       await client.query(
-        `insert into lists (id, kind, name, sort)
-         select $1, 'day', $2, coalesce(max(sort), 0) + 1 from lists where kind = 'day'`,
-        [id, name],
+        `insert into lists (id, kind, name, sort, points)
+         select $1, 'day', $2, coalesce(max(sort), 0) + 1, $3 from lists where kind = 'day'`,
+        [id, name, points],
       );
       for (const [index, text] of items.entries()) {
         await client.query('insert into list_items (id, list_id, text, sort) values ($1, $2, $3, $4)', [
@@ -161,6 +162,14 @@ export class ChecklistsService {
     return this.edit(async (client) => {
       await this.dayList(client, id);
       await client.query('update lists set name = $2 where id = $1', [id, name]);
+    });
+  }
+
+  /** A checklist's points (null: none). Days already started keep the points they started with. */
+  setPoints(id: string, points: number | null): Promise<Checklist[]> {
+    return this.edit(async (client) => {
+      await this.dayList(client, id);
+      await client.query('update lists set points = $2 where id = $1', [id, points]);
     });
   }
 

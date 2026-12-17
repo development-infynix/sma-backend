@@ -7,6 +7,7 @@ import { addDays, clockLabel, daysBetween, isDate, nowInKolkata, todayInKolkata 
 import { ADMIN_APPROVAL, APPROVE_BY, parseDays, SUBMIT_BY } from '../checklists/checklists.service.js';
 import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
+import { awardChecklistPoints } from '../points/points.service.js';
 
 /** not started / in progress: today; missed: an earlier day never submitted. */
 export type DayStatus = 'not_started' | 'in_progress' | 'submitted' | 'missed' | 'exempt';
@@ -125,6 +126,8 @@ export type DayList = {
   /** When its manager submitted this list; it is then locked. */
   submittedAt: string | null;
   submittedByName: string | null;
+  /** What each of the salon's staff and its manager earn once the day is finally approved; null: none. */
+  points: number | null;
   items: Array<{ id: string; text: string; checked: boolean }>;
 };
 export type Day = DaySummary & { submittedByName: string | null; fillClosed: boolean; lists: DayList[] };
@@ -444,6 +447,8 @@ export class RecordsService {
         actor.id,
         level === 'cluster' && !adminApproval,
       ]);
+      // The final approval gives each list's points to the salon's staff and its manager (points.md).
+      if (level === 'admin' || !adminApproval) await awardChecklistPoints(client, record.id);
       return this.readDay(client, salonId, date);
     });
   }
@@ -469,8 +474,8 @@ export class RecordsService {
     );
     if (made.rowCount === 0) return;
     await client.query(
-      `insert into record_items (record_id, item_id, list_id, list_name, list_sort, text, sort)
-       select $1, i.id, l.id, l.name, l.sort, i.text, i.sort
+      `insert into record_items (record_id, item_id, list_id, list_name, list_sort, list_points, text, sort)
+       select $1, i.id, l.id, l.name, l.sort, l.points, i.text, i.sort
        from list_items i join lists l on l.id = i.list_id
        where l.kind = 'day'`,
       [id],
@@ -494,11 +499,11 @@ export class RecordsService {
       `select s.name as salon_name, r.status, m.name as manager_name, r.submitted_at,
               b.name as submitted_by_name, ${approvalColumns('$2::date')},
               case when r.id is not null then (
-                select json_agg(json_build_object('id', x.list_id, 'name', x.list_name, 'items', x.items,
+                select json_agg(json_build_object('id', x.list_id, 'name', x.list_name, 'points', x.points, 'items', x.items,
                                                   'submittedAt', ls.submitted_at, 'submittedByName', lb.name)
                                 order by x.list_sort, x.list_id)
                 from (
-                  select list_id, list_name, list_sort,
+                  select list_id, list_name, list_sort, max(list_points) as points,
                          json_agg(json_build_object('id', item_id, 'text', text, 'checked', checked)
                                   order by sort, item_id) as items
                   from record_items where record_id = r.id
@@ -507,7 +512,7 @@ export class RecordsService {
                 left join record_list_submissions ls on ls.record_id = r.id and ls.list_id = x.list_id
                 left join users lb on lb.id = ls.submitted_by
               ) when $2::date = $3::date then (
-                select json_agg(json_build_object('id', l.id, 'name', l.name, 'submittedAt', null,
+                select json_agg(json_build_object('id', l.id, 'name', l.name, 'points', l.points, 'submittedAt', null,
                                                   'submittedByName', null, 'items', (
                          select coalesce(json_agg(json_build_object('id', i.id, 'text', i.text, 'checked', false)
                                                   order by i.sort, i.id), '[]')

@@ -72,6 +72,8 @@ export const recordItems = pgTable(
     listId: text('list_id').notNull(),
     listName: text('list_name').notNull(),
     listSort: integer('list_sort').notNull(),
+    /** The list's points when the day started (repeated on each of its items); null: none. */
+    listPoints: integer('list_points'),
     text: text('text').notNull(),
     sort: integer('sort').notNull(),
     checked: boolean('checked').notNull().default(false),

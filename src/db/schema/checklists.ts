@@ -9,8 +9,13 @@ export const lists = pgTable(
     name: text('name').notNull(),
     sort: integer('sort').notNull(),
     editable: boolean('editable').notNull().default(true),
+    /** Points each of the salon's staff and its manager earn when the day is finally approved; null: none. */
+    points: integer('points'),
   },
-  (table) => [check('lists_kind_check', sql`${table.kind} in ('day', 'closing', 'deepclean')`)],
+  (table) => [
+    check('lists_kind_check', sql`${table.kind} in ('day', 'closing', 'deepclean')`),
+    check('lists_points_check', sql`${table.points} is null or ${table.points} > 0`),
+  ],
 );
 
 export const listItems = pgTable(

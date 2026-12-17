@@ -1,0 +1,33 @@
+# Points
+
+Points reward the people who run the salons. Everyone but admin can earn them. Modules give points;
+one ledger records them; Incentives (later) adds them up.
+
+## The ledger
+
+`point_awards`: one row per person per award.
+
+| Column | Meaning |
+| --- | --- |
+| `user_id`, `salon_id` | Who earned it, at which salon |
+| `source` | The module that gave it: `checklist` now, `contest` next |
+| `source_id`, `source_key` | What gave it (a checklist award: the salon day and the list) |
+| `label` | What people read, for example "Opening checklist" |
+| `points` | Copied in when awarded: later changes never rewrite an award |
+| `earned_on` | The day it counts for (India date), so the month it falls in |
+
+An award is given once: `(source, source_id, source_key, user_id)` is unique.
+
+## Checklists (first source)
+
+- Admin may give each checklist points (a whole number, 1 to 1000) or none. Settings → Checklists, the award button on the list.
+- A salon day copies each list's points when it starts, as it copies the items (BR-16).
+- When the day is finally approved, each list with points gives them to every active staff member of the
+  salon and to its manager. Finally approved means: admin's approval, or the cluster manager's when admin
+  approval is off.
+- Nothing before the final approval; a day that is never approved gives nothing.
+
+## Reading
+
+`GET /points/mine?month=YYYY-MM` (default this month): the caller's total and each award, newest first.
+Cluster, manager, staff and HR; admin earns none. The sidebar's account card shows this month's total.
