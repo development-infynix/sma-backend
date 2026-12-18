@@ -1,0 +1,241 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { addDays, todayInKolkata } from '../src/common/dates.js';
+import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
+
+let ctx: TestContext;
+let admin: string;
+let rahul: string; // cluster c1: s1, s2, s3
+let anjali: string; // m1, manager of s1
+let fathima: string; // manager of s2
+let nisha: string; // st1, staff of s1
+const today = todayInKolkata();
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+
+beforeAll(async () => {
+  ctx = await createTestContext();
+  [admin, rahul, anjali, fathima, nisha] = await Promise.all(
+    (['admin', 'rahul', 'anjali', 'fathima', 'nisha'] as const).map((who) => login(ctx, who)),
+  ) as [string, string, string, string, string];
+});
+afterAll(async () => {
+  await ctx?.close();
+});
+
+type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
+const send = (method: Method, path: string, cookie: string, body?: object) => {
+  const req = ctx.http()[method](API + path).set('Origin', ORIGIN).set('Cookie', cookie);
+  return body ? req.send(body) : req;
+};
+const rule = (on: boolean, points: number | null, custom = true) =>
+  ctx.db.query(
+    `insert into settings (key, value) values ('points_deep_clean', $1) on conflict (key) do update set value = excluded.value`,
+    [JSON.stringify({ on, points, custom, since: null })],
+  );
+const create = (cookie: string, body: object = {}) =>
+  send('post', '/deepclean', cookie, { salonIds: ['s1'], date: today, points: null, ...body });
+const make = async (body: object = {}) => ((await create(admin, body).expect(201)).body.data as Array<{ id: string }>)[0]!.id;
+const read = async (id: string, cookie = admin) => (await send('get', `/deepclean/${id}`, cookie).expect(200)).body.data;
+const photo = (id: string, side: string, cookie = anjali, buffer = PNG) =>
+  ctx.http().post(`${API}/deepclean/${id}/photos/${side}`).set('Origin', ORIGIN).set('Cookie', cookie).attach('file', buffer, 'floor.png');
+const tickAll = async (id: string) => {
+  const items = ((await read(id)).items as Array<{ id: string }>).map((item) => ({ id: item.id, checked: true }));
+  return send('patch', `/deepclean/${id}/items`, anjali, { items }).expect(200);
+};
+const submit = (id: string, cookie = anjali) => send('post', `/deepclean/${id}/submit`, cookie, { notes: 'Drain is loose' });
+const finish = async (id: string) => {
+  await tickAll(id);
+  await photo(id, 'before').expect(201);
+  await photo(id, 'after').expect(201);
+  return (await submit(id).expect(200)).body.data;
+};
+const approve = (id: string, cookie: string) => send('post', `/deepclean/${id}/approve`, cookie);
+const redo = (id: string, cookie: string, note: string) => send('post', `/deepclean/${id}/redo`, cookie, { note });
+const awards = async (id: string) =>
+  (await ctx.db.query<{ user_id: string; points: number; earned_on: string }>(
+    `select user_id, points, earned_on::text from point_awards where source = 'deepclean' and source_id = $1 order by user_id`,
+    [id],
+  )).rows;
+
+beforeEach(async () => {
+  await ctx.db.query("delete from point_awards where source = 'deepclean'");
+  await ctx.db.query('delete from deep_cleans');
+  await ctx.db.query("delete from settings where key = 'checklist_admin_approval'");
+  await ctx.db.query(
+    "insert into role_menus (role, menu) values ('cluster', 'deepclean'), ('manager', 'deepclean'), ('staff', 'deepclean') on conflict do nothing",
+  );
+  await rule(true, 40);
+});
+
+describe('creating', () => {
+  it('admin and a cluster manager with the menu create; managers and staff never', async () => {
+    const made = (await create(rahul, { salonIds: ['s1', 's2'], points: 75 }).expect(201)).body.data;
+    expect(made).toHaveLength(2);
+    expect(made[0]).toMatchObject({ salonId: 's1', status: 'due', points: 75, done: 0, total: 7, canDelete: true });
+    await create(admin, { salonIds: ['s4'] }).expect(201);
+    const tomorrow = addDays(today, 1);
+    expect((await create(rahul, { salonIds: ['s4'], date: tomorrow }).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
+    await create(anjali, { date: tomorrow }).expect(403);
+    await create(nisha, { date: tomorrow }).expect(403);
+    await ctx.db.query("delete from role_menus where role = 'cluster' and menu = 'deepclean'");
+    await create(rahul, { date: tomorrow }).expect(403);
+    await send('get', '/deepclean', rahul).expect(403);
+  });
+
+  it('is one a salon a day, all or none, from today', async () => {
+    await make();
+    const res = await create(admin, { salonIds: ['s1', 's2'] }).expect(409);
+    expect(res.body.error.message).toBe('Edappally already has a deep clean on that date.');
+    expect((await send('get', '/deepclean', admin).expect(200)).body.data.items).toHaveLength(1);
+    await create(admin, { date: addDays(today, -1) }).expect(400);
+    await create(admin, { date: '2027-02-31' }).expect(400);
+    await create(admin, { salonIds: [] }).expect(400);
+  });
+
+  it('uses the default points, or its own only while custom is on', async () => {
+    const id = await make();
+    expect((await read(id)).points).toBe(40);
+    await rule(true, 60, false);
+    expect((await read(id)).points).toBe(60);
+    await create(admin, { salonIds: ['s2'], points: 5 }).expect(400);
+    await rule(true, null);
+    expect((await create(admin, { salonIds: ['s2'] }).expect(400)).body.error.message).toContain('No default points');
+    await create(admin, { salonIds: ['s2'], points: 5 }).expect(201);
+    await rule(false, 60);
+    await create(admin, { salonIds: ['s3'] }).expect(201);
+    await create(admin, { salonIds: ['s4'], points: 5 }).expect(400);
+  });
+
+  it('is deleted by admin or its creator, until submitted', async () => {
+    const id = await make();
+    await send('delete', `/deepclean/${id}`, rahul).expect(403);
+    await send('delete', `/deepclean/${id}`, anjali).expect(403);
+    await finish(id);
+    expect((await send('delete', `/deepclean/${id}`, admin).expect(409)).body.error.code).toBe('RECORD_LOCKED');
+    const other = await make({ salonIds: ['s2'] });
+    await send('delete', `/deepclean/${other}`, admin).expect(200);
+    await send('get', `/deepclean/${other}`, admin).expect(404);
+  });
+});
+
+describe('the salon manager', () => {
+  it('needs every tick and both photos, then it is locked', async () => {
+    const id = await make();
+    expect((await submit(id).expect(409)).body.error).toMatchObject({
+      code: 'DC_INCOMPLETE',
+      details: { missing: 7, photos: ['before', 'after'] },
+    });
+    await tickAll(id);
+    await photo(id, 'before').expect(201);
+    expect((await submit(id).expect(409)).body.error.details).toEqual({ missing: 0, photos: ['after'] });
+    await photo(id, 'after', anjali, Buffer.from('hello')).expect(415);
+    await photo(id, 'side').expect(400);
+    await photo(id, 'after').expect(201);
+    const sent = (await submit(id).expect(200)).body.data;
+    expect(sent).toMatchObject({ status: 'submitted', waitingFor: 'cluster', notes: 'Drain is loose', late: false });
+    expect(sent.before.url).toContain('/api/v1/files');
+    await submit(id).expect(409);
+    await photo(id, 'after').expect(409);
+    await send('patch', `/deepclean/${id}/items`, anjali, { items: [{ id: sent.items[0].id, checked: false }] }).expect(409);
+  });
+
+  it('only their own salon, only from its date; staff read', async () => {
+    const id = await make();
+    await send('get', `/deepclean/${id}`, fathima).expect(403);
+    await photo(id, 'before', fathima).expect(403);
+    await read(id, nisha);
+    await photo(id, 'before', nisha).expect(403);
+    await submit(id, admin).expect(403);
+    const later = await make({ date: addDays(today, 3) });
+    expect((await read(later)).status).toBe('upcoming');
+    expect((await photo(later, 'before').expect(409)).body.error.message).toBe('It opens on its date.');
+  });
+
+  it('may finish late, and it says so', async () => {
+    const id = await make();
+    await ctx.db.query('update deep_cleans set date = $2 where id = $1', [id, addDays(today, -2)]);
+    expect((await read(id)).status).toBe('overdue');
+    expect(await finish(id)).toMatchObject({ status: 'submitted', late: true });
+  });
+});
+
+describe('approval and points', () => {
+  it('the cluster manager, then admin, whose approval gives the points once', async () => {
+    const id = await make({ points: 75 });
+    await approve(id, rahul).expect(409);
+    await finish(id);
+    await approve(id, admin).expect(403);
+    await approve(id, anjali).expect(403);
+    expect((await approve(id, rahul).expect(200)).body.data).toMatchObject({
+      status: 'submitted',
+      waitingFor: 'admin',
+      clusterApprovedBy: 'Rahul Menon',
+    });
+    await approve(id, rahul).expect(409);
+    expect(await awards(id)).toEqual([]);
+    expect((await approve(id, admin).expect(200)).body.data).toMatchObject({ status: 'approved', points: 75 });
+    const given = await awards(id);
+    expect(given.map((row) => row.user_id)).toEqual(expect.arrayContaining(['m1', 'st1']));
+    expect(given.every((row) => row.points === 75 && row.earned_on === today)).toBe(true);
+    await approve(id, admin).expect(409);
+    await redo(id, admin, 'Again').expect(409);
+    expect((await send('get', '/deepclean', admin).expect(200)).body.data.items).toEqual([]);
+    expect((await send('get', '/deepclean?view=done', anjali).expect(200)).body.data).toMatchObject({ items: [{ id }], hasMore: false });
+  });
+
+  it('gives the default as it is at the approval, and nothing while off', async () => {
+    const id = await make();
+    await finish(id);
+    await approve(id, rahul).expect(200);
+    await rule(true, 55);
+    await approve(id, admin).expect(200);
+    expect((await awards(id))[0]!.points).toBe(55);
+    await rule(true, 99);
+    expect((await read(id)).points).toBe(55); // what was given
+
+    await ctx.db.query('delete from deep_cleans');
+    const none = await make({ points: 10 });
+    await finish(none);
+    await rule(false, 99);
+    await approve(none, rahul).expect(200);
+    expect((await approve(none, admin).expect(200)).body.data.points).toBeNull();
+    expect(await awards(none)).toEqual([]);
+  });
+
+  it('a redo needs a note, a new after photo, and both approvals again', async () => {
+    const id = await make();
+    await finish(id);
+    await approve(id, rahul).expect(200);
+    await redo(id, admin, '  ').expect(400);
+    const back = (await redo(id, admin, 'Vents are dusty').expect(200)).body.data;
+    expect(back).toMatchObject({ status: 'redo', redoNote: 'Vents are dusty', done: 7, after: null, clusterApprovedAt: null });
+    expect(back.before).not.toBeNull();
+    await submit(id).expect(409);
+    await photo(id, 'after').expect(201);
+    expect((await submit(id).expect(200)).body.data.waitingFor).toBe('cluster');
+  });
+
+  it('admin alone when the cluster manager does not have the menu', async () => {
+    const id = await make();
+    await finish(id);
+    await ctx.db.query("delete from role_menus where role = 'cluster' and menu = 'deepclean'");
+    expect(await read(id)).toMatchObject({ waitingFor: 'admin', needsCluster: false });
+    await approve(id, rahul).expect(403);
+    await approve(id, admin).expect(200);
+    expect((await awards(id)).length).toBeGreaterThan(1);
+  });
+
+  it("admin approval off: the cluster manager's is final, also for those already waiting", async () => {
+    const waiting = await make();
+    await finish(waiting);
+    await approve(waiting, rahul).expect(200);
+    await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: false }).expect(200);
+    expect(await read(waiting)).toMatchObject({ status: 'approved', needsAdmin: false, points: 40 });
+    expect((await awards(waiting)).length).toBeGreaterThan(1);
+
+    await ctx.db.query('delete from deep_cleans');
+    const id = await make();
+    await finish(id);
+    expect((await approve(id, rahul).expect(200)).body.data.status).toBe('approved');
+    expect((await awards(id)).length).toBeGreaterThan(1);
+  });
+});

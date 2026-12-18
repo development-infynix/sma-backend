@@ -3,6 +3,7 @@ import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import { ErrorCodes } from '../common/codes.js';
 import { addDays, todayInKolkata } from '../common/dates.js';
+import { finishWaitingDeepCleans } from '../deepclean/final.js';
 import { PG_POOL } from '../db/tokens.js';
 import { awardApprovalPoints } from '../points/applications.js';
 import { awardChecklistPoints } from '../points/points.service.js';
@@ -134,6 +135,7 @@ export class ChecklistsService {
           await awardChecklistPoints(client, id);
           await awardApprovalPoints(client, id);
         }
+        await finishWaitingDeepCleans(client);
       }
       const pairs = [
         [SUBMIT_BY, submitBy],

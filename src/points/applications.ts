@@ -97,6 +97,26 @@ export async function awardRejectionPoints(client: PoolClient, recordId: string)
 }
 
 /**
+ * A deep clean's final approval: its own points, or the default, to every active staff member of the salon
+ * and its manager, once each. Nothing while deep clean points are off. Call inside its transaction.
+ */
+export async function awardDeepCleanPoints(client: PoolClient, deepCleanId: string): Promise<void> {
+  const { deepClean } = await read(client);
+  if (!deepClean.on) return;
+  await client.query(
+    `insert into point_awards (id, user_id, salon_id, source, source_id, label, points, earned_on)
+     select gen_random_uuid()::text, u.id, d.salon_id, 'deepclean', d.id, 'Deep clean', coalesce(d.points, $2::int), d.date
+     from deep_cleans d
+     join salons s on s.id = d.salon_id
+     join users u on u.active
+       and ((u.role = 'staff' and u.salon_id = d.salon_id) or (u.role = 'manager' and u.id = s.manager_id))
+     where d.id = $1 and coalesce(d.points, $2::int) > 0
+     on conflict on constraint point_awards_once do nothing`,
+    [deepCleanId, deepClean.points],
+  );
+}
+
+/**
  * Brings the sales target points in line with the sales, for this month and the one before (payments may
  * be dated back): whoever reached their target has them, once a month; whoever no longer does (a payment
  * cancelled, a target raised) loses them. After that a month is left as it is.

@@ -46,9 +46,9 @@ in `settings` (`points_checklist_approval`, `points_target_completion`, `points_
   that award has no salon, so only admin and the cluster manager see it.
   A job settles it every minute for this month and the one before. If a target no longer holds (a payment
   cancelled, a target raised) the points are taken back. Months before it was switched on never earn.
-- **Deep clean** (`deepClean`): the points each completed deep clean event gives. They are the
-  default, always needed while it is on. `custom`: whoever creates an event chooses, its own points or the default. **Settings only for now:** the Deep
-  clean module is not built, so nothing awards them yet. It should read `readApplications`.
+- **Deep clean** (`deepClean`, `source` `deepclean`): the salon's active staff and its manager earn it for each deep
+  clean, at its final approval (deep-clean.md). The points are the default, always needed while it is on. `custom`:
+  whoever creates a deep clean chooses, its own points or the default.
 
 Switching one off stops new points; points already given stay. New points apply to later awards only.
 

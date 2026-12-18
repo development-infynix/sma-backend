@@ -10,3 +10,4 @@ export * from './clients.js';
 export * from './sales.js';
 export * from './leaves.js';
 export * from './points.js';
+export * from './deepclean.js';

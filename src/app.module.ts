@@ -7,6 +7,7 @@ import { EnvelopeInterceptor } from './common/envelope.interceptor.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { DatabaseModule } from './db/database.module.js';
 import { CalendarModule } from './calendar/calendar.module.js';
+import { DeepCleanModule } from './deepclean/deepclean.module.js';
 import { ClientsModule } from './clients/clients.module.js';
 import { ChecklistsModule } from './checklists/checklists.module.js';
 import { PermissionsModule } from './permissions/permissions.module.js';
@@ -40,6 +41,7 @@ import { storageOptions } from './storage/storage.options.js';
     SalesModule,
     LeavesModule,
     PointsModule,
+    DeepCleanModule,
   ],
   controllers: [HealthController],
   providers: [
