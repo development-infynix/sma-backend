@@ -42,7 +42,7 @@ have it (staff only while they have some menu); HR does not, as HR earns nothing
 - **My points** (not admin): the month's total, what gave it, and every award by day.
 - **People** (admin, cluster manager, salon manager): the staff and managers of the reader's salons,
   most points first; a person opens their awards. Staff never see other people's points.
-- **How to earn** (everyone with the screen): the checklists and item points as set now. Read only; admin
+- **Allocation** (everyone with the screen): the checklists and item points as set now. Read only; admin
   changes them in Checklists.
 
 | Endpoint | Who | Gives |
