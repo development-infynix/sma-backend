@@ -8,6 +8,7 @@ import { addDays, clockLabel, daysBetween, isDate, nowInKolkata, todayInKolkata 
 import { ADMIN_APPROVAL, APPROVE_BY, parseDays, SUBMIT_BY } from '../checklists/checklists.service.js';
 import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
+import { awardApprovalPoints } from '../points/applications.js';
 import { awardChecklistPoints } from '../points/points.service.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
@@ -443,8 +444,12 @@ export class RecordsService {
         actor.id,
         level === 'cluster' && !adminApproval,
       ]);
-      // The final approval gives each list's points to the salon's staff and its manager (points.md).
-      if (level === 'admin' || !adminApproval) await awardChecklistPoints(client, record.id);
+      // The final approval gives each list's points to the salon's staff and its manager, and the cluster
+      // manager who approved theirs (points.md).
+      if (level === 'admin' || !adminApproval) {
+        await awardChecklistPoints(client, record.id);
+        await awardApprovalPoints(client, record.id);
+      }
       return this.readDay(client, salonId, date);
     });
   }

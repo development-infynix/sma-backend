@@ -4,6 +4,7 @@ import type { Actor } from '../auth/actor.js';
 import { ErrorCodes } from '../common/codes.js';
 import { todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
+import { readApplications, saveApplications, type Applications } from './applications.js';
 
 export type PointAward = {
   id: string;
@@ -38,8 +39,9 @@ export type PointsInsights = {
   top: Array<{ id: string; name: string; role: string; points: number }>;
 };
 
-/** What gives points: each checklist and its items' points, as admin has them set now. */
+/** What gives points, as admin has it set now: each checklist and its items' points, and the applications. */
 export type PointsRules = {
+  applications: Applications;
   checklists: Array<{ id: string; name: string; points: number | null; items: Array<{ id: string; text: string; points: number | null }> }>;
 };
 
@@ -89,15 +91,17 @@ export class PointsService {
   async insights(actor: Actor, monthParam?: string): Promise<PointsInsights> {
     const today = todayInKolkata();
     const month = monthParam ?? today.slice(0, 7);
-    const params = [actor.salonIds, `${month}-01`];
-    const here = `a.salon_id = any($1::text[]) and ${IN_MONTH}`;
+    // $3: awards with no salon (a cluster manager's sales target) are read by admin and by whose they are.
+    const params = [actor.salonIds, `${month}-01`, actor.role === 'admin' ? null : actor.id];
+    const mayRead = `(a.salon_id = any($1::text[]) or (a.salon_id is null and ($3::text is null or a.user_id = $3)))`;
+    const here = `${mayRead} and ${IN_MONTH}`;
     const [previous, people, days, salons, sources, top] = await Promise.all([
       // A running month is compared with the same number of days of the one before.
       this.pool.query<{ points: number }>(
-        `select coalesce(sum(points), 0)::int as points from point_awards
-         where salon_id = any($1::text[])
-           and earned_on >= ($2::date - interval '1 month')::date and earned_on < $2::date
-           and ($3::int is null or extract(day from earned_on) <= $3::int)`,
+        `select coalesce(sum(a.points), 0)::int as points from point_awards a
+         where ${mayRead}
+           and a.earned_on >= ($2::date - interval '1 month')::date and a.earned_on < $2::date
+           and ($4::int is null or extract(day from a.earned_on) <= $4::int)`,
         [...params, month === today.slice(0, 7) ? Number(today.slice(8)) : null],
       ),
       this.pool.query<{ earning: number; people: number }>(
@@ -122,7 +126,7 @@ export class PointsService {
          from salons s left join point_awards a on a.salon_id = s.id and ${IN_MONTH}
          where s.id = any($1::text[])
          group by s.id order by points desc, s.name, s.id`,
-        params,
+        params.slice(0, 2),
       ),
       this.pool.query<PointsInsights['sources'][number]>(
         `select a.source, a.label, sum(a.points)::int as points
@@ -177,7 +181,7 @@ export class PointsService {
     return { total: sum.rows[0]!.total, awards: awards.rows.slice(0, HISTORY_PAGE), hasMore: awards.rows.length > HISTORY_PAGE };
   }
 
-  /** How points are earned, read live from the modules that give them (checklists for now). */
+  /** How points are earned, as set now. */
   async rules(): Promise<PointsRules> {
     const result = await this.pool.query<PointsRules['checklists'][number]>(
       `select l.id, l.name, sum(i.points)::int as points,
@@ -187,6 +191,22 @@ export class PointsService {
        group by l.id
        order by l.sort, l.id`,
     );
-    return { checklists: result.rows };
+    return { checklists: result.rows, applications: await readApplications(this.pool) };
+  }
+
+  async saveApplications(input: Applications): Promise<Applications> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      await saveApplications(client, input);
+      const saved = await readApplications(client);
+      await client.query('commit');
+      return saved;
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }
