@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { API, createTestContext, login, type TestContext } from './harness.js';
+import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 type Insights = { total: number; previousTotal: number; earning: number; people: number; days: unknown[]; salons: unknown[]; sources: unknown[]; top: unknown[] };
 
@@ -108,5 +108,50 @@ describe('the Rewards screen', () => {
       expect(checklists[1].points).toBeNull();
     }
     await ctx.db.query('update list_items set points = null');
+  });
+});
+
+describe('saving one checklist whole', () => {
+  type Item = { id?: string; text: string; points: number | null };
+  type List = { id: string; name: string; points: number | null; items: Item[] };
+  const lists = async () => (await get('/checklists', admin).expect(200)).body.data as List[];
+  const save = (body: object, cookie = admin) => ctx.http().put(`${API}/checklists`).set('Origin', ORIGIN).set('Cookie', cookie).send(body);
+
+  it('saves its name, items, points, new and removed items together, and leaves the others alone', async () => {
+    const [first, ...rest] = await lists() as [List, ...List[]];
+    const [item, dropped, ...others] = first.items as [Item, Item, ...Item[]];
+    const after = (await save({
+      id: first.id,
+      name: ' Renamed ',
+      items: [{ ...item, text: 'Reworded', points: 12 }, ...others, { text: 'Brand new', points: 3 }].map(({ id, text, points }: Item) => ({ id, text, points })),
+      removed: [dropped.id],
+    }).expect(200)).body.data as List[];
+    expect(after[0]).toMatchObject({ id: first.id, name: 'Renamed', points: 15 });
+    expect(after[0]!.items.map((each) => each.text)).toEqual(['Reworded', ...others.map((each) => each.text), 'Brand new']);
+    expect(after[0]!.items[0]!.id).toBe(item.id);
+    expect(after.slice(1)).toEqual(rest);
+
+    const made = (await save({ name: 'Retail', items: [{ text: 'Shelf faced', points: null }], removed: [] }).expect(200)).body.data as List[];
+    expect(made.at(-1)).toMatchObject({ name: 'Retail', points: null, items: [{ text: 'Shelf faced' }] });
+    expect(made).toHaveLength(after.length + 1);
+  });
+
+  it('refuses when its items changed meanwhile, or the input is wrong, and changes nothing', async () => {
+    const before = await lists();
+    const { id, name } = before[0]!;
+    const items = before[0]!.items.map(({ id: itemId, text, points }) => ({ id: itemId, text, points }));
+    // One left out without being named as removed: someone else added it.
+    expect((await save({ id, name: 'X', items: items.slice(1), removed: [] }).expect(409)).body.error.code).toBe('CONFLICT');
+    // Deleted by someone else, sent twice, or another list's.
+    await save({ id, name, items: [...items, { id: 'ghost', text: 'a', points: null }], removed: [] }).expect(409);
+    await save({ id, name, items: [...items, items[0]], removed: [] }).expect(409);
+    await save({ name: 'X', items: [items[0]], removed: [] }).expect(409);
+    // The closing list is not one of the day's.
+    await save({ id: 'closing', name: 'X', items: [{ text: 'a', points: null }], removed: [] }).expect(404);
+    await save({ id, name, items: [], removed: items.map((item) => item.id) }).expect(400);
+    await save({ name: 'X', items: [{ text: 'a', points: 1001 }], removed: [] }).expect(400);
+    await save({ name: 'X', items: [{ text: ' ', points: null }], removed: [] }).expect(400);
+    await save({ id, name, items, removed: [] }, rahul).expect(403);
+    expect(await lists()).toEqual(before);
   });
 });

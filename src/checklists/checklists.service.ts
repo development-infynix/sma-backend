@@ -238,6 +238,46 @@ export class ChecklistsService {
   /** One edit at a time, so two cannot both remove the last item; returns the lists after it. */
   private async edit(work: (client: PoolClient) => Promise<void>): Promise<Checklist[]> {
     const client = await this.pool.connect();
+  /**
+   * One checklist as it should be, made when it has no id. `removed` names the items taken out on purpose,
+   * so one added or deleted by someone else meanwhile is a CONFLICT, never silently lost.
+   */
+  saveList(list: {
+    id?: string;
+    name: string;
+    items: Array<{ id?: string; text: string; points?: number | null }>;
+    removed: string[];
+  }): Promise<Checklist[]> {
+    return this.edit(async (client) => {
+      const id = list.id ?? randomUUID();
+      if (list.id === undefined) {
+        await client.query(
+          `insert into lists (id, kind, name, sort)
+           select $1, 'day', $2, coalesce(max(sort), 0) + 1 from lists where kind = 'day'`,
+          [id, list.name],
+        );
+      } else {
+        await this.dayList(client, id);
+        await client.query('update lists set name = $2 where id = $1', [id, list.name]);
+      }
+      const current = await client.query<{ id: string }>('select id from list_items where list_id = $1', [id]);
+      const gone = new Set(current.rows.map((row) => row.id));
+      for (const item of list.items) {
+        if (item.id !== undefined && !gone.delete(item.id)) throw this.changed();
+      }
+      if ([...gone].some((itemId) => !list.removed.includes(itemId))) throw this.changed();
+
+      await client.query('delete from list_items where id = any($1::text[])', [[...gone]]);
+      await client.query(
+        `insert into list_items (id, list_id, text, points, sort)
+         select id, $1, text, points, sort
+         from unnest($2::text[], $3::text[], $4::int[]) with ordinality as t (id, text, points, sort)
+         on conflict (id) do update set text = excluded.text, points = excluded.points, sort = excluded.sort`,
+        [id, list.items.map((item) => item.id ?? randomUUID()), list.items.map((item) => item.text), list.items.map((item) => item.points ?? null)],
+      );
+    });
+  }
+
     try {
       await client.query('begin');
       await client.query("select pg_advisory_xact_lock(hashtext('checklists'))");
@@ -278,6 +318,11 @@ export class ChecklistsService {
   private notFound(message: string): HttpException {
     return new HttpException({ code: ErrorCodes.NOT_FOUND, message }, HttpStatus.NOT_FOUND);
   }
+  private changed(): HttpException {
+    const message = 'This checklist was changed somewhere else. Reload the page and try again.';
+    return new HttpException({ code: ErrorCodes.CONFLICT, message }, HttpStatus.CONFLICT);
+  }
+
 
   private last(message: string): HttpException {
     return new HttpException({ code: ErrorCodes.LAST_ITEM, message }, HttpStatus.BAD_REQUEST);

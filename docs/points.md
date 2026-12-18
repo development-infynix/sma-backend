@@ -45,7 +45,7 @@ have it (staff only while they have some menu); HR does not, as HR earns nothing
   earning, average per person, best day; points by day, by salon, by what gave them, and the top five.
 - **Allocation** (everyone with the screen): six cards, one per way to earn or use points: Checklists,
   Cross verifications, Contests, Deep clean, Points to stars, Star of the month. Checklists opens the
-  item points as set now (read only; admin changes them in Checklists). The other five are placeholders.
+  item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one. The other five are placeholders.
 
 One person's points are in Settings, the user drawer's **Points** tab: every award, this month first, then any month or all (100 at a time).
 Staff never see other people's points.

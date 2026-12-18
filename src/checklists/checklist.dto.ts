@@ -68,6 +68,38 @@ export class OrderDto {
 }
 
 export class TickDto {
+/** An item as it should be: no id, a new one. */
+export class SavedItemDto extends ItemTextDto {
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @IsOptional()
+  @IsInt({ message: 'Points are a whole number.' })
+  @Min(1, { message: 'Points are at least 1. Leave it empty for no points.' })
+  @Max(1000, { message: 'Points are at most 1000.' })
+  points?: number | null;
+}
+
+/** PUT /checklists: one checklist as it should be (no id: a new one), and the ids of the items taken out. */
+export class SaveListDto extends ListNameDto {
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'A checklist needs at least one item.' })
+  @ArrayMaxSize(50, { message: 'A checklist has at most 50 items.' })
+  @ValidateNested({ each: true })
+  @Type(() => SavedItemDto)
+  items!: SavedItemDto[];
+
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  removed!: string[];
+}
+
   @IsBoolean({ message: 'checked must be true or false.' })
   checked!: boolean;
 }

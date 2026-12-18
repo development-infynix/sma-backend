@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Put } from '@nestjs/common';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { ConfigDto, CreateListDto, ItemTextDto, ListNameDto, OrderDto, ItemPointsDto } from './checklist.dto.js';
+import { ConfigDto, CreateListDto, ItemTextDto, ListNameDto, OrderDto, ItemPointsDto, SaveListDto } from './checklist.dto.js';
 import { ChecklistsService } from './checklists.service.js';
 
 /** The day's checklists. Managers read them; only admin edits. Never staff (BR-42 lock). */
@@ -40,6 +40,13 @@ export class ChecklistsController {
   @HttpCode(HttpStatus.CREATED)
   create(@Body() input: CreateListDto) {
     return this.checklists.createList(input.name, input.items);
+  }
+
+  /** One checklist with its items and points, all or nothing (Rewards, Allocation). */
+  @Put()
+  @Roles('admin')
+  saveList(@Body() input: SaveListDto) {
+    return this.checklists.saveList(input);
   }
 
   @Put('order')
