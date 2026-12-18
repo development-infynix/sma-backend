@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { todayInKolkata } from '../src/common/dates.js';
+import { addDays, todayInKolkata } from '../src/common/dates.js';
 import { PointsSweeper } from '../src/points/points.sweeper.js';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
@@ -290,6 +290,40 @@ describe('applications', () => {
     await config(true);
     expect(await given('checklist')).toHaveLength(people.length);
     expect(await given('approval')).toHaveLength(1);
+  });
+
+  it('tells what waits for approval, with whom, and what was missed', async () => {
+    const yesterday = addDays(today, -1);
+    const read = () => insights(admin, today.slice(0, 7));
+    const add = async (id: string, salon: string, date: string, status: string, points: number | null) => {
+      await ctx.db.query("insert into records (id, salon_id, date, status, submitted_at, submitted_by) values ($1, $2, $3, $4, case when $4 = 'submitted' then now() end, case when $4 = 'submitted' then 'm1' end)", [id, salon, date, status]);
+      await ctx.db.query("insert into record_items (record_id, item_id, list_id, list_name, list_sort, text, sort, points) values ($1, 'i', 'l', 'L', 1, 'x', 1, $2)", [id, points]);
+    };
+    const team = (await read()).salons.find((salon) => salon.id === 's1')!.people;
+    expect(team).toBeGreaterThan(1);
+    const none = { rejected: 0, unfinished: 0, expired: 0 };
+    await add('r1', 's1', today, 'submitted', 10);
+    await add('r2', 's2', today, 'submitted', null); // gives no points: in neither
+    expect(await read()).toMatchObject({ waiting: { points: 10 * team, cluster: 1, admin: 0 }, missed: { points: 0, ...none } });
+    await approve(rahul).expect(200);
+    expect((await read()).waiting).toEqual({ points: 10 * team, cluster: 0, admin: 1 });
+    await approve(admin).expect(200);
+    expect(await read()).toMatchObject({ total: 10 * team, waiting: { points: 0, cluster: 0, admin: 0 } });
+
+    await ctx.db.query('delete from records');
+    await add('r3', 's1', today, 'open', 10); // still running: not missed yet
+    expect((await read()).missed).toEqual({ points: 0, ...none });
+    await ctx.db.query("update records set status = 'submitted', submitted_at = now(), submitted_by = 'm1' where id = 'r3'");
+    await ctx.db.query("insert into record_rejections (record_id, level, rejected_by, note) values ('r3', 'cluster', 'c1', 'No')");
+    expect((await read()).missed).toEqual({ points: 10 * team, ...none, rejected: 1 });
+    await ctx.db.query('delete from record_rejections');
+    await ctx.db.query("insert into settings (key, value) values ('checklist_approve_by', '00:00')");
+    expect(await read()).toMatchObject({ waiting: { points: 0 }, missed: { points: 10 * team, ...none, expired: 1 } });
+
+    // Yesterday's, in its own month.
+    await ctx.db.query('delete from records');
+    await add('r4', 's1', yesterday, 'open', 10);
+    expect((await insights(admin, yesterday.slice(0, 7))).missed).toEqual({ points: 10 * team, ...none, unfinished: 1 });
   });
 
   it('gives staff, managers and cluster managers points for reaching their own target, and takes them back when it no longer holds', async () => {
