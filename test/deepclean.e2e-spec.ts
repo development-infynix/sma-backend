@@ -41,8 +41,8 @@ const create = (cookie: string, body: object = {}) =>
   send('post', '/deepclean', cookie, { salonIds: ['s1'], date: today, points: null, items: ITEMS, ...body });
 const make = async (body: object = {}) => ((await create(admin, body).expect(201)).body.data as Array<{ id: string }>)[0]!.id;
 const read = async (id: string, cookie = admin) => (await send('get', `/deepclean/${id}`, cookie).expect(200)).body.data;
-const photo = (id: string, side: string, cookie = anjali, buffer = PNG) =>
-  ctx.http().post(`${API}/deepclean/${id}/photos/${side}`).set('Origin', ORIGIN).set('Cookie', cookie).attach('file', buffer, 'floor.png');
+const photo = (id: string, side: string, cookie = anjali, buffer = PNG, pair: number | string = 1) =>
+  ctx.http().post(`${API}/deepclean/${id}/photos/${pair}/${side}`).set('Origin', ORIGIN).set('Cookie', cookie).attach('file', buffer, 'floor.png');
 const tickAll = async (id: string) => {
   const items = ((await read(id)).items as Array<{ id: string }>).map((item) => ({ id: item.id, checked: true }));
   return send('patch', `/deepclean/${id}/items`, anjali, { items }).expect(200);
@@ -147,9 +147,9 @@ describe('settings', () => {
     const id = await make();
     expect((await read(id)).photosRequired).toBe(true);
     await saveSettings({ photosRequired: false }).expect(200);
-    expect((await submit(id).expect(409)).body.error.details).toEqual({ missing: 3, photos: [] });
+    expect((await submit(id).expect(409)).body.error.details).toEqual({ missing: 3 });
     await tickAll(id);
-    expect((await submit(id).expect(200)).body.data).toMatchObject({ status: 'submitted', before: null, photosRequired: false });
+    expect((await submit(id).expect(200)).body.data).toMatchObject({ status: 'submitted', photos: [], photosRequired: false });
   });
 });
 
@@ -158,20 +158,47 @@ describe('the salon manager', () => {
     const id = await make();
     expect((await submit(id).expect(409)).body.error).toMatchObject({
       code: 'DC_INCOMPLETE',
-      details: { missing: 3, photos: ['before', 'after'] },
+      details: { missing: 3 },
     });
     await tickAll(id);
+    expect((await submit(id).expect(409)).body.error.message).toBe('Add a before and an after photo.');
     await photo(id, 'before').expect(201);
-    expect((await submit(id).expect(409)).body.error.details).toEqual({ missing: 0, photos: ['after'] });
+    expect((await submit(id).expect(409)).body.error.message).toBe('Each pair needs both its before and its after photo.');
     await photo(id, 'after', anjali, Buffer.from('hello')).expect(415);
     await photo(id, 'side').expect(400);
     await photo(id, 'after').expect(201);
     const sent = (await submit(id).expect(200)).body.data;
     expect(sent).toMatchObject({ status: 'submitted', waitingFor: 'cluster', notes: 'Drain is loose', late: false });
-    expect(sent.before.url).toContain('/api/v1/files');
+    expect(sent.photos).toHaveLength(1);
+    expect(sent.photos[0].before.url).toContain('/api/v1/files');
     await submit(id).expect(409);
     await photo(id, 'after').expect(409);
     await send('patch', `/deepclean/${id}/items`, anjali, { items: [{ id: sent.items[0].id, checked: false }] }).expect(409);
+  });
+
+  it('takes more before and after pairs, each whole', async () => {
+    const id = await make();
+    await tickAll(id);
+    for (const pair of [1, 2, 5]) {
+      await photo(id, 'before', anjali, PNG, pair).expect(201);
+      await photo(id, 'after', anjali, PNG, pair).expect(201);
+    }
+    const half = (await photo(id, 'after', anjali, PNG, 6).expect(201)).body.data;
+    expect(half.photos.map((each: { pair: number }) => each.pair)).toEqual([1, 2, 5, 6]);
+    expect(half.photos[3].before).toBeNull();
+    await submit(id).expect(409);
+    await send('delete', `/deepclean/${id}/photos/6`, rahul).expect(403);
+    await send('delete', `/deepclean/${id}/photos/6`, fathima).expect(403);
+    expect((await send('delete', `/deepclean/${id}/photos/6`, anjali).expect(200)).body.data).toMatchObject({ photosNeeded: null });
+    for (const pair of [0, -1, 'x']) await photo(id, 'before', anjali, PNG, pair).expect(400);
+    await ctx.db.query(
+      `insert into deep_clean_photos (deep_clean_id, pair, side, key, name) select $1, n, side, 'k', 'n' from generate_series(10, 26) n, unnest(array['before', 'after']) side`,
+      [id],
+    );
+    expect((await photo(id, 'before', anjali, PNG, 30).expect(400)).body.error.message).toBe('Add at most 20 before and after pairs.');
+    await photo(id, 'before', anjali, PNG, 2).expect(201); // replaces
+    await submit(id).expect(200);
+    await send('delete', `/deepclean/${id}/photos/2`, anjali).expect(409);
   });
 
   it('only their own salon, only from its date; staff read', async () => {
@@ -237,14 +264,15 @@ describe('approval and points', () => {
     expect(await awards(none)).toEqual([]);
   });
 
-  it('a redo needs a note, a new after photo, and both approvals again', async () => {
+  it('a redo needs a note, a new after photo, and both approvals again; the photos stay', async () => {
     const id = await make();
     await finish(id);
     await approve(id, rahul).expect(200);
     await redo(id, admin, '  ').expect(400);
     const back = (await redo(id, admin, 'Vents are dusty').expect(200)).body.data;
-    expect(back).toMatchObject({ status: 'redo', redoNote: 'Vents are dusty', done: 3, after: null, clusterApprovedAt: null });
-    expect(back.before).not.toBeNull();
+    expect(back).toMatchObject({ status: 'redo', redoNote: 'Vents are dusty', done: 3, clusterApprovedAt: null });
+    expect(back.photosNeeded).toContain('new after photo');
+    expect(back.photos[0].after).not.toBeNull();
     await submit(id).expect(409);
     await photo(id, 'after').expect(201);
     expect((await submit(id).expect(200)).body.data.waitingFor).toBe('cluster');

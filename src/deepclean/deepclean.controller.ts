@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import type { Actor } from '../auth/actor.js';
 import { TickManyDto } from '../checklists/checklist.dto.js';
@@ -56,23 +56,36 @@ export class DeepCleanController {
     return this.deepCleans.tick(actor, id, input.items);
   }
 
-  /** Multipart, one part named `file`, at most 10 MB. */
-  @Post(':id/photos/:side')
+  /** Multipart, one part named `file`, at most 10 MB. A pair: its before and after photo, numbered from 1. */
+  @Post(':id/photos/:pair/:side')
   @Roles('manager')
-  async photo(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('side') side: string, @Req() request: FastifyRequest) {
+  async photo(
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Param('pair', ParseIntPipe) pair: number,
+    @Param('side') side: string,
+    @Req() request: FastifyRequest,
+  ) {
     const invalid = (message: string) => new HttpException({ code: ErrorCodes.VALIDATION, message }, HttpStatus.BAD_REQUEST);
+    if (pair < 1 || pair > 100_000) throw invalid('Pairs are numbered from 1.');
     if (side !== 'before' && side !== 'after') throw invalid('The photo is before or after.');
     if (!request.isMultipart()) throw invalid('Send a multipart file part named file.');
     try {
       const file = await request.file({ limits: { fileSize: PHOTO_MAX_BYTES, files: 1 } });
       if (!file || file.fieldname !== 'file') throw invalid('Send a multipart file part named file.');
-      return await this.deepCleans.photo(actor, id, side, { buffer: await file.toBuffer(), filename: file.filename });
+      return await this.deepCleans.photo(actor, id, pair, side, { buffer: await file.toBuffer(), filename: file.filename });
     } catch (error) {
       if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
         throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
       }
       throw error;
     }
+  }
+
+  @Delete(':id/photos/:pair')
+  @Roles('manager')
+  removePair(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('pair', ParseIntPipe) pair: number) {
+    return this.deepCleans.removePair(actor, id, pair);
   }
 
   @Post(':id/submit')

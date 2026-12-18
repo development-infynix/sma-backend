@@ -8,7 +8,7 @@ export const DC_PHOTOS = 'deepclean_photos_required';
 export type DeepCleanSettings = {
   /** Admin approves after the cluster manager; off: the cluster manager's approval is final. */
   adminApproval: boolean;
-  /** Both photos are needed to submit; off: they are optional. */
+  /** A before and an after photo are needed to submit; off: they are optional. */
   photosRequired: boolean;
 };
 

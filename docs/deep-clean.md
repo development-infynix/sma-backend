@@ -36,15 +36,17 @@ approve. Admin then approves their salons' deep cleans alone, so none is stuck.
 ## Doing it
 
 The salon manager, from its date on; later is allowed and shown as late. Ticks and photos save at once. Submit
-needs every item ticked and, while photos are required, both of them, before and after (`DC_INCOMPLETE` otherwise),
-with an optional note. It is then locked.
+needs every item ticked and the photos in (`DC_INCOMPLETE` otherwise), with an optional note. It is then locked.
+
+Photos come in pairs, a before and an after one (`deep_clean_photos`), up to 20 pairs; they are of the deep clean, not of
+an item. While photos are required: at least one full pair, and none half done.
 
 ## Approval
 
 - The cluster manager, then admin; or the cluster manager alone (settings), also for those already waiting for admin
   when that is chosen. The checklists' own switch does not count here.
-- **Redo** instead, at whoever's turn it is: a note is required. The after photo and every approval are removed; the
-  ticks and the before photo stay. The salon manager submits again and it is approved from the start.
+- **Redo** instead, at whoever's turn it is: a note is required. Every approval is removed; the ticks and photos
+  stay. While photos are required, an after photo newer than the redo is needed. The salon manager submits again and it is approved from the start.
 
 ## Points
 
@@ -58,7 +60,7 @@ salon's active staff and its manager. The default is the one in force at that mo
 ## Endpoints (`/deepclean`)
 
 `GET ?view=open|done&page=`, `GET :id`, `POST` (admin, cluster), `DELETE :id` (admin, cluster), `PATCH :id/items`,
-`POST :id/photos/before|after` and `POST :id/submit` (salon manager), `POST :id/approve`, `POST :id/redo` (admin, cluster).
+`POST :id/photos/:pair/before|after`, `DELETE :id/photos/:pair` and `POST :id/submit` (salon manager), `POST :id/approve`, `POST :id/redo` (admin, cluster).
 
-Tables: `deep_cleans`, `deep_clean_items`, `deep_clean_approvals` (migration `0049_deep_cleans`). Photos: files disk,
-`deepclean/<id>/`. A replaced photo's file is kept.
+Tables: `deep_cleans`, `deep_clean_items`, `deep_clean_approvals` (migration `0049_deep_cleans`), `deep_clean_photos` (`0050`). Photos: files disk,
+`deepclean/<id>/`. A replaced or removed photo's file is kept.

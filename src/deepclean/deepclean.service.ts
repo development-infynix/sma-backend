@@ -19,7 +19,7 @@ import {
   type DeepCleanSettings,
 } from './settings.js';
 
-type Photo = { key: string; name: string; contentType: string };
+type PhotoLink = { url: string; name: string };
 /** What deep cleans without their own points give now. */
 type Rule = { on: boolean; points: number | null };
 
@@ -58,12 +58,13 @@ export type DeepCleanSummary = {
 
 export type DeepClean = DeepCleanSummary & {
   notes: string;
-  /** Both photos are needed to submit. */
+  /** A before and an after photo are needed to submit. */
   photosRequired: boolean;
+  /** What the photos still need before a submit, in words; null: nothing. */
+  photosNeeded: string | null;
   items: Array<{ id: string; text: string; checked: boolean }>;
-  /** Short-lived links. */
-  before: { url: string; name: string } | null;
-  after: { url: string; name: string } | null;
+  /** In the order they were added; short-lived links. */
+  photos: Array<{ pair: number; before: PhotoLink | null; after: PhotoLink | null }>;
 };
 
 type Row = {
@@ -92,8 +93,6 @@ type Row = {
   redo_note: string | null;
   redo_by: string | null;
   notes: string;
-  before_photo: Photo | null;
-  after_photo: Photo | null;
 };
 
 const APPROVED = 'exists (select 1 from deep_clean_approvals f where f.deep_clean_id = d.id and f.final)';
@@ -102,7 +101,7 @@ const NEEDS_CLUSTER = `(s.cluster_id is not null and exists (select 1 from role_
 /** Off, the cluster manager's approval is final. */
 const ADMIN_ON = isOn(DC_ADMIN_APPROVAL);
 const SELECT = `select d.id, d.salon_id, s.name as salon_name, d.date::text as date, d.points, d.created_by, cb.name as created_by_name,
-    d.completed_at, pb.name as completed_by, d.redo_note, rb.name as redo_by, d.notes, d.before_photo, d.after_photo,
+    d.completed_at, pb.name as completed_by, d.redo_note, rb.name as redo_by, d.notes,
     coalesce((d.completed_at at time zone 'Asia/Kolkata')::date > d.date, false) as late,
     (select max(a.points) from point_awards a where a.source = 'deepclean' and a.source_id = d.id) as given,
     (select count(*)::int from deep_clean_items i where i.deep_clean_id = d.id) as total,
@@ -121,6 +120,7 @@ const SELECT = `select d.id, d.salon_id, s.name as salon_name, d.date::text as d
   left join users au on au.id = aa.approved_by`;
 
 const PAGE = 60;
+export const MAX_PAIRS = 20;
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -235,47 +235,79 @@ export class DeepCleanService {
     });
   }
 
-  /** The before or after photo; a new one replaces it. */
-  async photo(actor: Actor, id: string, side: 'before' | 'after', input: { buffer: Buffer; filename: string }): Promise<DeepClean> {
+  /** A pair's before or after photo; a new one replaces it, and a new pair number starts a pair. */
+  async photo(actor: Actor, id: string, pair: number, side: 'before' | 'after', input: { buffer: Buffer; filename: string }): Promise<DeepClean> {
+    const check = async (client: PoolClient) => {
+      await this.lockToFill(client, actor, id);
+      const others = await client.query<{ count: number }>(
+        'select count(distinct pair)::int as count from deep_clean_photos where deep_clean_id = $1 and pair <> $2',
+        [id, pair],
+      );
+      if (others.rows[0]!.count >= MAX_PAIRS) throw invalid(`Add at most ${MAX_PAIRS} before and after pairs.`);
+    };
     // Checked before anything is stored, and again when it is saved.
-    await this.inTransaction((client) => this.lockToFill(client, actor, id));
+    await this.inTransaction(check);
     const detected = sniffFile(input.buffer, input.filename);
     if (!detected || !PHOTO_TYPES.has(detected.contentType)) {
       throw fail(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ErrorCodes.INVALID_IMAGE, 'Use a JPEG, PNG or WebP photo.');
     }
-    const photo: Photo = {
-      key: `deepclean/${id}/${side}-${randomUUID()}.${detected.extension}`,
-      name: safeFilename(input.filename),
+    const key = `deepclean/${id}/${side}-${randomUUID()}.${detected.extension}`;
+    const name = safeFilename(input.filename);
+    await this.files.put(key, input.buffer, {
       contentType: detected.contentType,
-    };
-    await this.files.put(photo.key, input.buffer, {
-      contentType: photo.contentType,
       contentLength: input.buffer.length,
-      contentDisposition: `inline; filename="${photo.name}"`,
-      metadata: { originalname: photo.name },
+      contentDisposition: `inline; filename="${name}"`,
+      metadata: { originalname: name },
     });
     return this.inTransaction(async (client) => {
-      await this.lockToFill(client, actor, id);
-      const column = side === 'before' ? 'before_photo' : 'after_photo';
-      await client.query(`update deep_cleans set ${column} = $2::jsonb where id = $1`, [id, JSON.stringify(photo)]);
+      await check(client);
+      await client.query(
+        `insert into deep_clean_photos (deep_clean_id, pair, side, key, name) values ($1, $2, $3, $4, $5)
+         on conflict (deep_clean_id, pair, side) do update set key = excluded.key, name = excluded.name, created_at = now()`,
+        [id, pair, side, key, name],
+      );
       return this.read(client, actor, id);
     });
   }
 
-  /** Every item ticked, and both photos in while they are required: sent for approval, then locked. */
+  /** Takes a pair out, both photos; their files are kept. */
+  async removePair(actor: Actor, id: string, pair: number): Promise<DeepClean> {
+    return this.inTransaction(async (client) => {
+      await this.lockToFill(client, actor, id);
+      await client.query('delete from deep_clean_photos where deep_clean_id = $1 and pair = $2', [id, pair]);
+      return this.read(client, actor, id);
+    });
+  }
+
+  /** While photos are required: a full pair, none half done, and after a redo a new after photo. */
+  private async photosNeeded(client: Pool | PoolClient, id: string): Promise<string | null> {
+    const result = await client.query<{ required: boolean; photos: number; half: boolean; fresh: boolean }>(
+      `select ${isOn(DC_PHOTOS)} as required, count(p.side)::int as photos,
+              count(p.side) <> 2 * count(distinct p.pair) as half,
+              d.redo_at is null or coalesce(bool_or(p.side = 'after' and p.created_at > d.redo_at), false) as fresh
+       from deep_cleans d left join deep_clean_photos p on p.deep_clean_id = d.id
+       where d.id = $1 group by d.id, d.redo_at`,
+      [id],
+    );
+    const { required, photos, half, fresh } = result.rows[0]!;
+    if (!required) return null;
+    if (!photos) return 'Add a before and an after photo.';
+    if (half) return 'Each pair needs both its before and its after photo.';
+    return fresh ? null : 'Add a new after photo, as a redo was asked for.';
+  }
+
+  /** Every item ticked, and the photos in while they are required: sent for approval, then locked. */
   async submit(actor: Actor, id: string, notes: string): Promise<DeepClean> {
     return this.inTransaction(async (client) => {
-      const row = await this.lockToFill(client, actor, id);
-      const left = await client.query<{ missing: number; photos_required: boolean }>(
-        `select count(*) filter (where not checked)::int as missing, ${isOn(DC_PHOTOS)} as photos_required
-         from deep_clean_items where deep_clean_id = $1`,
+      await this.lockToFill(client, actor, id);
+      const left = await client.query<{ missing: number }>(
+        'select count(*) filter (where not checked)::int as missing from deep_clean_items where deep_clean_id = $1',
         [id],
       );
-      const { missing, photos_required: required } = left.rows[0]!;
-      const photos = required ? [...(row.before_photo ? [] : ['before']), ...(row.after_photo ? [] : ['after'])] : [];
-      if (missing || photos.length) {
-        throw fail(HttpStatus.CONFLICT, ErrorCodes.DC_INCOMPLETE, photos.length ? 'Tick every item and add both photos first.' : 'Tick every item first.', { missing, photos });
-      }
+      const { missing } = left.rows[0]!;
+      if (missing) throw fail(HttpStatus.CONFLICT, ErrorCodes.DC_INCOMPLETE, `Tick every item first (${missing} left).`, { missing });
+      const photos = await this.photosNeeded(client, id);
+      if (photos) throw fail(HttpStatus.CONFLICT, ErrorCodes.DC_INCOMPLETE, photos);
       await client.query('update deep_cleans set completed_at = now(), completed_by = $2, notes = $3 where id = $1', [id, actor.id, notes]);
       return this.read(client, actor, id);
     });
@@ -298,15 +330,15 @@ export class DeepCleanService {
   }
 
   /**
-   * Whoever's turn it is sends it back instead, with a note. The salon manager takes a new after photo and
-   * submits again; then every approval is needed again.
+   * Whoever's turn it is sends it back instead, with a note. Ticks and photos stay; the salon manager adds a new
+   * after photo (while photos are required) and submits again; then every approval is needed again.
    */
   async redo(actor: Actor, id: string, note: string): Promise<DeepClean> {
     return this.inTransaction(async (client) => {
       await this.turn(client, actor, id);
       await client.query('delete from deep_clean_approvals where deep_clean_id = $1', [id]);
       await client.query(
-        `update deep_cleans set completed_at = null, completed_by = null, after_photo = null,
+        `update deep_cleans set completed_at = null, completed_by = null,
                 redo_note = $2, redo_by = $3, redo_at = now() where id = $1`,
         [id, note, actor.id],
       );
@@ -321,10 +353,8 @@ export class DeepCleanService {
       date: string;
       created_by: string;
       completed_at: Date | null;
-      before_photo: Photo | null;
-      after_photo: Photo | null;
     }>(
-      'select salon_id, date::text as date, created_by, completed_at, before_photo, after_photo from deep_cleans where id = $1 for update',
+      'select salon_id, date::text as date, created_by, completed_at from deep_cleans where id = $1 for update',
       [id],
     );
     const row = found.rows[0];
@@ -373,15 +403,24 @@ export class DeepCleanService {
       [id],
     );
     const { deepClean: rule } = await readApplications(client);
-    const link = async (photo: Photo | null) =>
-      photo && { url: await this.files.signedUrl(photo.key, { expiresIn: '15m', filename: photo.name, disposition: 'inline' }), name: photo.name };
+    const stored = await client.query<{ pair: number; side: 'before' | 'after'; key: string; name: string }>(
+      'select pair, side, key, name from deep_clean_photos where deep_clean_id = $1 order by pair',
+      [id],
+    );
+    const pairs = new Map<number, DeepClean['photos'][number]>();
+    for (const { pair, side, key, name } of stored.rows) {
+      const shown = pairs.get(pair) ?? { pair, before: null, after: null };
+      shown[side] = { url: await this.files.signedUrl(key, { expiresIn: '15m', filename: name, disposition: 'inline' }), name };
+      pairs.set(pair, shown);
+    }
+    const photosNeeded = await this.photosNeeded(client, id);
     return {
       ...this.summary(actor, row, rule),
       notes: row.notes,
       photosRequired: row.photos_required,
+      photosNeeded,
       items: items.rows,
-      before: await link(row.before_photo),
-      after: await link(row.after_photo),
+      photos: [...pairs.values()],
     };
   }
 

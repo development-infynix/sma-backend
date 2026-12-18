@@ -1,8 +1,6 @@
-import { boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import { boolean, check, date, index, integer, pgTable, primaryKey, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { salons, users } from './organization.js';
-
-type Photo = { key: string; name: string; contentType: string };
 
 /**
  * One deep clean of one salon (deep-clean.md), created by admin or the cluster manager for a date.
@@ -19,8 +17,6 @@ export const deepCleans = pgTable(
     createdBy: text('created_by').notNull().references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     notes: text('notes').notNull().default(''),
-    beforePhoto: jsonb('before_photo').$type<Photo>(),
-    afterPhoto: jsonb('after_photo').$type<Photo>(),
     /** Sent for approval; cleared again by a redo. */
     completedAt: timestamp('completed_at', { withTimezone: true }),
     completedBy: text('completed_by').references(() => users.id),
@@ -46,6 +42,23 @@ export const deepCleanItems = pgTable(
     checked: boolean('checked').notNull().default(false),
   },
   (table) => [primaryKey({ columns: [table.deepCleanId, table.itemId] })],
+);
+
+/** Photos in pairs: a before and an after one for each `pair`, as many pairs as needed. `key`: on the files disk. */
+export const deepCleanPhotos = pgTable(
+  'deep_clean_photos',
+  {
+    deepCleanId: text('deep_clean_id').notNull().references(() => deepCleans.id, { onDelete: 'cascade' }),
+    pair: integer('pair').notNull(),
+    side: text('side').notNull(),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.deepCleanId, table.pair, table.side] }),
+    check('deep_clean_photos_side_check', sql`${table.side} in ('before', 'after')`),
+  ],
 );
 
 /** The cluster manager's approval, then admin's, as a salon day's (`record_approvals`). A redo removes them. */

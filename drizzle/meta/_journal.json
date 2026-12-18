@@ -351,6 +351,13 @@
       "when": 1797593578008,
       "tag": "0049_deep_cleans",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797596869383,
+      "tag": "0050_deep_clean_photos",
+      "breakpoints": true
     }
   ]
 }
