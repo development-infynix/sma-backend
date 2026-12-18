@@ -6,7 +6,7 @@ type Photo = { key: string; name: string; contentType: string };
 
 /**
  * One deep clean of one salon (deep-clean.md), created by admin or the cluster manager for a date.
- * The deep cleaning checklist is copied into `deep_clean_items` then, so later edits never change it.
+ * What to tick is its own (`deep_clean_items`), written by whoever creates it.
  */
 export const deepCleans = pgTable(
   'deep_cleans',

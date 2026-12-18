@@ -3,7 +3,6 @@ import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { InjectDisk, type StorageDisk } from '@nestjs/storage';
 import type { Pool, PoolClient } from 'pg';
 import type { Actor } from '../auth/actor.js';
-import { ADMIN_APPROVAL } from '../checklists/checklists.service.js';
 import { ErrorCodes, type ErrorCode } from '../common/codes.js';
 import { addDays, isDate, todayInKolkata } from '../common/dates.js';
 import { assertSalonAccess } from '../common/scope.js';
@@ -11,6 +10,14 @@ import { PG_POOL } from '../db/tokens.js';
 import { awardDeepCleanPoints, readApplications } from '../points/applications.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
+import {
+  DC_ADMIN_APPROVAL,
+  DC_PHOTOS,
+  isOn,
+  readDeepCleanSettings,
+  saveDeepCleanSettings,
+  type DeepCleanSettings,
+} from './settings.js';
 
 type Photo = { key: string; name: string; contentType: string };
 /** What deep cleans without their own points give now. */
@@ -51,6 +58,8 @@ export type DeepCleanSummary = {
 
 export type DeepClean = DeepCleanSummary & {
   notes: string;
+  /** Both photos are needed to submit. */
+  photosRequired: boolean;
   items: Array<{ id: string; text: string; checked: boolean }>;
   /** Short-lived links. */
   before: { url: string; name: string } | null;
@@ -73,6 +82,7 @@ type Row = {
   late: boolean;
   needs_cluster: boolean;
   admin_approval: boolean;
+  photos_required: boolean;
   approved: boolean;
   cluster_final: boolean;
   cluster_at: Date | null;
@@ -89,15 +99,15 @@ type Row = {
 const APPROVED = 'exists (select 1 from deep_clean_approvals f where f.deep_clean_id = d.id and f.final)';
 /** A cluster manager without the Deep clean menu cannot approve, so admin then approves alone. */
 const NEEDS_CLUSTER = `(s.cluster_id is not null and exists (select 1 from role_menus m where m.role = 'cluster' and m.menu = 'deepclean'))`;
-/** The checklists' own switch: off, the cluster manager's approval is final. */
-const ADMIN_ON = `(coalesce((select value from settings where key = '${ADMIN_APPROVAL}'), '') <> 'off')`;
+/** Off, the cluster manager's approval is final. */
+const ADMIN_ON = isOn(DC_ADMIN_APPROVAL);
 const SELECT = `select d.id, d.salon_id, s.name as salon_name, d.date::text as date, d.points, d.created_by, cb.name as created_by_name,
     d.completed_at, pb.name as completed_by, d.redo_note, rb.name as redo_by, d.notes, d.before_photo, d.after_photo,
     coalesce((d.completed_at at time zone 'Asia/Kolkata')::date > d.date, false) as late,
     (select max(a.points) from point_awards a where a.source = 'deepclean' and a.source_id = d.id) as given,
     (select count(*)::int from deep_clean_items i where i.deep_clean_id = d.id) as total,
     (select count(*)::int from deep_clean_items i where i.deep_clean_id = d.id and i.checked) as done,
-    ${NEEDS_CLUSTER} as needs_cluster, ${ADMIN_ON} as admin_approval, ${APPROVED} as approved,
+    ${NEEDS_CLUSTER} as needs_cluster, ${ADMIN_ON} as admin_approval, ${isOn(DC_PHOTOS)} as photos_required, ${APPROVED} as approved,
     coalesce(ca.final, false) as cluster_final, ca.approved_at as cluster_at, cu.name as cluster_by,
     aa.approved_at as admin_at, au.name as admin_by
   from deep_cleans d
@@ -150,8 +160,19 @@ export class DeepCleanService {
     return this.read(this.pool, actor, id);
   }
 
-  /** One for each salon, all or none. */
-  async create(actor: Actor, input: { salonIds: string[]; date: string; points: number | null }): Promise<DeepCleanSummary[]> {
+  settings(): Promise<DeepCleanSettings> {
+    return readDeepCleanSettings(this.pool);
+  }
+
+  saveSettings(input: DeepCleanSettings): Promise<DeepCleanSettings> {
+    return this.inTransaction((client) => saveDeepCleanSettings(client, input));
+  }
+
+  /** One for each salon, all or none, all with the same items to tick. */
+  async create(
+    actor: Actor,
+    input: { salonIds: string[]; date: string; points: number | null; items: string[] },
+  ): Promise<DeepCleanSummary[]> {
     for (const id of input.salonIds) assertSalonAccess(actor, id);
     const today = todayInKolkata();
     if (!isDate(input.date)) throw invalid('Use a real date (YYYY-MM-DD).');
@@ -175,12 +196,11 @@ export class DeepCleanService {
           const salon = await client.query<{ name: string }>('select name from salons where id = $1', [salonId]);
           throw fail(HttpStatus.CONFLICT, ErrorCodes.CONFLICT, `${salon.rows[0]?.name ?? 'A salon'} already has a deep clean on that date.`);
         }
-        const items = await client.query(
+        await client.query(
           `insert into deep_clean_items (deep_clean_id, item_id, text, sort)
-           select $1, i.id, i.text, i.sort from list_items i join lists l on l.id = i.list_id where l.kind = 'deepclean'`,
-          [id],
+           select $1, gen_random_uuid()::text, x.text, x.sort::int from unnest($2::text[]) with ordinality as x(text, sort)`,
+          [id, input.items],
         );
-        if (!items.rowCount) throw invalid('The deep cleaning checklist has no items.');
         ids.push(id);
       }
       const rows = await client.query<Row>(`${SELECT} where d.id = any($1::text[]) order by s.name, d.id`, [ids]);
@@ -242,18 +262,19 @@ export class DeepCleanService {
     });
   }
 
-  /** Every item ticked and both photos in: sent for approval, then locked. */
+  /** Every item ticked, and both photos in while they are required: sent for approval, then locked. */
   async submit(actor: Actor, id: string, notes: string): Promise<DeepClean> {
     return this.inTransaction(async (client) => {
       const row = await this.lockToFill(client, actor, id);
-      const left = await client.query<{ missing: number }>(
-        'select count(*) filter (where not checked)::int as missing from deep_clean_items where deep_clean_id = $1',
+      const left = await client.query<{ missing: number; photos_required: boolean }>(
+        `select count(*) filter (where not checked)::int as missing, ${isOn(DC_PHOTOS)} as photos_required
+         from deep_clean_items where deep_clean_id = $1`,
         [id],
       );
-      const { missing } = left.rows[0]!;
-      const photos = [...(row.before_photo ? [] : ['before']), ...(row.after_photo ? [] : ['after'])];
+      const { missing, photos_required: required } = left.rows[0]!;
+      const photos = required ? [...(row.before_photo ? [] : ['before']), ...(row.after_photo ? [] : ['after'])] : [];
       if (missing || photos.length) {
-        throw fail(HttpStatus.CONFLICT, ErrorCodes.DC_INCOMPLETE, 'Tick every item and add both photos first.', { missing, photos });
+        throw fail(HttpStatus.CONFLICT, ErrorCodes.DC_INCOMPLETE, photos.length ? 'Tick every item and add both photos first.' : 'Tick every item first.', { missing, photos });
       }
       await client.query('update deep_cleans set completed_at = now(), completed_by = $2, notes = $3 where id = $1', [id, actor.id, notes]);
       return this.read(client, actor, id);
@@ -357,6 +378,7 @@ export class DeepCleanService {
     return {
       ...this.summary(actor, row, rule),
       notes: row.notes,
+      photosRequired: row.photos_required,
       items: items.rows,
       before: await link(row.before_photo),
       after: await link(row.after_photo),

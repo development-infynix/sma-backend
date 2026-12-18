@@ -19,20 +19,30 @@ approve. Admin then approves their salons' deep cleans alone, so none is stuck.
 
 - One or more salons and one date (today to a year ahead): one deep clean for each, all or none. A salon has at
   most one on a date.
-- The deep cleaning checklist (`lists.kind` `deepclean`) is copied in, so later edits do not change it.
+- What to tick (1 to 50 items) is its own, written by whoever creates it. There is no shared list: the seeded
+  `lists.kind` `deepclean` one is not used. No item has points: the deep clean has one number.
 - Points: its own (`deep_cleans.points`), allowed while the rule is on with `custom`, or null for the default.
   With the rule on and no default set, only its own points work. With the rule off it gives none.
+
+## Settings (admin, the gear)
+
+| Setting | Stored as |
+| --- | --- |
+| Approval: cluster manager then admin, or cluster manager only | `settings` `deepclean_admin_approval` (`off`: cluster only) |
+| Photos required | `settings` `deepclean_photos_required` (`off`: optional), read at submit |
+
+`GET` and `PUT /deepclean/settings`, both at once.
 
 ## Doing it
 
 The salon manager, from its date on; later is allowed and shown as late. Ticks and photos save at once. Submit
-needs every item ticked and both photos, before and after (`DC_INCOMPLETE` otherwise), with an optional note. It is
-then locked.
+needs every item ticked and, while photos are required, both of them, before and after (`DC_INCOMPLETE` otherwise),
+with an optional note. It is then locked.
 
 ## Approval
 
-- The cluster manager, then admin. The checklists' "admin approval" switch counts here too: off, the cluster
-  manager's approval is final, also for those already waiting for admin when it is switched off.
+- The cluster manager, then admin; or the cluster manager alone (settings), also for those already waiting for admin
+  when that is chosen. The checklists' own switch does not count here.
 - **Redo** instead, at whoever's turn it is: a note is required. The after photo and every approval are removed; the
   ticks and the before photo stay. The salon manager submits again and it is approved from the start.
 

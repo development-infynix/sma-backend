@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import type { Actor } from '../auth/actor.js';
 import { TickManyDto } from '../checklists/checklist.dto.js';
@@ -6,7 +6,7 @@ import { CurrentActor } from '../common/actor.decorator.js';
 import { ErrorCodes } from '../common/codes.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { CreateDeepCleansDto, ListDeepCleansDto, RedoDeepCleanDto, SubmitDeepCleanDto } from './deepclean.dto.js';
+import { CreateDeepCleansDto, ListDeepCleansDto, RedoDeepCleanDto, SaveDeepCleanSettingsDto, SubmitDeepCleanDto } from './deepclean.dto.js';
 import { DeepCleanService, PHOTO_MAX_BYTES } from './deepclean.service.js';
 
 /** Deep cleans. Everyone with the menu reads their salons'; only admin and cluster managers create them. */
@@ -19,6 +19,18 @@ export class DeepCleanController {
   @Get()
   list(@CurrentActor() actor: Actor, @Query() query: ListDeepCleansDto) {
     return this.deepCleans.list(actor, query.view ?? 'open', query.page ?? 1);
+  }
+
+  @Get('settings')
+  @Roles('admin')
+  settings() {
+    return this.deepCleans.settings();
+  }
+
+  @Put('settings')
+  @Roles('admin')
+  saveSettings(@Body() input: SaveDeepCleanSettingsDto) {
+    return this.deepCleans.saveSettings(input);
   }
 
   @Get(':id')

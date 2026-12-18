@@ -31,8 +31,14 @@ const rule = (on: boolean, points: number | null, custom = true) =>
     `insert into settings (key, value) values ('points_deep_clean', $1) on conflict (key) do update set value = excluded.value`,
     [JSON.stringify({ on, points, custom, since: null })],
   );
+const readSettings = async (cookie = admin) => (await send('get', '/deepclean/settings', cookie).expect(200)).body.data;
+const saveSettings = (changes: object, cookie = admin) => {
+  const request = ctx.http().put(`${API}/deepclean/settings`).set('Origin', ORIGIN).set('Cookie', cookie);
+  return request.send({ adminApproval: true, photosRequired: true, ...changes });
+};
+const ITEMS = ['Floor scrubbed', 'Basins descaled', 'Vents cleaned'];
 const create = (cookie: string, body: object = {}) =>
-  send('post', '/deepclean', cookie, { salonIds: ['s1'], date: today, points: null, ...body });
+  send('post', '/deepclean', cookie, { salonIds: ['s1'], date: today, points: null, items: ITEMS, ...body });
 const make = async (body: object = {}) => ((await create(admin, body).expect(201)).body.data as Array<{ id: string }>)[0]!.id;
 const read = async (id: string, cookie = admin) => (await send('get', `/deepclean/${id}`, cookie).expect(200)).body.data;
 const photo = (id: string, side: string, cookie = anjali, buffer = PNG) =>
@@ -59,7 +65,7 @@ const awards = async (id: string) =>
 beforeEach(async () => {
   await ctx.db.query("delete from point_awards where source = 'deepclean'");
   await ctx.db.query('delete from deep_cleans');
-  await ctx.db.query("delete from settings where key = 'checklist_admin_approval'");
+  await ctx.db.query("delete from settings where key in ('checklist_admin_approval', 'deepclean_admin_approval', 'deepclean_photos_required')");
   await ctx.db.query(
     "insert into role_menus (role, menu) values ('cluster', 'deepclean'), ('manager', 'deepclean'), ('staff', 'deepclean') on conflict do nothing",
   );
@@ -70,7 +76,7 @@ describe('creating', () => {
   it('admin and a cluster manager with the menu create; managers and staff never', async () => {
     const made = (await create(rahul, { salonIds: ['s1', 's2'], points: 75 }).expect(201)).body.data;
     expect(made).toHaveLength(2);
-    expect(made[0]).toMatchObject({ salonId: 's1', status: 'due', points: 75, done: 0, total: 7, canDelete: true });
+    expect(made[0]).toMatchObject({ salonId: 's1', status: 'due', points: 75, done: 0, total: 3, canDelete: true });
     await create(admin, { salonIds: ['s4'] }).expect(201);
     const tomorrow = addDays(today, 1);
     expect((await create(rahul, { salonIds: ['s4'], date: tomorrow }).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
@@ -89,6 +95,15 @@ describe('creating', () => {
     await create(admin, { date: addDays(today, -1) }).expect(400);
     await create(admin, { date: '2027-02-31' }).expect(400);
     await create(admin, { salonIds: [] }).expect(400);
+  });
+
+  it('has its own items to tick, in order', async () => {
+    const one = await make({ items: [' Store room ', 'Change bulbs'] });
+    const other = await make({ salonIds: ['s2'] });
+    const texts = async (id: string) => ((await read(id)).items as Array<{ text: string }>).map((item) => item.text);
+    expect(await texts(one)).toEqual(['Store room', 'Change bulbs']);
+    expect(await texts(other)).toEqual(ITEMS);
+    for (const items of [[], [' '], Array.from({ length: 51 }, () => 'x'), undefined]) await create(admin, { salonIds: ['s3'], items }).expect(400);
   });
 
   it('uses the default points, or its own only while custom is on', async () => {
@@ -117,12 +132,33 @@ describe('creating', () => {
   });
 });
 
+describe('settings', () => {
+  it('are only admin\'s', async () => {
+    expect(await readSettings()).toEqual({ adminApproval: true, photosRequired: true });
+    for (const who of [rahul, anjali, nisha]) {
+      await send('get', '/deepclean/settings', who).expect(403);
+      await saveSettings({}, who).expect(403);
+    }
+    await saveSettings({ photosRequired: 'no' }).expect(400);
+    expect((await saveSettings({ photosRequired: false }).expect(200)).body.data).toEqual({ adminApproval: true, photosRequired: false });
+  });
+
+  it('photos optional: ticking everything is enough', async () => {
+    const id = await make();
+    expect((await read(id)).photosRequired).toBe(true);
+    await saveSettings({ photosRequired: false }).expect(200);
+    expect((await submit(id).expect(409)).body.error.details).toEqual({ missing: 3, photos: [] });
+    await tickAll(id);
+    expect((await submit(id).expect(200)).body.data).toMatchObject({ status: 'submitted', before: null, photosRequired: false });
+  });
+});
+
 describe('the salon manager', () => {
   it('needs every tick and both photos, then it is locked', async () => {
     const id = await make();
     expect((await submit(id).expect(409)).body.error).toMatchObject({
       code: 'DC_INCOMPLETE',
-      details: { missing: 7, photos: ['before', 'after'] },
+      details: { missing: 3, photos: ['before', 'after'] },
     });
     await tickAll(id);
     await photo(id, 'before').expect(201);
@@ -207,7 +243,7 @@ describe('approval and points', () => {
     await approve(id, rahul).expect(200);
     await redo(id, admin, '  ').expect(400);
     const back = (await redo(id, admin, 'Vents are dusty').expect(200)).body.data;
-    expect(back).toMatchObject({ status: 'redo', redoNote: 'Vents are dusty', done: 7, after: null, clusterApprovedAt: null });
+    expect(back).toMatchObject({ status: 'redo', redoNote: 'Vents are dusty', done: 3, after: null, clusterApprovedAt: null });
     expect(back.before).not.toBeNull();
     await submit(id).expect(409);
     await photo(id, 'after').expect(201);
@@ -228,7 +264,10 @@ describe('approval and points', () => {
     const waiting = await make();
     await finish(waiting);
     await approve(waiting, rahul).expect(200);
+    // The checklists' own switch does not count here.
     await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: false }).expect(200);
+    expect((await read(waiting)).waitingFor).toBe('admin');
+    await saveSettings({ adminApproval: false }).expect(200);
     expect(await read(waiting)).toMatchObject({ status: 'approved', needsAdmin: false, points: 40 });
     expect((await awards(waiting)).length).toBeGreaterThan(1);
 

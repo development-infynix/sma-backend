@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 import { awardDeepCleanPoints } from '../points/applications.js';
 
 /**
- * Admin approval switched off: deep cleans waiting for admin are done with the cluster manager's approval,
+ * Admin approval switched off in the deep clean settings: deep cleans waiting for admin are done with the cluster manager's approval,
  * and give their points now, as salon days do. Call inside that change's transaction.
  */
 export async function finishWaitingDeepCleans(client: PoolClient): Promise<void> {
