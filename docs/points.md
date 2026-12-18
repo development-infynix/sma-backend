@@ -64,12 +64,8 @@ screen keeps its own totals. It is not a permission: admin, cluster managers, sa
 have it (staff only while they have some menu); HR does not, as HR earns nothing yet.
 
 - **My points** (not admin): the month's total, what gave it, and every award by day.
-- **Analytics** (admin, cluster manager, salon manager): the month at the reader's salons as figures and
-  charts: points given (against the month before, up to the same day while the month is running);
-  points waiting (submitted salon days without their final approval, and with whom they are); points missed (days
-  rejected, started but not submitted, or not approved in time; a day nobody opened has no record, so is not
-  counted); people with no points. Then points by salon (a donut, with each salon's points a person), by what
-  gave them, and the top five. (`days` is still returned; no screen shows it since 2026-12-18.)
+- **Analytics** (admin, cluster manager, salon manager): blank since 2026-12-18, until its figures and charts are
+  decided. `GET /points/insights` still returns the earlier ones; no screen reads it.
 - **Allocation** (everyone with the screen): five cards, one per way to earn or use points: Checklists,
   Applications, Contests, Points to stars, Star of the month. Checklists opens the
   item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one.
@@ -80,7 +76,7 @@ Staff never see other people's points.
 
 | Endpoint | Who | Gives |
 | --- | --- | --- |
-| `GET /points/insights?month=` | admin, cluster, manager | The Analytics tab's figures, at the reader's salons only |
+| `GET /points/insights?month=` | admin, cluster, manager | The month's figures (no screen reads them now), at the reader's salons only |
 | `GET /points/people/:userId?month=&page=` | admin, cluster, manager | That person's awards, 100 a page, every month unless one is given. Admin: anyone; others: at the reader's salons (`OUT_OF_SCOPE` otherwise) |
 | `GET /points/rules` | admin, cluster, manager, staff | Each checklist with its items' points, and the applications |
 | `PUT /points/applications` | admin | Every application: on or off, and points (`deepClean` may be left out: unchanged) |
