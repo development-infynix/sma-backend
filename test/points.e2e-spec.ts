@@ -195,8 +195,7 @@ describe('applications', () => {
     await put({ approval: { on: true, points: 10_001, rejection: KEEP }, target: OFF }).expect(400);
     await put({ approval: APPROVAL_OFF }).expect(400);
     await put({ ...on, deepClean: { on: true, points: null, custom: false } }).expect(400);
-    await put({ ...on, deepClean: { on: true, points: null, custom: true } }).expect(200); // each event has its own
-    await put(on).expect(200);
+    await put({ ...on, deepClean: { on: true, points: null, custom: true } }).expect(400); // an event may still use the default
     // An older page does not send the deep clean rule: it stays.
     expect((await put({ approval: on.approval, target: on.target }).expect(200)).body.data).toEqual(on);
     await put(on, rahul).expect(403);
