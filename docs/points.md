@@ -68,8 +68,8 @@ have it (staff only while they have some menu); HR does not, as HR earns nothing
   charts: points given (against the month before, up to the same day while the month is running);
   points waiting (submitted salon days without their final approval, and with whom they are); points missed (days
   rejected, started but not submitted, or not approved in time; a day nobody opened has no record, so is not
-  counted); people with no points. Then points by day, by salon (with each person's share), by what gave them,
-  and the top five.
+  counted); people with no points. Then points by salon (a donut, with each salon's points a person), by what
+  gave them, and the top five. (`days` is still returned; no screen shows it since 2026-12-18.)
 - **Allocation** (everyone with the screen): five cards, one per way to earn or use points: Checklists,
   Applications, Contests, Points to stars, Star of the month. Checklists opens the
   item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one.
