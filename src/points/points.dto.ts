@@ -41,6 +41,11 @@ export class ApprovalRuleDto extends ApplicationRuleDto {
   rejection!: RejectionRuleDto;
 }
 
+export class DeepCleanRuleDto extends ApplicationRuleDto {
+  @IsBoolean()
+  custom!: boolean;
+}
+
 /** PUT /points/applications (admin). */
 export class ApplicationsDto {
   @IsDefined()
@@ -52,6 +57,12 @@ export class ApplicationsDto {
   @ValidateNested()
   @Type(() => ApplicationRuleDto)
   target!: ApplicationRuleDto;
+
+  /** Left out: unchanged. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DeepCleanRuleDto)
+  deepClean?: DeepCleanRuleDto;
 }
 
 export class PointsHistoryDto extends PointsMonthDto {

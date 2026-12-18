@@ -187,13 +187,16 @@ describe('applications', () => {
     ctx.db.query("insert into records (id, salon_id, date, status, submitted_at, submitted_by) values ('r1', 's1', $1, 'submitted', now(), 'm1')", [today]);
 
   it('admin switches them and sets points; everyone who earns reads them', async () => {
-    expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual({ approval: APPROVAL_OFF, target: OFF });
-    const on = { approval: { on: true, points: 5, rejection: KEEP }, target: { on: false, points: 200 } };
+    expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual({ approval: APPROVAL_OFF, target: OFF, deepClean: { ...OFF, custom: false } });
+    const on = { approval: { on: true, points: 5, rejection: KEEP }, target: { on: false, points: 200 }, deepClean: { on: true, points: 30, custom: true } };
     expect((await put(on).expect(200)).body.data).toEqual(on);
     expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual(on);
     await put({ approval: { on: true, points: null, rejection: KEEP }, target: OFF }).expect(400); // on needs points
     await put({ approval: { on: true, points: 10_001, rejection: KEEP }, target: OFF }).expect(400);
     await put({ approval: APPROVAL_OFF }).expect(400);
+    await put({ ...on, deepClean: { on: true, points: null, custom: true } }).expect(400); // custom still needs the usual points
+    // An older page does not send the deep clean rule: it stays.
+    expect((await put({ approval: on.approval, target: on.target }).expect(200)).body.data).toEqual(on);
     await put(on, rahul).expect(403);
   });
 

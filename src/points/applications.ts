@@ -11,37 +11,48 @@ export type Applications = {
   approval: ApplicationRule & { rejection: RejectionRule };
   /** Everyone, for reaching their own monthly sales target. */
   target: ApplicationRule;
+  /** Each completed deep clean event; `custom`: an event may be given its own points when it is created. */
+  deepClean: ApplicationRule & { custom: boolean };
 };
+/** A page from before the deep clean rule leaves it out; it then stays as it is. */
+export type ApplicationsInput = Omit<Applications, 'deepClean'> & Partial<Pick<Applications, 'deepClean'>>;
 
-const KEYS = { approval: 'points_checklist_approval', target: 'points_target_completion' } as const;
+const KEYS = { approval: 'points_checklist_approval', target: 'points_target_completion', deepClean: 'points_deep_clean' } as const;
 /** `since`: the month (YYYY-MM) it was last switched on; earlier months never earn. */
-type Stored = ApplicationRule & { since: string | null; rejection?: RejectionRule };
+type Stored = ApplicationRule & { since: string | null; rejection?: RejectionRule; custom?: boolean };
 const NO_REJECTION: RejectionRule = { on: false, use: 'checklist', points: null };
 
-async function read(client: Pool | PoolClient): Promise<{ approval: Stored; target: Stored }> {
+async function read(client: Pool | PoolClient): Promise<Record<keyof typeof KEYS, Stored>> {
   const result = await client.query<{ key: string; value: string }>('select key, value from settings where key = any($1::text[])', [Object.values(KEYS)]);
   const rule = (key: string): Stored => {
     const row = result.rows.find((each) => each.key === key);
     return row ? (JSON.parse(row.value) as Stored) : { on: false, points: null, since: null };
   };
-  return { approval: rule(KEYS.approval), target: rule(KEYS.target) };
+  return { approval: rule(KEYS.approval), target: rule(KEYS.target), deepClean: rule(KEYS.deepClean) };
 }
 
 export async function readApplications(client: Pool | PoolClient): Promise<Applications> {
-  const { approval, target } = await read(client);
-  return { approval: { on: approval.on, points: approval.points, rejection: approval.rejection ?? NO_REJECTION }, target: { on: target.on, points: target.points } };
+  const { approval, target, deepClean } = await read(client);
+  return {
+    approval: { on: approval.on, points: approval.points, rejection: approval.rejection ?? NO_REJECTION },
+    target: { on: target.on, points: target.points },
+    deepClean: { on: deepClean.on, points: deepClean.points, custom: deepClean.custom ?? false },
+  };
 }
 
-/** Saves both, and settles the target points at once, so whoever is already there gets them. Call in a transaction. */
-export async function saveApplications(client: PoolClient, input: Applications): Promise<void> {
+/** Saves them, and settles the target points at once, so whoever is already there gets them. Call in a transaction. */
+export async function saveApplications(client: PoolClient, input: ApplicationsInput): Promise<void> {
   const before = await read(client);
-  for (const name of ['approval', 'target'] as const) {
-    const { on, points } = input[name];
+  for (const name of ['approval', 'target', 'deepClean'] as const) {
+    const rule = input[name];
+    if (!rule) continue;
+    const { on, points } = rule;
     const rejection = name === 'approval' ? input.approval.rejection : undefined;
+    const custom = name === 'deepClean' ? input.deepClean?.custom : undefined;
     const since = !on ? null : before[name].on ? before[name].since : todayInKolkata().slice(0, 7);
     await client.query(
       'insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value',
-      [KEYS[name], JSON.stringify({ on, points, since, rejection } satisfies Stored)],
+      [KEYS[name], JSON.stringify({ on, points, since, rejection, custom } satisfies Stored)],
     );
   }
   await settleTargetPoints(client);

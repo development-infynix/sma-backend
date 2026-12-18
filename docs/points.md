@@ -31,8 +31,8 @@ An award is given once: `(source, source_id, source_key, user_id)` is unique.
 
 ## Applications (2026-12-18)
 
-Two more ways to earn, each switched on by admin with its own points (1 to 10000); both start off. Stored
-in `settings` (`points_checklist_approval`, `points_target_completion`); no table of their own.
+Three more ways to earn, each switched on by admin with its own points (1 to 10000); all start off. Stored
+in `settings` (`points_checklist_approval`, `points_target_completion`, `points_deep_clean`); no table of their own.
 
 - **Checklist approval** (`source` `approval`): the cluster manager who approved a salon day earns it, at
   the day's final approval. A day never finally approved gives nothing.
@@ -46,6 +46,9 @@ in `settings` (`points_checklist_approval`, `points_target_completion`); no tabl
   that award has no salon, so only admin and the cluster manager see it.
   A job settles it every minute for this month and the one before. If a target no longer holds (a payment
   cancelled, a target raised) the points are taken back. Months before it was switched on never earn.
+- **Deep clean** (`deepClean`): the points each completed deep clean event gives. `custom`: whoever creates an
+  event may give it its own points; left empty, it gives the rule's. **Settings only for now:** the Deep
+  clean module is not built, so nothing awards them yet. It should read `readApplications`.
 
 Switching one off stops new points; points already given stay. New points apply to later awards only.
 
@@ -64,10 +67,10 @@ have it (staff only while they have some menu); HR does not, as HR earns nothing
 - **People** (admin, cluster manager, salon manager): the month at the reader's salons as figures and
   charts: points given (against the month before, up to the same day while the month is running), people
   earning, average per person, best day; points by day, by salon, by what gave them, and the top five.
-- **Allocation** (everyone with the screen): six cards, one per way to earn or use points: Checklists,
-  Applications, Contests, Deep clean, Points to stars, Star of the month. Checklists opens the
+- **Allocation** (everyone with the screen): five cards, one per way to earn or use points: Checklists,
+  Applications, Contests, Points to stars, Star of the month. Checklists opens the
   item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one.
-  Applications opens the two above. The other four are placeholders.
+  Applications opens the three above. The other three are placeholders.
 
 One person's points are in Settings, the user drawer's **Points** tab: every award, this month first, then any month or all (100 at a time).
 Staff never see other people's points.
@@ -77,4 +80,4 @@ Staff never see other people's points.
 | `GET /points/insights?month=` | admin, cluster, manager | The People tab's figures, at the reader's salons only |
 | `GET /points/people/:userId?month=&page=` | admin, cluster, manager | That person's awards, 100 a page, every month unless one is given. Admin: anyone; others: at the reader's salons (`OUT_OF_SCOPE` otherwise) |
 | `GET /points/rules` | admin, cluster, manager, staff | Each checklist with its items' points, and the applications |
-| `PUT /points/applications` | admin | Both applications: on or off, and points |
+| `PUT /points/applications` | admin | Every application: on or off, and points (`deepClean` may be left out: unchanged) |

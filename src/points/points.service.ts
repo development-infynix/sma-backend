@@ -4,7 +4,7 @@ import type { Actor } from '../auth/actor.js';
 import { ErrorCodes } from '../common/codes.js';
 import { todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
-import { readApplications, saveApplications, type Applications } from './applications.js';
+import { readApplications, saveApplications, type Applications, type ApplicationsInput } from './applications.js';
 
 export type PointAward = {
   id: string;
@@ -194,7 +194,7 @@ export class PointsService {
     return { checklists: result.rows, applications: await readApplications(this.pool) };
   }
 
-  async saveApplications(input: Applications): Promise<Applications> {
+  async saveApplications(input: ApplicationsInput): Promise<Applications> {
     const client = await this.pool.connect();
     try {
       await client.query('begin');
