@@ -11,7 +11,7 @@ export type Applications = {
   approval: ApplicationRule & { rejection: RejectionRule };
   /** Everyone, for reaching their own monthly sales target. */
   target: ApplicationRule;
-  /** Each completed deep clean event; `custom`: an event may be given its own points when it is created. */
+  /** Each completed deep clean event gives `points`; `custom`: each has its own, set when it is created, and `points` is not used. */
   deepClean: ApplicationRule & { custom: boolean };
 };
 /** A page from before the deep clean rule leaves it out; it then stays as it is. */

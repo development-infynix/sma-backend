@@ -41,9 +41,19 @@ export class ApprovalRuleDto extends ApplicationRuleDto {
   rejection!: RejectionRuleDto;
 }
 
-export class DeepCleanRuleDto extends ApplicationRuleDto {
+/** Custom: each event has its own points, so these are not needed (and may be kept for later). */
+export class DeepCleanRuleDto {
+  @IsBoolean()
+  on!: boolean;
+
   @IsBoolean()
   custom!: boolean;
+
+  @ValidateIf((rule: DeepCleanRuleDto) => (rule.on && !rule.custom) || rule.points !== null)
+  @IsInt({ message: 'Points are a whole number.' })
+  @Min(1, { message: 'Points are at least 1.' })
+  @Max(10_000, { message: 'Points are at most 10000.' })
+  points!: number | null;
 }
 
 /** PUT /points/applications (admin). */
