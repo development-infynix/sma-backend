@@ -2,7 +2,7 @@ import { Controller, Get, Param, Query } from '@nestjs/common';
 import type { Actor } from '../auth/actor.js';
 import { CurrentActor } from '../common/actor.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { PointsMonthDto } from './points.dto.js';
+import { PointsHistoryDto, PointsMonthDto } from './points.dto.js';
 import { PointsService } from './points.service.js';
 
 /**
@@ -25,15 +25,16 @@ export class PointsController {
     return this.points.rules();
   }
 
-  @Get('people')
+  @Get('insights')
   @Roles('admin', 'cluster', 'manager')
-  people(@CurrentActor() actor: Actor, @Query() query: PointsMonthDto) {
-    return this.points.people(actor, query.month);
+  insights(@CurrentActor() actor: Actor, @Query() query: PointsMonthDto) {
+    return this.points.insights(actor, query.month);
   }
 
+  /** Without a month: every month. */
   @Get('people/:userId')
   @Roles('admin', 'cluster', 'manager')
-  person(@CurrentActor() actor: Actor, @Param('userId') userId: string, @Query() query: PointsMonthDto) {
-    return this.points.person(actor, userId, query.month);
+  history(@CurrentActor() actor: Actor, @Param('userId') userId: string, @Query() query: PointsHistoryDto) {
+    return this.points.history(actor, userId, query.month ?? null, query.page ?? 1);
   }
 }

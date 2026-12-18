@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, type TestContext } from './harness.js';
 
-type People = { total: number; people: Array<{ id: string; points: number; awards: number; salonNames: string[] }>; salons: Array<{ id: string; points: number }> };
+type Insights = { total: number; previousTotal: number; earning: number; people: number; days: unknown[]; salons: unknown[]; sources: unknown[]; top: unknown[] };
 
 let ctx: TestContext;
 let admin: string;
@@ -21,7 +21,7 @@ afterAll(async () => {
 });
 
 const get = (path: string, cookie: string) => ctx.http().get(API + path).set('Cookie', cookie);
-const people = async (cookie: string, month = '2026-11') => (await get(`/points/people?month=${month}`, cookie).expect(200)).body.data as People;
+const insights = async (cookie: string, month = '2026-11') => (await get(`/points/insights?month=${month}`, cookie).expect(200)).body.data as Insights;
 const award = (id: string, user: string, salon: string, points: number, date: string) =>
   ctx.db.query(
     `insert into point_awards (id, user_id, salon_id, source, source_id, label, points, earned_on) values ($1, $2, $3, 'checklist', $1, 'Hygiene', $4, $5)`,
@@ -38,30 +38,63 @@ describe('the Rewards screen', () => {
     await award('a5', 'st1', 's1', 99, '2026-12-01'); // another month
   });
 
-  it('lists the people of the reader\'s salons with what they earned there, most first', async () => {
-    const salon = await people(anjali);
-    expect(salon.people.slice(0, 2)).toMatchObject([{ id: 'st1', points: 15, awards: 2, salonNames: ['Edappally'] }, { id: 'm1', points: 10 }]);
-    expect(salon.total).toBe(25);
-    expect(salon.salons).toMatchObject([{ id: 's1', points: 25 }]);
-    const cluster = await people(rahul);
-    expect(cluster.people[0]).toMatchObject({ id: 'st1', points: 35 });
+  it('adds up the month at the reader\'s salons only', async () => {
+    const salon = await insights(anjali);
+    expect(salon).toMatchObject({
+      total: 25,
+      previousTotal: 0,
+      earning: 2,
+      days: [{ date: '2026-11-01', points: 20 }, { date: '2026-11-30', points: 5 }],
+      salons: [{ id: 's1', points: 25 }],
+      sources: [{ source: 'checklist', label: 'Hygiene', points: 25 }],
+      top: [{ id: 'st1', points: 15 }, { id: 'm1', points: 10 }],
+    });
+    expect(salon.people).toBeGreaterThanOrEqual(2);
+    const cluster = await insights(rahul);
+    expect(cluster.top[0]).toMatchObject({ id: 'st1', points: 35 });
     expect(cluster.salons.slice(0, 2)).toMatchObject([{ id: 's1', points: 25 }, { id: 's2', points: 20 }]);
-    const all = await people(admin);
+    const all = await insights(admin);
     expect(all.total).toBe(45);
-    expect(all.people.length).toBeGreaterThan(cluster.people.length);
-    expect(all.people.some((person) => person.points === 0)).toBe(true);
-    await get('/points/people', nisha).expect(403);
-    await get('/points/people?month=2026-13', admin).expect(400);
+    expect(all.people).toBeGreaterThan(cluster.people);
+    await get('/points/insights', nisha).expect(403);
+    await get('/points/insights?month=2026-13', admin).expect(400);
   });
 
-  it('opens one person\'s awards, at the reader\'s salons only', async () => {
-    const seen = (await get('/points/people/st1?month=2026-11', anjali).expect(200)).body.data;
-    expect(seen).toMatchObject({ month: '2026-11', total: 15, person: { id: 'st1', points: 15 } });
-    expect(seen.awards.map((each: { earnedOn: string }) => each.earnedOn)).toEqual(['2026-11-30', '2026-11-01']);
-    expect((await get('/points/people/st1?month=2026-11', fathima).expect(200)).body.data.total).toBe(20);
-    expect((await get('/points/people/m1?month=2026-11', fathima).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
+  it('compares a finished month with the whole one before, a running one up to the same day', async () => {
+    const now = (await ctx.db.query<{ day: string; month: string; last: string }>(
+      `select to_char(d, 'YYYY-MM-DD') as day, to_char(d, 'YYYY-MM') as month, to_char(date_trunc('month', d) - interval '1 month', 'YYYY-MM') as last
+       from (select now() at time zone 'Asia/Kolkata' as d) t`,
+    )).rows[0]!;
+    await ctx.db.query('delete from point_awards');
+    await award('b1', 'st1', 's1', 7, `${now.last}-01`);
+    await award('b2', 'st1', 's1', 11, `${now.last}-28`);
+    expect((await insights(admin, now.month)).previousTotal).toBe(Number(now.day.slice(8)) >= 28 ? 18 : 7);
+    await ctx.db.query('delete from point_awards');
+    await award('b3', 'st1', 's1', 7, '2026-01-31');
+    expect((await insights(admin, '2026-02')).previousTotal).toBe(7);
+  });
+
+  it('gives one person\'s history: every month or one, at the reader\'s salons only', async () => {
+    const history = async (cookie: string, query = '', id = 'st1') => (await get(`/points/people/${id}${query}`, cookie).expect(200)).body.data as { total: number; hasMore: boolean; awards: Array<{ earnedOn: string }> };
+    const seen = await history(anjali);
+    expect(seen).toMatchObject({ total: 114, hasMore: false });
+    expect(seen.awards.map((each) => each.earnedOn)).toEqual(['2026-12-01', '2026-11-30', '2026-11-01']);
+    expect((await history(anjali, '?month=2026-11')).total).toBe(15);
+    expect((await history(fathima)).total).toBe(20);
+    expect((await history(admin)).total).toBe(134);
+    expect((await get('/points/people/m1', fathima).expect(403)).body.error.code).toBe('OUT_OF_SCOPE');
+    expect(await history(admin, '', 'c1')).toMatchObject({ total: 0, awards: [] }); // no points yet
     await get('/points/people/st1', nisha).expect(403);
+    await get('/points/people/st1?page=0', admin).expect(400);
     expect((await get('/points/mine?month=2026-11', nisha).expect(200)).body.data.total).toBe(35);
+
+    await ctx.db.query(
+      `insert into point_awards (id, user_id, salon_id, source, source_id, label, points, earned_on)
+       select 'p' || n, 'st1', 's1', 'checklist', 'p' || n, 'Hygiene', 1, '2026-10-01' from generate_series(1, 120) n`,
+    );
+    const [first, second] = [await history(admin), await history(admin, '?page=2')];
+    expect([first.awards.length, first.hasMore, second.awards.length, second.hasMore]).toEqual([100, true, 24, false]);
+    expect(second.total).toBe(254);
   });
 
   it('tells everyone who earns how, from the checklists as they are set now', async () => {

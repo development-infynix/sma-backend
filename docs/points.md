@@ -40,13 +40,18 @@ screen keeps its own totals. It is not a permission: admin, cluster managers, sa
 have it (staff only while they have some menu); HR does not, as HR earns nothing yet.
 
 - **My points** (not admin): the month's total, what gave it, and every award by day.
-- **People** (admin, cluster manager, salon manager): the staff and managers of the reader's salons,
-  most points first; a person opens their awards. Staff never see other people's points.
-- **Allocation** (everyone with the screen): the checklists and item points as set now. Read only; admin
-  changes them in Checklists.
+- **People** (admin, cluster manager, salon manager): the month at the reader's salons as figures and
+  charts: points given (against the month before, up to the same day while the month is running), people
+  earning, average per person, best day; points by day, by salon, by what gave them, and the top five.
+- **Allocation** (everyone with the screen): six cards, one per way to earn or use points: Checklists,
+  Cross verifications, Contests, Deep clean, Points to stars, Star of the month. Checklists opens the
+  item points as set now (read only; admin changes them in Checklists). The other five are placeholders.
+
+One person's points are in Settings, the user drawer's **Points** tab: every award, all months or one.
+Staff never see other people's points.
 
 | Endpoint | Who | Gives |
 | --- | --- | --- |
-| `GET /points/people?month=` | admin, cluster, manager | Total, people, and points per salon, at the reader's salons only |
-| `GET /points/people/:userId?month=` | admin, cluster, manager | That person's awards at the reader's salons (`OUT_OF_SCOPE` otherwise) |
+| `GET /points/insights?month=` | admin, cluster, manager | The People tab's figures, at the reader's salons only |
+| `GET /points/people/:userId?month=&page=` | admin, cluster, manager | That person's awards, 100 a page, every month unless one is given. Admin: anyone; others: at the reader's salons (`OUT_OF_SCOPE` otherwise) |
 | `GET /points/rules` | admin, cluster, manager, staff | Each checklist with its items' points |

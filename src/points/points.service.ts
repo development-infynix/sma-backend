@@ -16,17 +16,27 @@ export type PointAward = {
 
 export type PointsMonth = { month: string; total: number; awards: PointAward[] };
 
-/** Someone who earns points, with what they earned in the month at the reader's salons (0: nothing yet). */
-export type PointsPerson = { id: string; name: string; role: string; salonNames: string[]; points: number; awards: number };
-export type PointsPeople = {
+/** One person's awards, 100 at a time: every month, or one. `total` counts them all, not the page. */
+export type PointsHistory = { total: number; awards: PointAward[]; hasMore: boolean };
+
+/** A month of points at the reader's salons, for the People tab's figures and charts. */
+export type PointsInsights = {
   month: string;
   total: number;
-  /** Most points first. */
-  people: PointsPerson[];
-  /** Points given at each of the reader's salons, most first. */
+  /** The month before: all of it, or up to the same day while `month` is still running. */
+  previousTotal: number;
+  /** People who earned any, out of everyone who works there or earned there that month. */
+  earning: number;
+  people: number;
+  /** Days with points only, oldest first. */
+  days: Array<{ date: string; points: number }>;
+  /** Every salon of the reader's, most points first. */
   salons: Array<{ id: string; name: string; points: number }>;
+  /** What gave them (a checklist, later a contest), most first. */
+  sources: Array<{ source: string; label: string; points: number }>;
+  /** The five with the most points. */
+  top: Array<{ id: string; name: string; role: string; points: number }>;
 };
-export type PointsPersonMonth = PointsMonth & { person: PointsPerson };
 
 /** What gives points: each checklist and its items' points, as admin has them set now. */
 export type PointsRules = {
@@ -56,9 +66,12 @@ export async function awardChecklistPoints(client: PoolClient, recordId: string)
   );
 }
 
-const thisMonth = () => todayInKolkata().slice(0, 7);
 /** An award's month; $2 is its first day. */
-const IN_MONTH = `earned_on >= $2::date and earned_on < ($2::date + interval '1 month')::date`;
+const IN_MONTH = `a.earned_on >= $2::date and a.earned_on < ($2::date + interval '1 month')::date`;
+const AWARDS = `select a.id, a.source, a.label, a.points, to_char(a.earned_on, 'YYYY-MM-DD') as "earnedOn", s.name as "salonName"
+  from point_awards a left join salons s on s.id = a.salon_id`;
+const NEWEST = 'order by a.earned_on desc, a.created_at desc, a.label, a.id';
+const HISTORY_PAGE = 100;
 
 /** The points ledger (points.md): every module writes awards; this reads them. */
 @Injectable()
@@ -67,57 +80,101 @@ export class PointsService {
 
   /** The caller's points in a month (YYYY-MM, default this one): the total and each award, newest first. */
   async mine(actor: Actor, monthParam?: string): Promise<PointsMonth> {
-    return this.ledger(actor.id, monthParam ?? thisMonth());
+    const month = monthParam ?? todayInKolkata().slice(0, 7);
+    const awards = await this.pool.query<PointAward>(`${AWARDS} where a.user_id = $1 and ${IN_MONTH} ${NEWEST}`, [actor.id, `${month}-01`]);
+    return { month, total: awards.rows.reduce((sum, award) => sum + award.points, 0), awards: awards.rows };
   }
 
-  /**
-   * Everyone who earns points at the reader's salons (BR-01): their staff and managers, and anyone else
-   * who earned there that month (someone since moved or deactivated), most points first.
-   */
-  async people(actor: Actor, monthParam?: string): Promise<PointsPeople> {
-    const month = monthParam ?? thisMonth();
+  /** The month at the reader's salons (BR-01), added up from the ledger. */
+  async insights(actor: Actor, monthParam?: string): Promise<PointsInsights> {
+    const today = todayInKolkata();
+    const month = monthParam ?? today.slice(0, 7);
     const params = [actor.salonIds, `${month}-01`];
-    const [people, salons] = await Promise.all([
-      this.pool.query<PointsPerson>(
-        `with earned as (
-           select user_id, sum(points)::int as points, count(*)::int as awards
-           from point_awards where salon_id = any($1::text[]) and ${IN_MONTH} group by user_id
-         ), works as (
-           select u.id as user_id, array_agg(s.name order by s.name) as names
-           from users u
+    const here = `a.salon_id = any($1::text[]) and ${IN_MONTH}`;
+    const [previous, people, days, salons, sources, top] = await Promise.all([
+      // A running month is compared with the same number of days of the one before.
+      this.pool.query<{ points: number }>(
+        `select coalesce(sum(points), 0)::int as points from point_awards
+         where salon_id = any($1::text[])
+           and earned_on >= ($2::date - interval '1 month')::date and earned_on < $2::date
+           and ($3::int is null or extract(day from earned_on) <= $3::int)`,
+        [...params, month === today.slice(0, 7) ? Number(today.slice(8)) : null],
+      ),
+      this.pool.query<{ earning: number; people: number }>(
+        `with earned as (select distinct a.user_id from point_awards a where ${here}),
+         works as (
+           select u.id as user_id from users u
            join salons s on s.id = any($1::text[])
              and ((u.role = 'staff' and u.salon_id = s.id) or (u.role = 'manager' and s.manager_id = u.id))
            where u.active
-           group by u.id
          )
-         select u.id, u.name, u.role, coalesce(w.names, '{}') as "salonNames",
-                coalesce(e.points, 0) as points, coalesce(e.awards, 0) as awards
-         from users u
-         left join earned e on e.user_id = u.id
-         left join works w on w.user_id = u.id
-         where e.user_id is not null or w.user_id is not null
-         order by points desc, u.name, u.id`,
+         select (select count(*) from earned)::int as earning,
+                (select count(*) from (select user_id from earned union select user_id from works) each)::int as people`,
         params,
       ),
-      this.pool.query<{ id: string; name: string; points: number }>(
+      this.pool.query<PointsInsights['days'][number]>(
+        `select to_char(a.earned_on, 'YYYY-MM-DD') as date, sum(a.points)::int as points
+         from point_awards a where ${here} group by a.earned_on order by a.earned_on`,
+        params,
+      ),
+      this.pool.query<PointsInsights['salons'][number]>(
         `select s.id, s.name, coalesce(sum(a.points), 0)::int as points
          from salons s left join point_awards a on a.salon_id = s.id and ${IN_MONTH}
          where s.id = any($1::text[])
          group by s.id order by points desc, s.name, s.id`,
         params,
       ),
+      this.pool.query<PointsInsights['sources'][number]>(
+        `select a.source, a.label, sum(a.points)::int as points
+         from point_awards a where ${here} group by a.source, a.label order by points desc, a.label`,
+        params,
+      ),
+      this.pool.query<PointsInsights['top'][number]>(
+        `select u.id, u.name, u.role, sum(a.points)::int as points
+         from point_awards a join users u on u.id = a.user_id
+         where ${here} group by u.id order by points desc, u.name, u.id limit 5`,
+        params,
+      ),
     ]);
-    return { month, total: people.rows.reduce((sum, person) => sum + person.points, 0), people: people.rows, salons: salons.rows };
+    return {
+      month,
+      total: days.rows.reduce((sum, day) => sum + day.points, 0),
+      previousTotal: previous.rows[0]!.points,
+      ...people.rows[0]!,
+      days: days.rows,
+      salons: salons.rows,
+      sources: sources.rows,
+      top: top.rows,
+    };
   }
 
-  /** One of those people's awards in the month, at the reader's salons only. */
-  async person(actor: Actor, userId: string, monthParam?: string): Promise<PointsPersonMonth> {
-    const { month, people } = await this.people(actor, monthParam);
-    const person = people.find((each) => each.id === userId);
-    if (!person) {
+  /**
+   * One person's awards (Settings, the user drawer's Points tab), newest first. Admin reads anyone's;
+   * cluster and salon managers those of people who work, or earned, at their salons, and only there.
+   */
+  async history(actor: Actor, userId: string, month: string | null, page: number): Promise<PointsHistory> {
+    const salonIds = actor.role === 'admin' ? null : actor.salonIds;
+    const known = await this.pool.query(
+      `select 1 from users u where u.id = $1 and ($2::text[] is null
+         or (u.role = 'staff' and u.salon_id = any($2::text[]))
+         or exists (select 1 from salons s where s.manager_id = u.id and s.id = any($2::text[]))
+         or exists (select 1 from point_awards a where a.user_id = u.id and a.salon_id = any($2::text[])))`,
+      [userId, salonIds],
+    );
+    if (!known.rowCount) {
       throw new HttpException({ code: ErrorCodes.OUT_OF_SCOPE, message: 'This person is outside your scope.' }, HttpStatus.FORBIDDEN);
     }
-    return { person, ...(await this.ledger(userId, month, actor.salonIds)) };
+    const where = `a.user_id = $1 and ($2::text[] is null or a.salon_id = any($2::text[]))
+      and ($3::date is null or (a.earned_on >= $3::date and a.earned_on < ($3::date + interval '1 month')::date))`;
+    const params = [userId, salonIds, month ? `${month}-01` : null];
+    const [sum, awards] = await Promise.all([
+      this.pool.query<{ total: number }>(`select coalesce(sum(a.points), 0)::int as total from point_awards a where ${where}`, params),
+      this.pool.query<PointAward>(
+        `${AWARDS} where ${where} ${NEWEST} limit ${HISTORY_PAGE + 1} offset $4`,
+        [...params, (page - 1) * HISTORY_PAGE],
+      ),
+    ]);
+    return { total: sum.rows[0]!.total, awards: awards.rows.slice(0, HISTORY_PAGE), hasMore: awards.rows.length > HISTORY_PAGE };
   }
 
   /** How points are earned, read live from the modules that give them (checklists for now). */
@@ -131,17 +188,5 @@ export class PointsService {
        order by l.sort, l.id`,
     );
     return { checklists: result.rows };
-  }
-
-  /** A person's awards in a month, newest first; only those at `salonIds` when given. */
-  private async ledger(userId: string, month: string, salonIds: string[] | null = null): Promise<PointsMonth> {
-    const result = await this.pool.query<PointAward>(
-      `select a.id, a.source, a.label, a.points, to_char(a.earned_on, 'YYYY-MM-DD') as "earnedOn", s.name as "salonName"
-       from point_awards a left join salons s on s.id = a.salon_id
-       where a.user_id = $1 and ${IN_MONTH} and ($3::text[] is null or a.salon_id = any($3::text[]))
-       order by a.earned_on desc, a.created_at desc, a.label`,
-      [userId, `${month}-01`, salonIds],
-    );
-    return { month, total: result.rows.reduce((sum, award) => sum + award.points, 0), awards: result.rows };
   }
 }
