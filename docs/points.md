@@ -34,7 +34,11 @@ Two more ways to earn, each switched on by admin with its own points (1 to 10000
 in `settings` (`points_checklist_approval`, `points_target_completion`); no table of their own.
 
 - **Checklist approval** (`source` `approval`): the cluster manager who approved a salon day earns it, at
-  the day's final approval. A day that is rejected, or never finally approved, gives nothing.
+  the day's final approval. A day never finally approved gives nothing.
+  **Rejection points**, switched on inside it (`source` `rejection`): the cluster manager also earns for a
+  day they reject, at once, as a rejection is final. Either the rejected day's own points (the sum of its
+  items', what each person there would have earned; none if it had none) or a custom number. A day admin
+  rejects after the cluster manager approved it gives them nothing. Works only while the approval is on.
 - **Target completion** (`source` `target`): whoever reaches their own monthly sales target earns it, once
   a month. Staff and salon managers: the paid payments they recorded at the salon against their role's
   target, as the Team card in Sales shows it. Cluster managers: their salons that have a target, together;

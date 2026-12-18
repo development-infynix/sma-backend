@@ -3,17 +3,20 @@ import { todayInKolkata } from '../common/dates.js';
 
 /** Points kept while off, so switching it back on does not lose them. */
 export type ApplicationRule = { on: boolean; points: number | null };
+/** What a rejection gives: the points the rejected day was worth, or `points` (custom). */
+export type RejectionRule = { on: boolean; use: 'checklist' | 'custom'; points: number | null };
 /** Ways to earn points beside the checklists (points.md, Applications). */
 export type Applications = {
-  /** The cluster manager, for each salon day they approved. */
-  approval: ApplicationRule;
+  /** The cluster manager, for each salon day they approved; `rejection`: and for each they rejected. */
+  approval: ApplicationRule & { rejection: RejectionRule };
   /** Everyone, for reaching their own monthly sales target. */
   target: ApplicationRule;
 };
 
 const KEYS = { approval: 'points_checklist_approval', target: 'points_target_completion' } as const;
 /** `since`: the month (YYYY-MM) it was last switched on; earlier months never earn. */
-type Stored = ApplicationRule & { since: string | null };
+type Stored = ApplicationRule & { since: string | null; rejection?: RejectionRule };
+const NO_REJECTION: RejectionRule = { on: false, use: 'checklist', points: null };
 
 async function read(client: Pool | PoolClient): Promise<{ approval: Stored; target: Stored }> {
   const result = await client.query<{ key: string; value: string }>('select key, value from settings where key = any($1::text[])', [Object.values(KEYS)]);
@@ -26,7 +29,7 @@ async function read(client: Pool | PoolClient): Promise<{ approval: Stored; targ
 
 export async function readApplications(client: Pool | PoolClient): Promise<Applications> {
   const { approval, target } = await read(client);
-  return { approval: { on: approval.on, points: approval.points }, target: { on: target.on, points: target.points } };
+  return { approval: { on: approval.on, points: approval.points, rejection: approval.rejection ?? NO_REJECTION }, target: { on: target.on, points: target.points } };
 }
 
 /** Saves both, and settles the target points at once, so whoever is already there gets them. Call in a transaction. */
@@ -34,10 +37,11 @@ export async function saveApplications(client: PoolClient, input: Applications):
   const before = await read(client);
   for (const name of ['approval', 'target'] as const) {
     const { on, points } = input[name];
+    const rejection = name === 'approval' ? input.approval.rejection : undefined;
     const since = !on ? null : before[name].on ? before[name].since : todayInKolkata().slice(0, 7);
     await client.query(
       'insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value',
-      [KEYS[name], JSON.stringify({ on, points, since } satisfies Stored)],
+      [KEYS[name], JSON.stringify({ on, points, since, rejection } satisfies Stored)],
     );
   }
   await settleTargetPoints(client);
@@ -56,6 +60,28 @@ export async function awardApprovalPoints(client: PoolClient, recordId: string):
      where r.id = $1
      on conflict on constraint point_awards_once do nothing`,
     [recordId, approval.points],
+  );
+}
+
+/** The cluster manager's rejection of a salon day, which is final: points to them, once. Call inside its transaction. */
+export async function awardRejectionPoints(client: PoolClient, recordId: string): Promise<void> {
+  const { approval } = await read(client);
+  const rule = approval.rejection;
+  if (!approval.on || !rule?.on) return;
+  await client.query(
+    `insert into point_awards (id, user_id, salon_id, source, source_id, label, points, earned_on)
+     select gen_random_uuid()::text, u.id, r.salon_id, 'rejection', r.id, 'Checklist rejection', worth.points, r.date
+     from records r
+     join record_rejections x on x.record_id = r.id and x.level = 'cluster'
+     join users u on u.id = x.rejected_by and u.active and u.role = 'cluster'
+     cross join lateral (
+       -- What the day would have given each person; a day worth nothing gives nothing.
+       select case when $2 = 'custom' then $3::int
+                   else (select sum(i.points)::int from record_items i where i.record_id = r.id) end as points
+     ) worth
+     where r.id = $1 and worth.points > 0
+     on conflict on constraint point_awards_once do nothing`,
+    [recordId, rule.use, rule.points],
   );
 }
 

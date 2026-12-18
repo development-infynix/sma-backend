@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDefined, IsInt, IsOptional, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { IsBoolean, IsDefined, IsIn, IsInt, IsOptional, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 export class PointsMonthDto {
   @IsOptional()
@@ -19,12 +19,34 @@ export class ApplicationRuleDto {
   points!: number | null;
 }
 
+/** Custom needs points once on; otherwise they may be kept for later. */
+export class RejectionRuleDto {
+  @IsBoolean()
+  on!: boolean;
+
+  @IsIn(['checklist', 'custom'])
+  use!: 'checklist' | 'custom';
+
+  @ValidateIf((rule: RejectionRuleDto) => (rule.on && rule.use === 'custom') || rule.points !== null)
+  @IsInt({ message: 'Points are a whole number.' })
+  @Min(1, { message: 'Points are at least 1.' })
+  @Max(10_000, { message: 'Points are at most 10000.' })
+  points!: number | null;
+}
+
+export class ApprovalRuleDto extends ApplicationRuleDto {
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => RejectionRuleDto)
+  rejection!: RejectionRuleDto;
+}
+
 /** PUT /points/applications (admin). */
 export class ApplicationsDto {
   @IsDefined()
   @ValidateNested()
-  @Type(() => ApplicationRuleDto)
-  approval!: ApplicationRuleDto;
+  @Type(() => ApprovalRuleDto)
+  approval!: ApprovalRuleDto;
 
   @IsDefined()
   @ValidateNested()

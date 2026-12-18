@@ -163,6 +163,8 @@ describe('applications', () => {
   const month = `${today.slice(0, 7)}-01`;
   const put = (body: object, cookie = admin) => ctx.http().put(`${API}/points/applications`).set('Origin', ORIGIN).set('Cookie', cookie).send(body);
   const OFF = { on: false, points: null };
+  const KEEP = { on: false, use: 'checklist', points: null };
+  const APPROVAL_OFF = { ...OFF, rejection: KEEP };
   const approve = (cookie: string) => ctx.http().post(`${API}/records/s1/${today}/approve`).set('Origin', ORIGIN).set('Cookie', cookie).send({});
   const given = async (source: string) =>
     (await ctx.db.query<{ user_id: string; salon_id: string | null; points: number; day: string }>(
@@ -185,18 +187,18 @@ describe('applications', () => {
     ctx.db.query("insert into records (id, salon_id, date, status, submitted_at, submitted_by) values ('r1', 's1', $1, 'submitted', now(), 'm1')", [today]);
 
   it('admin switches them and sets points; everyone who earns reads them', async () => {
-    expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual({ approval: OFF, target: OFF });
-    const on = { approval: { on: true, points: 5 }, target: { on: false, points: 200 } };
+    expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual({ approval: APPROVAL_OFF, target: OFF });
+    const on = { approval: { on: true, points: 5, rejection: KEEP }, target: { on: false, points: 200 } };
     expect((await put(on).expect(200)).body.data).toEqual(on);
     expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual(on);
-    await put({ approval: { on: true, points: null }, target: OFF }).expect(400); // on needs points
-    await put({ approval: { on: true, points: 10_001 }, target: OFF }).expect(400);
-    await put({ approval: OFF }).expect(400);
+    await put({ approval: { on: true, points: null, rejection: KEEP }, target: OFF }).expect(400); // on needs points
+    await put({ approval: { on: true, points: 10_001, rejection: KEEP }, target: OFF }).expect(400);
+    await put({ approval: APPROVAL_OFF }).expect(400);
     await put(on, rahul).expect(403);
   });
 
   it('gives the cluster manager who approved a day its points at the final approval', async () => {
-    await put({ approval: { on: true, points: 5 }, target: OFF }).expect(200);
+    await put({ approval: { on: true, points: 5, rejection: KEEP }, target: OFF }).expect(200);
     await submitted();
     await approve(rahul).expect(200);
     expect(await given('approval')).toEqual([]); // admin is still to approve
@@ -211,6 +213,49 @@ describe('applications', () => {
     expect(await given('approval')).toEqual([]);
   });
 
+  it('gives the cluster manager points for a day they reject: the day\'s own, or custom ones', async () => {
+    const reject = (cookie: string) => ctx.http().post(`${API}/records/s1/${today}/reject`).set('Origin', ORIGIN).set('Cookie', cookie).send({ note: 'Not done' });
+    const rule = (rejection: object, on = true) => put({ approval: { on, points: 5, rejection }, target: OFF });
+    const item = (id: string, points: number | null) =>
+      ctx.db.query("insert into record_items (record_id, item_id, list_id, list_name, list_sort, text, sort, points) values ('r1', $1, 'l', 'L', 1, 'x', 1, $2)", [id, points]);
+    const again = async (...points: Array<number | null>) => {
+      await ctx.db.query('delete from point_awards');
+      await ctx.db.query('delete from records');
+      await submitted();
+      for (const [index, each] of points.entries()) await item(`i${index}`, each);
+    };
+    const earned = [{ user_id: 'c1', salon_id: 's1', points: 12, day: today }];
+
+    await rule({ on: true, use: 'custom', points: null }).expect(400); // custom needs points
+    await rule({ on: true, use: 'other', points: 1 }).expect(400);
+
+    await rule({ on: true, use: 'checklist', points: null }).expect(200);
+    await again(10, 2, null);
+    await reject(rahul).expect(200);
+    expect(await given('rejection')).toEqual(earned);
+    expect(await given('checklist')).toEqual([]);
+    expect(await given('approval')).toEqual([]);
+
+    await again(null); // the day was worth nothing
+    await reject(rahul).expect(200);
+    expect(await given('rejection')).toEqual([]);
+
+    await rule({ on: true, use: 'custom', points: 12 }).expect(200);
+    await again(3);
+    await reject(rahul).expect(200);
+    expect(await given('rejection')).toEqual(earned);
+
+    await again(3); // admin rejects after the cluster manager approved: nothing for either
+    await approve(rahul).expect(200);
+    await reject(admin).expect(200);
+    expect([...(await given('rejection')), ...(await given('approval'))]).toEqual([]);
+
+    await rule({ on: true, use: 'custom', points: 12 }, false).expect(200); // the approval is off, so this is too
+    await again(3);
+    await reject(rahul).expect(200);
+    expect(await given('rejection')).toEqual([]);
+  });
+
   it('gives staff, managers and cluster managers points for reaching their own target, and takes them back when it no longer holds', async () => {
     const target = (salon: string, role: string, amount: number) =>
       ctx.db.query('insert into sales_role_targets (salon_id, month, role, service) values ($1, $2, $3, $4)', [salon, month, role, amount]);
@@ -218,7 +263,7 @@ describe('applications', () => {
     await target('s1', 'manager', 300);
     await ctx.db.query(`insert into sales_targets (salon_id, month, service) values ('s1', $1, 400), ('s2', $1, 100)`, [month]);
     await pay('p1', 'st1', 60);
-    await put({ approval: OFF, target: { on: true, points: 50 } }).expect(200);
+    await put({ approval: APPROVAL_OFF, target: { on: true, points: 50 } }).expect(200);
     expect(await given('target')).toEqual([]);
 
     await pay('p2', 'st1', 40);
@@ -250,7 +295,7 @@ describe('applications', () => {
     await ctx.db.query("update users set active = true where id = 'm1'");
 
     // Off: given points stay, no new ones.
-    await put({ approval: OFF, target: { on: false, points: 50 } }).expect(200);
+    await put({ approval: APPROVAL_OFF, target: { on: false, points: 50 } }).expect(200);
     await pay('p5', 'st1', 500);
     await sweep();
     expect((await given('target')).map((each) => each.user_id)).toEqual(['m1']);
@@ -262,7 +307,7 @@ describe('applications', () => {
     )).rows;
     await ctx.db.query(`insert into sales_role_targets (salon_id, month, role, service) values ('s1', $1, 'staff', 100)`, [last!.first]);
     await pay('p1', 'st1', 100, 's1', last!.end);
-    await put({ approval: OFF, target: { on: true, points: 50 } }).expect(200);
+    await put({ approval: APPROVAL_OFF, target: { on: true, points: 50 } }).expect(200);
     expect(await given('target')).toEqual([]);
     // On since last month: a payment dated back still counts.
     await ctx.db.query(`update settings set value = jsonb_set(value::jsonb, '{since}', to_jsonb($1::text))::text where key = 'points_target_completion'`, [last!.first.slice(0, 7)]);
