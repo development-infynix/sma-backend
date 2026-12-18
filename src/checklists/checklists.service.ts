@@ -9,6 +9,8 @@ import { awardChecklistPoints } from '../points/points.service.js';
 
 /** `points`: optional; null gives none. */
 export type ChecklistItem = { id: string; text: string; points: number | null };
+/** An item as a new checklist takes it in: its text, and its points (null or left out: none). */
+export type NewItem = { text: string; points?: number | null };
 /**
  * `points`: the sum of its items' (null when none has any): what each of the salon's staff and its
  * manager earn for an approved day (points.md).
@@ -155,7 +157,7 @@ export class ChecklistsService {
     return this.deadlines();
   }
 
-  createList(name: string, items: string[]): Promise<Checklist[]> {
+  createList(name: string, items: NewItem[]): Promise<Checklist[]> {
     return this.edit(async (client) => {
       const id = randomUUID();
       await client.query(
@@ -163,12 +165,13 @@ export class ChecklistsService {
          select $1, 'day', $2, coalesce(max(sort), 0) + 1 from lists where kind = 'day'`,
         [id, name],
       );
-      for (const [index, text] of items.entries()) {
-        await client.query('insert into list_items (id, list_id, text, sort) values ($1, $2, $3, $4)', [
+      for (const [index, item] of items.entries()) {
+        await client.query('insert into list_items (id, list_id, text, sort, points) values ($1, $2, $3, $4, $5)', [
           randomUUID(),
           id,
-          text,
+          item.text,
           index + 1,
+          item.points ?? null,
         ]);
       }
     });

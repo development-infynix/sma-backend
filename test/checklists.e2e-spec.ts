@@ -604,9 +604,9 @@ describe('days list', () => {
 
 describe('list editor', () => {
   it('admin adds, renames, orders and deletes lists and items', async () => {
-    const created = (await send('post', '/checklists', admin, { name: '  Retail  ', items: [' Shelf faced ', 'Prices shown'] }).expect(201)).body.data as Lists;
+    const created = (await send('post', '/checklists', admin, { name: '  Retail  ', items: [{ text: ' Shelf faced ', points: 5 }, { text: 'Prices shown' }] }).expect(201)).body.data as Lists;
     const retail = created.at(-1)!;
-    expect(retail).toMatchObject({ name: 'Retail', items: [{ text: 'Shelf faced' }, { text: 'Prices shown' }] });
+    expect(retail).toMatchObject({ name: 'Retail', items: [{ text: 'Shelf faced', points: 5 }, { text: 'Prices shown', points: null }] });
 
     await send('patch', `/checklists/${retail.id}`, admin, { name: 'Retail shelf' }).expect(200);
     const order = (await lists()).map((list) => list.id);
@@ -626,8 +626,11 @@ describe('list editor', () => {
   it('keeps at least one list, and checks input', async () => {
     const all = await lists();
     await send('post', '/checklists', admin, { name: 'X', items: [] }).expect(400);
-    await send('post', '/checklists', admin, { name: ' ', items: ['a'] }).expect(400);
-    await send('post', '/checklists', admin, { name: 'X', items: [' '] }).expect(400);
+    await send('post', '/checklists', admin, { name: ' ', items: [{ text: 'a' }] }).expect(400);
+    await send('post', '/checklists', admin, { name: 'X', items: [{ text: ' ' }] }).expect(400);
+    await send('post', '/checklists', admin, { name: 'X', items: [{ text: 'a', points: 0 }] }).expect(400);
+    await send('post', '/checklists', admin, { name: 'X', items: [{ text: 'a', points: 1001 }] }).expect(400);
+    await send('post', '/checklists', admin, { name: 'X', items: [{ text: 'a', points: 2.5 }] }).expect(400);
     await send('post', '/checklists/uniform/items', admin, { text: 'x'.repeat(201) }).expect(400);
     await send('put', '/checklists/order', admin, { ids: all.slice(1).map((list) => list.id) }).expect(400);
     await send('put', '/checklists/order', admin, { ids: [...all.map((list) => list.id), 'closing'] }).expect(400);

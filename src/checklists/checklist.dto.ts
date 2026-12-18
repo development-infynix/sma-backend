@@ -18,8 +18,6 @@ import {
 } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
-const trimAll = ({ value }: { value: unknown }) =>
-  Array.isArray(value) ? value.map((item) => (typeof item === 'string' ? item.trim() : item)) : value;
 
 export class ListNameDto {
   @Transform(trim)
@@ -29,15 +27,28 @@ export class ListNameDto {
   name!: string;
 }
 
+/** An item as the New checklist drawer sends it: its text, and its points (null or left out: none). */
+export class CreateItemDto {
+  @Transform(trim)
+  @IsString()
+  @MinLength(1, { message: 'Items cannot be empty.' })
+  @MaxLength(200, { message: 'Items are at most 200 characters.' })
+  text!: string;
+
+  @IsOptional()
+  @IsInt({ message: 'Points are a whole number.' })
+  @Min(1, { message: 'Points are at least 1. Leave it empty for no points.' })
+  @Max(1000, { message: 'Points are at most 1000.' })
+  points?: number | null;
+}
+
 export class CreateListDto extends ListNameDto {
-  @Transform(trimAll)
   @IsArray()
   @ArrayMinSize(1, { message: 'Add at least one item.' })
   @ArrayMaxSize(50, { message: 'A checklist has at most 50 items.' })
-  @IsString({ each: true })
-  @MinLength(1, { each: true, message: 'Items cannot be empty.' })
-  @MaxLength(200, { each: true, message: 'Items are at most 200 characters.' })
-  items!: string[];
+  @ValidateNested({ each: true })
+  @Type(() => CreateItemDto)
+  items!: CreateItemDto[];
 }
 
 /** An item's points; null takes them off. */
