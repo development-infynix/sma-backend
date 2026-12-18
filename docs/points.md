@@ -77,8 +77,8 @@ screen keeps its own totals. It is not a permission: admin, cluster managers, sa
 have it (staff only while they have some menu); HR does not, as HR earns nothing yet.
 
 - **My points** (not admin): the month's total, what gave it, and every award by day.
-- **Analytics** (admin, cluster manager, salon manager): blank since 2026-12-18, until its figures and charts are
-  decided. `GET /points/insights` still returns the earlier ones; no screen reads it.
+- **Analytics**: removed 2026-12-18, until its figures and charts are decided. `GET /points/insights` still
+  returns the earlier ones; no screen reads it.
 - **Allocation** (everyone with the screen): five cards, one per way to earn or use points: Checklists,
   Applications, Contests, Points to stars, Star of the month. Checklists opens the
   item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one.
