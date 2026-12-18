@@ -57,17 +57,6 @@ export class ItemTextDto {
   text!: string;
 }
 
-/** The whole order, every id once. */
-export class OrderDto {
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(100)
-  @ArrayUnique()
-  @IsString({ each: true })
-  ids!: string[];
-}
-
-export class TickDto {
 /** An item as it should be: no id, a new one. */
 export class SavedItemDto extends ItemTextDto {
   @IsOptional()
@@ -100,6 +89,17 @@ export class SaveListDto extends ListNameDto {
   removed!: string[];
 }
 
+/** The whole order, every id once. */
+export class OrderDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsString({ each: true })
+  ids!: string[];
+}
+
+export class TickDto {
   @IsBoolean({ message: 'checked must be true or false.' })
   checked!: boolean;
 }

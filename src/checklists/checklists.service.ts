@@ -235,9 +235,6 @@ export class ChecklistsService {
     });
   }
 
-  /** One edit at a time, so two cannot both remove the last item; returns the lists after it. */
-  private async edit(work: (client: PoolClient) => Promise<void>): Promise<Checklist[]> {
-    const client = await this.pool.connect();
   /**
    * One checklist as it should be, made when it has no id. `removed` names the items taken out on purpose,
    * so one added or deleted by someone else meanwhile is a CONFLICT, never silently lost.
@@ -278,6 +275,9 @@ export class ChecklistsService {
     });
   }
 
+  /** One edit at a time, so two cannot both remove the last item; returns the lists after it. */
+  private async edit(work: (client: PoolClient) => Promise<void>): Promise<Checklist[]> {
+    const client = await this.pool.connect();
     try {
       await client.query('begin');
       await client.query("select pg_advisory_xact_lock(hashtext('checklists'))");
@@ -315,14 +315,14 @@ export class ChecklistsService {
     }
   }
 
-  private notFound(message: string): HttpException {
-    return new HttpException({ code: ErrorCodes.NOT_FOUND, message }, HttpStatus.NOT_FOUND);
-  }
   private changed(): HttpException {
     const message = 'This checklist was changed somewhere else. Reload the page and try again.';
     return new HttpException({ code: ErrorCodes.CONFLICT, message }, HttpStatus.CONFLICT);
   }
 
+  private notFound(message: string): HttpException {
+    return new HttpException({ code: ErrorCodes.NOT_FOUND, message }, HttpStatus.NOT_FOUND);
+  }
 
   private last(message: string): HttpException {
     return new HttpException({ code: ErrorCodes.LAST_ITEM, message }, HttpStatus.BAD_REQUEST);
