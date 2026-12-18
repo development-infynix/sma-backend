@@ -256,6 +256,37 @@ describe('applications', () => {
     expect(await given('rejection')).toEqual([]);
   });
 
+  it('switching admin approval off finishes the days waiting for admin, with their points', async () => {
+    const config = (adminApproval: boolean) =>
+      ctx.http().put(`${API}/checklists/config`).set('Origin', ORIGIN).set('Cookie', admin).send({ submitBy: null, approveBy: null, exemptDays: [], adminApproval }).expect(200);
+    await put({ approval: { on: true, points: 5, rejection: KEEP }, target: OFF }).expect(200);
+    await submitted();
+    // Two more: one admin rejected after the cluster manager approved, one nobody approved yet.
+    await ctx.db.query(
+      `insert into records (id, salon_id, date, status, submitted_at, submitted_by)
+       values ('r2', 's1', $1::date - 1, 'submitted', now(), 'm1'), ('r3', 's1', $1::date - 2, 'submitted', now(), 'm1')`, [today]);
+    await ctx.db.query(
+      `insert into record_items (record_id, item_id, list_id, list_name, list_sort, text, sort, points)
+       select id, 'i', 'l', 'L', 1, 'x', 1, 10 from records`);
+    await ctx.db.query("insert into record_approvals (record_id, level, approved_by) values ('r2', 'cluster', 'c1')");
+    await ctx.db.query("insert into record_rejections (record_id, level, rejected_by, note) values ('r2', 'admin', 'u_admin', 'No')");
+    await approve(rahul).expect(200);
+    expect(await given('checklist')).toEqual([]);
+
+    await config(false);
+    const people = (await given('checklist')).map((each) => [each.user_id, each.points, each.day]);
+    expect(people).toContainEqual(['m1', 10, today]);
+    expect(people).toContainEqual(['st1', 10, today]);
+    expect(people.every((each) => each[2] === today)).toBe(true); // r1 only
+    expect(await given('approval')).toEqual([{ user_id: 'c1', salon_id: 's1', points: 5, day: today }]);
+    expect((await ctx.db.query("select record_id from record_approvals where final")).rows).toEqual([{ record_id: 'r1' }]);
+
+    await config(false); // saved again, and back on: nothing twice, nothing taken
+    await config(true);
+    expect(await given('checklist')).toHaveLength(people.length);
+    expect(await given('approval')).toHaveLength(1);
+  });
+
   it('gives staff, managers and cluster managers points for reaching their own target, and takes them back when it no longer holds', async () => {
     const target = (salon: string, role: string, amount: number) =>
       ctx.db.query('insert into sales_role_targets (salon_id, month, role, service) values ($1, $2, $3, $4)', [salon, month, role, amount]);

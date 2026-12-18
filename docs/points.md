@@ -25,7 +25,8 @@ An award is given once: `(source, source_id, source_key, user_id)` is unique.
 - A salon day copies each item's points when it starts, as it copies the items (BR-16).
 - When the day is finally approved, each list gives the sum of its items' points to every active staff
   member of the salon and to its manager (one award per person per list). Finally approved means:
-  admin's approval, or the cluster manager's when admin approval is off.
+  admin's approval, or the cluster manager's when admin approval is off. Switching admin approval off
+  makes every day waiting for admin final, and gives its points then.
 - Nothing before the final approval; a day that is never approved gives nothing.
 
 ## Applications (2026-12-18)

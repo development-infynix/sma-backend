@@ -4,6 +4,8 @@ import type { Pool, PoolClient } from 'pg';
 import { ErrorCodes } from '../common/codes.js';
 import { addDays, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
+import { awardApprovalPoints } from '../points/applications.js';
+import { awardChecklistPoints } from '../points/points.service.js';
 
 /** `points`: optional; null gives none. */
 export type ChecklistItem = { id: string; text: string; points: number | null };
@@ -112,14 +114,24 @@ export class ChecklistsService {
     try {
       await client.query('begin');
       await writeDaysOff(client, exemptDays);
-      // Switching admin approval off: days the cluster manager already approved are final too, so they
-      // stay approved if it is switched back on.
+      // Switching admin approval off: days waiting for admin are final with the cluster manager's approval.
+      // They stay approved if it is switched back on, and give their points now (points.md).
       if (adminApproval === false) {
+        const waiting = `c.level = 'cluster' and not c.final
+             and not exists (select 1 from record_approvals a where a.record_id = c.record_id and a.level = 'admin')
+             and not exists (select 1 from record_rejections x where x.record_id = c.record_id)`;
+        // Locked first, as an approval or rejection does, so admin deciding one right now is seen below.
         await client.query(
-          `update record_approvals c set final = true
-           where c.level = 'cluster' and not c.final
-             and not exists (select 1 from record_approvals a where a.record_id = c.record_id and a.level = 'admin')`,
+          `select 1 from records r where exists (select 1 from record_approvals c where c.record_id = r.id and ${waiting})
+           order by r.id for update of r`,
         );
+        const final = await client.query<{ id: string }>(
+          `update record_approvals c set final = true where ${waiting} returning c.record_id as id`,
+        );
+        for (const { id } of final.rows) {
+          await awardChecklistPoints(client, id);
+          await awardApprovalPoints(client, id);
+        }
       }
       const pairs = [
         [SUBMIT_BY, submitBy],
