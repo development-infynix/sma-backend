@@ -32,3 +32,21 @@ An award is given once: `(source, source_id, source_key, user_id)` is unique.
 
 `GET /points/mine?month=YYYY-MM` (default this month): the caller's total and each award, newest first.
 Cluster, manager, staff and HR; admin earns none. The sidebar's account card shows this month's total.
+
+## Rewards screen (2026-12-18)
+
+Its own screen (`/rewards`), separate from Incentives. The ledger is the only source: nothing on the
+screen keeps its own totals. It is not a permission: admin, cluster managers, salon managers and staff
+have it (staff only while they have some menu); HR does not, as HR earns nothing yet.
+
+- **My points** (not admin): the month's total, what gave it, and every award by day.
+- **People** (admin, cluster manager, salon manager): the staff and managers of the reader's salons,
+  most points first; a person opens their awards. Staff never see other people's points.
+- **How to earn** (everyone with the screen): the checklists and item points as set now. Read only; admin
+  changes them in Checklists.
+
+| Endpoint | Who | Gives |
+| --- | --- | --- |
+| `GET /points/people?month=` | admin, cluster, manager | Total, people, and points per salon, at the reader's salons only |
+| `GET /points/people/:userId?month=` | admin, cluster, manager | That person's awards at the reader's salons (`OUT_OF_SCOPE` otherwise) |
+| `GET /points/rules` | admin, cluster, manager, staff | Each checklist with its items' points |
