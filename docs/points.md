@@ -52,6 +52,19 @@ in `settings` (`points_checklist_approval`, `points_target_completion`, `points_
 
 Switching one off stops new points; points already given stay. New points apply to later awards only.
 
+## Points to stars (2026-12-18)
+
+Admin sets how many points make a star (`settings`, `points_stars`; none set, no stars) and, optionally, how many
+stars are a hike. Everyone who earns points collects stars; nobody spends them.
+
+- All points ever earned count. `point_stars` has a row for each star with the points it took; progress to the
+  next star is the points earned less those. A job gives stars within a minute of the points, and saving the rule
+  gives those already due.
+- **Changing the points for a star never touches the stars already earned**: only the next ones. Lowering it may give
+  stars at once (the screen asks first).
+- Points taken back later (a sales target no longer reached) do not take a star back; the next one takes longer.
+- The hike is a milestone to show (3 of 10 stars); the app does nothing when it is reached.
+
 ## Reading
 
 `GET /points/mine?month=YYYY-MM` (default this month): the caller's total and each award, newest first.
@@ -69,7 +82,8 @@ have it (staff only while they have some menu); HR does not, as HR earns nothing
 - **Allocation** (everyone with the screen): five cards, one per way to earn or use points: Checklists,
   Applications, Contests, Points to stars, Star of the month. Checklists opens the
   item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one.
-  Applications opens the three above. The other three are placeholders.
+  Applications opens the three above. Points to stars opens a drawer: **Settings** (admin) and **Progress**, each
+  person's way to the next star and the stars they have. The other two are placeholders.
 
 One person's points are in Settings, the user drawer's **Points** tab: every award, this month first, then any month or all (100 at a time).
 Staff never see other people's points.
@@ -79,4 +93,6 @@ Staff never see other people's points.
 | `GET /points/insights?month=` | admin, cluster, manager | The month's figures (no screen reads them now), at the reader's salons only |
 | `GET /points/people/:userId?month=&page=` | admin, cluster, manager | That person's awards, 100 a page, every month unless one is given. Admin: anyone; others: at the reader's salons (`OUT_OF_SCOPE` otherwise) |
 | `GET /points/rules` | admin, cluster, manager, staff | Each checklist with its items' points, and the applications |
+| `GET /points/stars` | admin, cluster, manager, staff | The rule, and each person's progress and stars. Admin: everyone; managers: their salons' people and themselves; staff: themselves |
+| `PUT /points/stars` | admin | `{points, hike: {on, stars}}`; answers as the GET |
 | `PUT /points/applications` | admin | Every application: on or off, and points (`deepClean` may be left out: unchanged) |

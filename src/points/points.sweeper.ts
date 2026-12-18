@@ -3,12 +3,13 @@ import { ConfigService } from '@nestjs/config';
 import type { Pool } from 'pg';
 import { PG_POOL } from '../db/tokens.js';
 import { settleTargetPoints } from './applications.js';
+import { settleStars } from './stars.js';
 
 const SWEEP_INTERVAL_MS = 60_000;
 
 /**
- * Every minute, the sales target points follow the sales (points.md, Applications). One job instead of a
- * call from every place that changes a payment, a target, a client or a team. Off in tests, which call
+ * Every minute, the sales target points follow the sales, then points turn into stars (points.md). One job instead of a
+ * call from every place that changes a payment, a target, a client, a team or gives points. Off in tests, which call
  * `sweep()` themselves.
  */
 @Injectable()
@@ -43,6 +44,7 @@ export class PointsSweeper implements OnModuleInit, OnModuleDestroy {
       try {
         await client.query('begin');
         await settleTargetPoints(client);
+        await settleStars(client);
         await client.query('commit');
         return true;
       } catch (error) {

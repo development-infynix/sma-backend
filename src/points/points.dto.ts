@@ -75,6 +75,31 @@ export class ApplicationsDto {
   deepClean?: DeepCleanRuleDto;
 }
 
+export class HikeDto {
+  @IsBoolean()
+  on!: boolean;
+
+  @ValidateIf((hike: HikeDto) => hike.on || hike.stars !== null)
+  @IsInt({ message: 'Stars are a whole number.' })
+  @Min(1, { message: 'Stars are at least 1.' })
+  @Max(1000, { message: 'Stars are at most 1000.' })
+  stars!: number | null;
+}
+
+/** PUT /points/stars (admin). Points null: no stars are given. */
+export class StarRuleDto {
+  @ValidateIf((rule: StarRuleDto) => rule.points !== null)
+  @IsInt({ message: 'Points are a whole number.' })
+  @Min(1, { message: 'Points are at least 1.' })
+  @Max(100_000, { message: 'Points are at most 100000.' })
+  points!: number | null;
+
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => HikeDto)
+  hike!: HikeDto;
+}
+
 export class PointsHistoryDto extends PointsMonthDto {
   @IsOptional()
   @Type(() => Number)

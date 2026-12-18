@@ -6,6 +6,7 @@ import { ADMIN_APPROVAL, APPROVE_BY } from '../checklists/checklists.service.js'
 import { nowInKolkata, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 import { readApplications, saveApplications, type Applications, type ApplicationsInput } from './applications.js';
+import { readStarRule, readStars, saveStarRule, type StarRule, type StarsView } from './stars.js';
 
 export type PointAward = {
   id: string;
@@ -50,6 +51,7 @@ export type PointsInsights = {
 /** What gives points, as admin has it set now: each checklist and its items' points, and the applications. */
 export type PointsRules = {
   applications: Applications;
+  stars: StarRule;
   checklists: Array<{ id: string; name: string; points: number | null; items: Array<{ id: string; text: string; points: number | null }> }>;
 };
 
@@ -236,17 +238,33 @@ export class PointsService {
        group by l.id
        order by l.sort, l.id`,
     );
-    return { checklists: result.rows, applications: await readApplications(this.pool) };
+    const [applications, stars] = await Promise.all([readApplications(this.pool), readStarRule(this.pool)]);
+    return { checklists: result.rows, applications, stars };
   }
 
-  async saveApplications(input: ApplicationsInput): Promise<Applications> {
+  stars(actor: Actor): Promise<StarsView> {
+    return readStars(this.pool, actor);
+  }
+
+  async saveStars(actor: Actor, rule: StarRule): Promise<StarsView> {
+    await this.inTransaction((client) => saveStarRule(client, rule));
+    return readStars(this.pool, actor);
+  }
+
+  saveApplications(input: ApplicationsInput): Promise<Applications> {
+    return this.inTransaction(async (client) => {
+      await saveApplications(client, input);
+      return readApplications(client);
+    });
+  }
+
+  private async inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     try {
       await client.query('begin');
-      await saveApplications(client, input);
-      const saved = await readApplications(client);
+      const result = await work(client);
       await client.query('commit');
-      return saved;
+      return result;
     } catch (error) {
       await client.query('rollback');
       throw error;

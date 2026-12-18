@@ -385,3 +385,72 @@ describe('applications', () => {
     expect(await given('target')).toEqual([{ user_id: 'st1', salon_id: 's1', points: 50, day: last!.end }]);
   });
 });
+
+describe('points to stars', () => {
+  type Person = { id: string; progress: number; stars: number; recent: Array<{ number: number; points: number; earnedOn: string }> };
+  const today = todayInKolkata();
+  const HIKE_OFF = { on: false, stars: null };
+  const put = (body: object, cookie = admin) => ctx.http().put(`${API}/points/stars`).set('Origin', ORIGIN).set('Cookie', cookie).send(body);
+  const people = async (cookie = admin) => (await get('/points/stars', cookie).expect(200)).body.data.people as Person[];
+  const nishas = async () => (await people()).find((person) => person.id === 'st1')!;
+  const sweep = () => ctx.app.get(PointsSweeper).sweep();
+
+  beforeEach(async () => {
+    for (const table of ['point_stars', 'point_awards']) await ctx.db.query(`delete from ${table}`);
+    await ctx.db.query("delete from settings where key like 'points_%'");
+  });
+
+  it('admin sets the points for a star and the hike', async () => {
+    expect((await get('/points/stars', nisha).expect(200)).body.data.rule).toEqual({ points: null, hike: HIKE_OFF });
+    const rule = { points: 100, hike: { on: true, stars: 10 } };
+    expect((await put(rule).expect(200)).body.data.rule).toEqual(rule);
+    expect((await get('/points/rules', nisha).expect(200)).body.data.stars).toEqual(rule);
+    await put({ points: 0, hike: HIKE_OFF }).expect(400);
+    await put({ points: 100, hike: { on: true, stars: null } }).expect(400);
+    await put({ points: 100 }).expect(400);
+    await put(rule, rahul).expect(403);
+  });
+
+  it('turns points into stars once, and a new rule leaves the earned ones alone', async () => {
+    await award('a1', 'st1', 's1', 250, '2026-11-01');
+    expect(await nishas()).toMatchObject({ progress: 250, stars: 0, recent: [] });
+    await put({ points: 100, hike: HIKE_OFF }).expect(200);
+    const two = [{ number: 2, points: 100, earnedOn: today }, { number: 1, points: 100, earnedOn: today }];
+    expect(await nishas()).toMatchObject({ progress: 50, stars: 2, recent: two });
+
+    await Promise.all([sweep(), put({ points: 400, hike: HIKE_OFF })]); // dearer: the two stay, as does the way so far
+    expect(await nishas()).toMatchObject({ progress: 50, stars: 2, recent: two });
+    await award('a2', 'st1', 's1', 350, '2026-12-01');
+    expect(await sweep()).toBe(true);
+    await sweep();
+    expect(await nishas()).toMatchObject({ progress: 0, stars: 3, recent: [{ number: 3, points: 400, earnedOn: today }, ...two] });
+
+    await ctx.db.query("delete from point_awards where id = 'a2'"); // points taken back: the stars stay
+    await sweep();
+    expect(await nishas()).toMatchObject({ progress: 0, stars: 3 });
+    await award('a3', 'st1', 's1', 360, '2026-12-02'); // 350 owed first
+    await sweep();
+    expect(await nishas()).toMatchObject({ progress: 10, stars: 3 });
+
+    await put({ points: null, hike: HIKE_OFF }).expect(200);
+    await award('a4', 'st1', 's1', 5000, '2026-12-03');
+    await sweep();
+    expect(await nishas()).toMatchObject({ progress: 5010, stars: 3 });
+  });
+
+  it('shows people only as far as the reader reaches', async () => {
+    const ids = async (cookie: string) => (await people(cookie)).map((person) => person.id);
+    expect(await ids(nisha)).toEqual(['st1']);
+    const salon = await ids(anjali);
+    expect(salon).toEqual(expect.arrayContaining(['m1', 'st1']));
+    expect(salon).not.toContain('m2');
+    expect(salon).not.toContain('c1');
+    const cluster = await ids(rahul);
+    expect(cluster).toEqual(expect.arrayContaining(['c1', 'm1', 'm2', 'st1']));
+    expect(cluster).not.toContain('c2');
+    const all = await ids(admin);
+    expect(all).toEqual(expect.arrayContaining(['c1', 'c2', 'm1', 'm2', 'st1']));
+    expect(all).not.toContain('u_admin');
+    expect(all).not.toContain('h1');
+  });
+});

@@ -1,4 +1,4 @@
-import { check, date, index, integer, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import { check, date, index, integer, pgTable, primaryKey, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { salons, users } from './organization.js';
 
@@ -30,5 +30,25 @@ export const pointAwards = pgTable(
     unique('point_awards_once').on(table.source, table.sourceId, table.sourceKey, table.userId),
     index('point_awards_user_earned_idx').on(table.userId, table.earnedOn),
     check('point_awards_points_check', sql`${table.points} > 0`),
+  ],
+);
+
+/**
+ * The stars points have turned into (points.md): one row per star, with the points it took, so changing
+ * how many points make a star never touches the ones already earned.
+ */
+export const pointStars = pgTable(
+  'point_stars',
+  {
+    userId: text('user_id').notNull().references(() => users.id),
+    /** The person's first, second, … */
+    number: integer('number').notNull(),
+    points: integer('points').notNull(),
+    earnedOn: date('earned_on').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.number] }),
+    check('point_stars_points_check', sql`${table.points} > 0`),
   ],
 );
