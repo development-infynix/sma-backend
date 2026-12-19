@@ -1,7 +1,7 @@
 # Points
 
 Points reward the people who run the salons. Everyone but admin can earn them. Modules give points;
-one ledger records them; Incentives (later) adds them up.
+one ledger records them, and Rewards shows them. There is no Incentives screen (dropped 2026-12-19).
 
 ## The ledger
 
@@ -74,7 +74,7 @@ Cluster, manager, staff and HR; admin earns none. The sidebar's account card sho
 
 ## Rewards screen (2026-12-18)
 
-Its own screen (`/rewards`), separate from Incentives. The ledger is the only source: nothing on the
+Its own screen (`/rewards`). The ledger is the only source: nothing on the
 screen keeps its own totals. It is not a permission: admin, cluster managers, salon managers and staff
 have it (staff only while they have some menu); HR does not, as HR earns nothing yet.
 

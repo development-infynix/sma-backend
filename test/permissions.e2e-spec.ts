@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'incentives', 'checklists', 'sales:targets', 'sales:payments'],
+  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'checklists', 'sales:targets', 'sales:payments'],
   manager: ['sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'checklists', 'sales:targets', 'sales:payments'],
   staff: ['calendar', 'notices'],
   hr: ['leaves'],
@@ -117,7 +117,7 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('every menu on gives staff no account access', async () => {
-    await save('staff', ['dashboard', 'sales', 'sales:payments', 'incentives']).expect(200);
+    await save('staff', ['dashboard', 'sales', 'sales:payments', 'contests']).expect(200);
     await get('/users', staff).expect(403);
     await get('/permissions', staff).expect(403);
   });

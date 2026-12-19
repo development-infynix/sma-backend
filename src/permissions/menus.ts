@@ -9,7 +9,6 @@ export const MENUS = [
   'notices',
   'deepclean',
   'contests',
-  'incentives',
   'checklists',
   'reports',
   'leaves',

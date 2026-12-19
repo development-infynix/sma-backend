@@ -1,7 +1,7 @@
 # Contests (2026-12-19)
 
 A contest is a list of tasks: products or services to sell, each with a count. Each person completes them on their
-own, with proof that is checked, and earns points for completing all of them. It never pays money, and it does not count in Incentives.
+own, with proof that is checked, and earns points for completing all of them. It never pays money.
 
 ## Who does what
 
