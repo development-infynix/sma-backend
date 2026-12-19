@@ -64,6 +64,12 @@ export class ApplicationsDto {
   @ValidateNested()
   @Type(() => DeepCleanRuleDto)
   deepClean?: DeepCleanRuleDto;
+
+  /** Left out: unchanged. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ApplicationRuleDto)
+  contests?: ApplicationRuleDto;
 }
 
 export class HikeDto {

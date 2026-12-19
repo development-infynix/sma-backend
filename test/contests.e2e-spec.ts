@@ -1,0 +1,295 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { addDays, todayInKolkata } from '../src/common/dates.js';
+import { mondayOf } from '../src/contests/pockets.js';
+import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
+
+let ctx: TestContext;
+let admin: string;
+let rahul: string; // cluster c1: s1, s2, s3
+let anjali: string; // m1, manager of s1
+let fathima: string; // m2, manager of s2
+let meera: string; // m4, manager of s4 (cluster c2)
+let nisha: string; // st1, staff of s1
+const today = todayInKolkata();
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+
+beforeAll(async () => {
+  ctx = await createTestContext();
+  [admin, rahul, anjali, fathima, meera, nisha] = await Promise.all(
+    (['admin', 'rahul', 'anjali', 'fathima', 'meera', 'nisha'] as const).map((who) => login(ctx, who)),
+  ) as [string, string, string, string, string, string];
+  await ctx.db.query(
+    "insert into role_menus (role, menu) select role, 'contests' from unnest(array['cluster', 'manager', 'staff']) role on conflict do nothing",
+  );
+});
+afterAll(async () => {
+  await ctx?.close();
+});
+beforeEach(async () => {
+  await ctx.db.query('delete from contests');
+  await ctx.db.query('delete from point_awards');
+  await ctx.db.query("delete from settings where key like 'contests_%' or key = 'points_contests'");
+});
+
+type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
+const send = (method: Method, path: string, cookie: string, body?: object) => {
+  const req = ctx.http()[method](API + path).set('Origin', ORIGIN).set('Cookie', cookie);
+  return body ? req.send(body) : req;
+};
+const BASE = {
+  title: 'Keratin push', kind: 'service', item: 'Keratin treatment', targetQty: 3, period: 'contest', days: [0, 1, 2, 3, 4, 5, 6],
+  startDate: addDays(today, -20), endDate: addDays(today, 10), points: 50, description: '', salonIds: [] as string[],
+};
+const create = (cookie: string, changes: object = {}) => send('post', '/contests', cookie, { ...BASE, ...changes });
+const make = async (changes: object = {}, cookie = admin) => (await create(cookie, changes).expect(201)).body.data.id as string;
+const read = async (id: string, cookie = admin) => (await send('get', `/contests/${id}`, cookie).expect(200)).body.data;
+const work = (id: string, cookie: string, fields: Record<string, string> = {}, photo: Buffer | null = PNG) => {
+  const req = ctx.http().post(`${API}/contests/${id}/entries`).set('Origin', ORIGIN).set('Cookie', cookie);
+  for (const [name, value] of Object.entries({ date: today, qty: '1', note: 'B-104', ...fields })) void req.field(name, value);
+  return photo ? req.attach('photo', photo, 'bill.png') : req;
+};
+/** Sends it in, and gives its id. */
+const sent = async (id: string, cookie: string, fields: Record<string, string> = {}) => {
+  const before = new Set(((await read(id, cookie)).entries as Array<{ id: string }>).map((entry) => entry.id));
+  const after = (await work(id, cookie, fields).expect(201)).body.data.entries as Array<{ id: string }>;
+  return after.find((entry) => !before.has(entry.id))!.id;
+};
+const decide = (entry: string, cookie: string, decision = 'verified') => send('patch', `/contests/entries/${entry}/verify`, cookie, { decision });
+const settings = (changes: object, cookie = admin) =>
+  send('put', '/contests/settings', cookie, { managersSubmit: false, clusterSubmit: false, photoRequired: true, billRequired: true, ...changes });
+const awards = async (id: string) =>
+  (
+    await ctx.db.query<{ user_id: string; source_key: string; points: number; day: string; label: string }>(
+      `select user_id, source_key, points, earned_on::text as day, label from point_awards where source = 'contest' and source_id = $1 order by source_key, user_id`,
+      [id],
+    )
+  ).rows;
+const code = (response: { body: { error: { code: string } } }) => response.body.error.code;
+
+describe('running a contest', () => {
+  it('admin for every salon or some, a cluster manager only for theirs', async () => {
+    const everywhere = await make();
+    expect(await read(everywhere, meera)).toMatchObject({ salonIds: [], status: 'live', points: 50, canManage: false });
+    await create(rahul).expect(400); // must choose salons
+    await create(rahul, { salonIds: ['s4'] }).expect(403);
+    const own = await make({ salonIds: ['s1'] }, rahul);
+    expect(await read(own, rahul)).toMatchObject({ createdBy: 'Rahul Menon', canManage: true, salonNames: ['Edappally'] });
+    expect(code(await send('get', `/contests/${own}`, fathima).expect(403))).toBe('OUT_OF_SCOPE');
+    for (const who of [anjali, nisha]) await create(who, { salonIds: ['s1'] }).expect(403);
+    await send('patch', `/contests/${everywhere}`, rahul, { ...BASE, salonIds: ['s1'] }).expect(403);
+    await send('post', `/contests/${everywhere}/end`, rahul).expect(403);
+    await send('delete', `/contests/${everywhere}`, rahul).expect(403);
+  });
+
+  it('refuses dates, days and targets that make no sense', async () => {
+    await create(admin, { endDate: addDays(today, -1) }).expect(400);
+    await create(admin, { startDate: addDays(today, 5), endDate: addDays(today, 4) }).expect(400);
+    await create(admin, { startDate: '2026-02-31' }).expect(400);
+    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    await create(admin, { startDate: today, endDate: today, days: [(weekday + 1) % 7] }).expect(400);
+    for (const bad of [{ days: [] }, { days: [7] }, { targetQty: 0 }, { kind: 'other' }, { title: ' ' }, { points: -1 }]) await create(admin, bad).expect(400);
+  });
+
+  it('lists live and coming ones; ended ones only under all, entries kept', async () => {
+    const live = await make();
+    const coming = await make({ title: 'Later', startDate: addDays(today, 2) });
+    const entry = await sent(live, nisha);
+    const list = async (view: string) => (await send('get', `/contests?view=${view}`, nisha).expect(200)).body.data.items as Array<{ id: string; status: string }>;
+    expect((await list('live')).map((each) => [each.id, each.status])).toEqual([[live, 'live'], [coming, 'upcoming']]);
+    expect((await send('post', `/contests/${live}/end`, admin).expect(200)).body.data.status).toBe('ended');
+    await send('post', `/contests/${live}/end`, admin).expect(409);
+    expect((await list('live')).map((each) => each.id)).toEqual([coming]);
+    expect((await list('all')).map((each) => each.id)).toEqual([coming, live]);
+    expect((await read(live, nisha)).entries).toMatchObject([{ id: entry, status: 'pending' }]);
+    await send('patch', `/contests/${live}`, admin, BASE).expect(409);
+    expect(code(await work(live, nisha).expect(400))).toBe('DAY_NOT_ELIGIBLE');
+    await decide(entry, rahul).expect(200); // still checked after it ended
+  });
+
+  it('keeps what was sent in fitting when it is edited, and pays a lower target already reached', async () => {
+    const id = await make();
+    await decide(await sent(id, nisha, { qty: '2' }), rahul).expect(200);
+    const edit = (changes: object) => send('patch', `/contests/${id}`, admin, { ...BASE, ...changes });
+    await edit({ startDate: addDays(today, 1) }).expect(409);
+    await edit({ kind: 'product' }).expect(409);
+    await edit({ period: 'week' }).expect(409);
+    await edit({ salonIds: ['s2'] }).expect(409);
+    expect((await edit({ title: 'Renamed', salonIds: ['s1'] }).expect(200)).body.data).toMatchObject({ title: 'Renamed', salonIds: ['s1'] });
+    expect(await awards(id)).toEqual([]);
+    await edit({ targetQty: 2 }).expect(200);
+    expect(await awards(id)).toMatchObject([{ user_id: 'st1', points: 50 }]);
+  });
+});
+
+describe('sending in work', () => {
+  it('staff in both kinds, the salon manager only in a product contest, each their own', async () => {
+    const service = await make();
+    const product = await make({ kind: 'product' });
+    expect((await work(service, nisha).expect(201)).body.data).toMatchObject({ mine: { count: 1, pending: 1 }, entries: [{ userName: expect.any(String), note: 'B-104' }] });
+    expect(code(await work(service, anjali).expect(403))).toBe('ROLE_NOT_ELIGIBLE');
+    expect((await read(service, anjali)).mine).toBeNull();
+    const own = (await work(product, anjali).expect(201)).body.data;
+    expect(own.participants.map((person: { userId: string }) => person.userId)).toEqual(['m1']);
+    expect(own.entries[0].photos[0].url).toContain('/api/v1/files');
+    for (const who of [admin, rahul]) await work(product, who).expect(403);
+    // Nobody in the same salon sees the other's.
+    expect((await read(product, nisha)).entries).toEqual([]);
+    const all = (await read(service, rahul)).participants as Array<{ userId: string }>;
+    expect(all.map((person) => person.userId)).toEqual(expect.arrayContaining(['st1', 'st2', 'st3']));
+    expect(all.map((person) => person.userId)).not.toContain('m1');
+    expect(all.map((person) => person.userId)).not.toContain('st4');
+  });
+
+  it('only on its days, up to 14 back, with a quantity from 1 to 50', async () => {
+    const id = await make();
+    for (const date of [addDays(today, 1), addDays(today, -15)]) expect(code(await work(id, nisha, { date }).expect(400))).toBe('DAY_NOT_ELIGIBLE');
+    await work(id, nisha, { date: addDays(today, -14) }).expect(201);
+    for (const qty of ['0', '51', '1.5', '']) await work(id, nisha, { qty }).expect(400);
+    await work(id, nisha, { note: 'x'.repeat(201) }).expect(400);
+    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+    const other = await make({ days: [(weekday + 6) % 7] });
+    expect(code(await work(other, nisha).expect(400))).toBe('DAY_NOT_ELIGIBLE');
+    const coming = await make({ startDate: addDays(today, 1) });
+    expect(code(await work(coming, nisha).expect(400))).toBe('DAY_NOT_ELIGIBLE');
+    const elsewhere = await make({ salonIds: ['s2'] });
+    expect(code(await work(elsewhere, nisha).expect(403))).toBe('OUT_OF_SCOPE');
+  });
+
+  it('needs a photo and a bill while the settings say so', async () => {
+    const id = await make();
+    expect(code(await work(id, nisha, {}, null).expect(400))).toBe('PROOF_REQUIRED');
+    expect(code(await work(id, nisha, { note: ' ' }).expect(400))).toBe('BILL_REQUIRED');
+    expect(code(await work(id, nisha, {}, Buffer.from('not a photo')).expect(415))).toBe('INVALID_IMAGE');
+    expect(code(await work(id, nisha, {}, Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)])).expect(413))).toBe('FILE_TOO_LARGE');
+    await work(id, nisha).attach('photo', PNG, 'b.png').attach('photo', PNG, 'c.png').attach('photo', PNG, 'd.png').expect(400); // at most 3
+    await settings({ photoRequired: false, billRequired: false }).expect(200);
+    await work(id, nisha, { note: '' }, null).expect(201);
+    await settings({}).expect(200);
+    expect((await read(id, nisha)).entries).toHaveLength(1); // it stays
+    expect(code(await work(id, nisha, { note: '' }, null).expect(400))).toBe('PROOF_REQUIRED');
+  });
+
+  it('for someone else only where admin allows it', async () => {
+    const id = await make();
+    expect((await send('get', '/contests/settings', admin).expect(200)).body.data).toEqual({ managersSubmit: false, clusterSubmit: false, photoRequired: true, billRequired: true });
+    for (const who of [rahul, anjali, nisha]) {
+      await send('get', '/contests/settings', who).expect(403);
+      await settings({}, who).expect(403);
+    }
+    for (const who of [rahul, anjali]) expect(code(await work(id, who, { userId: 'st1' }).expect(403))).toBe('ROLE_NOT_ELIGIBLE');
+    await settings({ managersSubmit: true, clusterSubmit: true }).expect(200);
+    const filed = (await work(id, anjali, { userId: 'st1' }).expect(201)).body.data;
+    expect(filed.entries).toMatchObject([{ userId: 'st1', submittedBy: 'Anjali Krishnan', canDelete: true }]);
+    await work(id, anjali, { userId: 'st2' }).expect(403); // another salon's
+    await work(id, anjali).expect(403); // still not eligible themselves
+    await work(id, rahul, { userId: 'st2' }).expect(201);
+    await work(id, rahul, { userId: 'st4' }).expect(403); // another cluster's
+    await work(id, nisha, { userId: 'st2' }).expect(403);
+    const log = await ctx.db.query("select details from settings_log where action = 'contest_settings_changed' order by id desc limit 1");
+    expect(log.rows[0].details).toEqual([{ field: 'managersSubmit', from: 'off', to: 'on' }, { field: 'clusterSubmit', from: 'off', to: 'on' }]);
+  });
+
+  it('can be taken back while it waits; admin also removes a rejected one, nobody a verified one', async () => {
+    const id = await make();
+    await send('delete', `/contests/entries/${await sent(id, nisha)}`, nisha).expect(200);
+    const rejected = await sent(id, nisha);
+    await send('delete', `/contests/entries/${rejected}`, rahul).expect(403);
+    await decide(rejected, rahul, 'rejected').expect(200);
+    await send('delete', `/contests/entries/${rejected}`, nisha).expect(409);
+    await send('delete', `/contests/entries/${rejected}`, admin).expect(200);
+    const verified = await sent(id, nisha);
+    await decide(verified, rahul).expect(200);
+    for (const who of [nisha, admin]) await send('delete', `/contests/entries/${verified}`, who).expect(409);
+  });
+});
+
+describe('checking and points', () => {
+  it('reaching the target with verified work gives the points once, to that person alone', async () => {
+    const id = await make({ kind: 'product' });
+    const day = addDays(today, -2);
+    await sent(id, anjali, { qty: '2' });
+    const first = await sent(id, nisha, { qty: '2', date: addDays(today, -3) });
+    const second = await sent(id, nisha, { qty: '1', date: day });
+    for (const who of [anjali, nisha]) await decide(first, who).expect(403);
+    await decide(first, rahul).expect(200);
+    expect(await awards(id)).toEqual([]);
+    const done = (await decide(second, rahul).expect(200)).body.data;
+    expect(await awards(id)).toEqual([{ user_id: 'st1', source_key: 'all', points: 50, day, label: 'Keratin push · whole contest' }]);
+    const row = done.participants.find((person: { userId: string }) => person.userId === 'st1');
+    expect(row.pockets).toMatchObject([{ key: 'all', count: 3, verified: 3, confirmed: true, earned: 50 }]);
+    await decide(second, rahul).expect(409);
+    await decide(await sent(id, nisha, { qty: '9' }), admin).expect(200);
+    expect(await awards(id)).toHaveLength(1);
+    const month = (await send('get', `/contests/mine?month=${day.slice(0, 7)}`, nisha).expect(200)).body.data;
+    expect(month).toMatchObject({ points: 50, hits: 1, waiting: 0 });
+    // Deleting it keeps the points.
+    await send('delete', `/contests/${id}`, admin).expect(200);
+    expect(await awards(id)).toHaveLength(1);
+  });
+
+  it('two checks at the same time still add up', async () => {
+    const id = await make({ targetQty: 2 });
+    const entries = [await sent(id, nisha), await sent(id, nisha)];
+    const done = await Promise.all(entries.map((entry) => decide(entry, rahul)));
+    expect(done.map((each) => each.status)).toEqual([200, 200]);
+    expect(await awards(id)).toHaveLength(1);
+  });
+
+  it('rejected work counts nowhere', async () => {
+    const id = await make();
+    await sent(id, nisha);
+    const bad = await sent(id, nisha, { qty: '5' });
+    expect((await decide(bad, rahul, 'rejected').expect(200)).body.data.waiting).toBe(1);
+    expect((await read(id, nisha)).mine).toMatchObject({ count: 1, verified: 0, pending: 1, achieved: false });
+    await decide(bad, rahul).expect(409);
+  });
+
+  it('weekly: once for each week it is reached', async () => {
+    const id = await make({ period: 'week', targetQty: 1, startDate: addDays(today, -14) });
+    const days = [today, addDays(today, -7)];
+    for (const date of [...days, today]) await decide(await sent(id, nisha, { date }), rahul).expect(200);
+    const given = await awards(id);
+    expect(given.map((each) => each.source_key)).toEqual(days.map(mondayOf).sort());
+    expect(given[0]!.label).toMatch(/^Keratin push · week of \d{1,2} \w{3}$/);
+  });
+
+  it('verify all takes only those waiting at the caller\'s salons', async () => {
+    const id = await make({ kind: 'product' });
+    for (const who of [nisha, anjali, fathima, meera]) await sent(id, who);
+    await decide(await sent(id, nisha), rahul, 'rejected').expect(200);
+    await send('post', `/contests/${id}/verify-all`, anjali).expect(403);
+    expect((await send('post', `/contests/${id}/verify-all`, rahul).expect(200)).body.data).toEqual({ changed: 3 });
+    const left = ((await read(id)).entries as Array<{ userId: string; id: string; status: string }>).filter((entry) => entry.status === 'pending');
+    expect(left.map((entry) => entry.userId)).toEqual(['m4']);
+    expect(code(await decide(left[0]!.id, rahul).expect(403))).toBe('OUT_OF_SCOPE');
+    expect((await send('post', `/contests/${id}/verify-all`, admin).expect(200)).body.data).toEqual({ changed: 1 });
+  });
+
+  it('uses the default points unless it has its own; 0 and switched off give none', async () => {
+    const rule = (on: boolean, points: number | null) =>
+      ctx.db.query(
+        `insert into settings (key, value) values ('points_contests', $1) on conflict (key) do update set value = excluded.value`,
+        [JSON.stringify({ on, points, since: on ? today.slice(0, 7) : null })],
+      );
+    const reach = async (points: number | null) => {
+      const id = await make({ targetQty: 1, points });
+      await decide(await sent(id, nisha), rahul).expect(200);
+      return { shown: (await read(id)).points, given: (await awards(id)).map((each) => each.points) };
+    };
+    await rule(false, 30);
+    expect(await reach(null)).toEqual({ shown: null, given: [] });
+    expect(await reach(70)).toEqual({ shown: 70, given: [70] });
+    await rule(true, 30);
+    expect(await reach(null)).toEqual({ shown: 30, given: [30] });
+    expect(await reach(0)).toEqual({ shown: null, given: [] });
+  });
+
+  it('needs the Contests menu', async () => {
+    await ctx.db.query("delete from role_menus where role = 'staff' and menu = 'contests'");
+    try {
+      await send('get', '/contests', nisha).expect(403);
+    } finally {
+      await ctx.db.query("insert into role_menus (role, menu) values ('staff', 'contests')");
+    }
+  });
+});

@@ -16,7 +16,8 @@ export type LogAction =
   | 'salon_deleted'
   /** Someone joined, left or moved between salons: staff, manager or cluster manager. */
   | 'salon_assigned'
-  | 'permissions_changed';
+  | 'permissions_changed'
+  | 'contest_settings_changed';
 
 export type LogSalon = { id: string; name: string };
 /** A changed field; `from` and `to` are left out for values the log should not keep. */

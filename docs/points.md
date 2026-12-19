@@ -10,7 +10,7 @@ one ledger records them; Incentives (later) adds them up.
 | Column | Meaning |
 | --- | --- |
 | `user_id`, `salon_id` | Who earned it, at which salon |
-| `source` | The module that gave it: `checklist` now, `contest` next |
+| `source` | The module that gave it: `checklist`, `approval`, `rejection`, `target`, `deepclean` or `contest` |
 | `source_id`, `source_key` | What gave it (a checklist award: the salon day and the list) |
 | `label` | What people read, for example "Opening checklist" |
 | `points` | Copied in when awarded: later changes never rewrite an award |
@@ -49,6 +49,8 @@ in `settings` (`points_checklist_approval`, `points_target_completion`, `points_
 - **Deep clean** (`deepClean`, `source` `deepclean`): the salon's active staff and its manager earn it for each deep
   clean, at its final approval (deep-clean.md). The points are the default, always needed while it is on. `custom`:
   whoever creates a deep clean chooses, its own points or the default.
+- **Contests** (`contests`, `source` `contest`): each person who reaches a contest's target with verified work, once for
+  each week or contest (contests.md). This is the default; a contest may have its own points, also while this is off.
 
 Switching one off stops new points; points already given stay. New points apply to later awards only.
 
@@ -82,8 +84,8 @@ have it (staff only while they have some menu); HR does not, as HR earns nothing
 - **Allocation** (everyone with the screen): five cards, one per way to earn or use points: Checklists,
   Applications, Contests, Points to stars, Star of the month. Checklists opens the
   item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one.
-  Applications opens the three above. Points to stars opens a drawer: **Settings** (admin) and **Progress**, each
-  person's way to the next star and the stars they have. The other two are placeholders.
+  Applications opens the four above, and so does Contests. Points to stars opens a drawer: **Settings** (admin) and **Progress**, each
+  person's way to the next star and the stars they have. Star of the month is a placeholder.
 
 One person's points are in Settings, the user drawer's **Points** tab: every award, this month first, then any month or all (100 at a time).
 Staff never see other people's points.

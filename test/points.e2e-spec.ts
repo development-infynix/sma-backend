@@ -187,8 +187,8 @@ describe('applications', () => {
     ctx.db.query("insert into records (id, salon_id, date, status, submitted_at, submitted_by) values ('r1', 's1', $1, 'submitted', now(), 'm1')", [today]);
 
   it('admin switches them and sets points; everyone who earns reads them', async () => {
-    expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual({ approval: APPROVAL_OFF, target: OFF, deepClean: { ...OFF, custom: false } });
-    const on = { approval: { on: true, points: 5, rejection: KEEP }, target: { on: false, points: 200 }, deepClean: { on: true, points: 30, custom: true } };
+    expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual({ approval: APPROVAL_OFF, target: OFF, deepClean: { ...OFF, custom: false }, contests: OFF });
+    const on = { approval: { on: true, points: 5, rejection: KEEP }, target: { on: false, points: 200 }, deepClean: { on: true, points: 30, custom: true }, contests: { on: true, points: 40 } };
     expect((await put(on).expect(200)).body.data).toEqual(on);
     expect((await get('/points/rules', nisha).expect(200)).body.data.applications).toEqual(on);
     await put({ approval: { on: true, points: null, rejection: KEEP }, target: OFF }).expect(400); // on needs points
