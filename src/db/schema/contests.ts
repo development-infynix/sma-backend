@@ -19,10 +19,6 @@ export const contests = pgTable(
     item: text('item').notNull(),
     /** For each participant. */
     targetQty: integer('target_qty').notNull(),
-    /** week: the target is won again each week (from Monday); contest: once. */
-    period: text('period').notNull(),
-    /** The weekdays that count, 0 Sunday to 6 Saturday, e.g. "0,5,6". */
-    days: text('days').notNull(),
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
     /** Its own points (0: none); null: the default in Rewards, Applications. */
@@ -36,7 +32,6 @@ export const contests = pgTable(
   (table) => [
     index('contests_active_end_idx').on(table.active, table.endDate),
     check('contests_kind_check', sql`${table.kind} in ('product', 'service')`),
-    check('contests_period_check', sql`${table.period} in ('week', 'contest')`),
     check('contests_target_check', sql`${table.targetQty} between 1 and 9999`),
     check('contests_dates_check', sql`${table.endDate} >= ${table.startDate}`),
     check('contests_points_check', sql`${table.points} is null or ${table.points} >= 0`),
@@ -62,8 +57,6 @@ export const contestEntries = pgTable(
     salonId: text('salon_id').notNull().references(() => salons.id),
     /** Whose work it is. */
     userId: text('user_id').notNull().references(() => users.id),
-    /** Always the person themselves. */
-    submittedBy: text('submitted_by').notNull().references(() => users.id),
     date: date('date').notNull(),
     qty: integer('qty').notNull(),
     /** The bill number, or a note. */

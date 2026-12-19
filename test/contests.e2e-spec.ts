@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addDays, todayInKolkata } from '../src/common/dates.js';
-import { mondayOf } from '../src/contests/pockets.js';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 let ctx: TestContext;
@@ -37,7 +36,7 @@ const send = (method: Method, path: string, cookie: string, body?: object) => {
   return body ? req.send(body) : req;
 };
 const BASE = {
-  title: 'Keratin push', kind: 'service', item: 'Keratin treatment', targetQty: 3, period: 'contest', days: [0, 1, 2, 3, 4, 5, 6],
+  title: 'Keratin push', kind: 'service', item: 'Keratin treatment', targetQty: 3,
   startDate: addDays(today, -20), endDate: addDays(today, 10), points: 50, description: '', salonIds: [] as string[],
 };
 const create = (cookie: string, changes: object = {}) => send('post', '/contests', cookie, { ...BASE, ...changes });
@@ -82,13 +81,12 @@ describe('running a contest', () => {
     await send('delete', `/contests/${everywhere}`, rahul).expect(403);
   });
 
-  it('refuses dates, days and targets that make no sense', async () => {
+  it('refuses dates and targets that make no sense', async () => {
     await create(admin, { endDate: addDays(today, -1) }).expect(400);
     await create(admin, { startDate: addDays(today, 5), endDate: addDays(today, 4) }).expect(400);
     await create(admin, { startDate: '2026-02-31' }).expect(400);
-    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
-    await create(admin, { startDate: today, endDate: today, days: [(weekday + 1) % 7] }).expect(400);
-    for (const bad of [{ days: [] }, { days: [7] }, { targetQty: 0 }, { kind: 'other' }, { title: ' ' }, { points: -1 }]) await create(admin, bad).expect(400);
+    await create(admin, { startDate: today, endDate: today }).expect(201); // one day is fine
+    for (const bad of [{ targetQty: 0 }, { kind: 'other' }, { title: ' ' }, { points: -1 }]) await create(admin, bad).expect(400);
   });
 
   it('lists live and coming ones; ended ones only under all, entries kept', async () => {
@@ -113,7 +111,6 @@ describe('running a contest', () => {
     const edit = (changes: object) => send('patch', `/contests/${id}`, admin, { ...BASE, ...changes });
     await edit({ startDate: addDays(today, 1) }).expect(409);
     await edit({ kind: 'product' }).expect(409);
-    await edit({ period: 'week' }).expect(409);
     await edit({ salonIds: ['s2'] }).expect(409);
     expect((await edit({ title: 'Renamed', salonIds: ['s1'] }).expect(200)).body.data).toMatchObject({ title: 'Renamed', salonIds: ['s1'] });
     expect(await awards(id)).toEqual([]);
@@ -185,15 +182,14 @@ describe('sending in work', () => {
     expect(all.map((person) => person.userId)).not.toContain('st4');
   });
 
-  it('only on its days, up to 14 back, with a quantity from 1 to 50', async () => {
+  it('only from its start, up to 14 days back, with a quantity from 1 to 50', async () => {
     const id = await make();
     for (const date of [addDays(today, 1), addDays(today, -15)]) expect(code(await work(id, nisha, { date }).expect(400))).toBe('DAY_NOT_ELIGIBLE');
     await work(id, nisha, { date: addDays(today, -14) }).expect(201);
     for (const qty of ['0', '51', '1.5', '']) await work(id, nisha, { qty }).expect(400);
     await work(id, nisha, { note: 'x'.repeat(201) }).expect(400);
-    const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
-    const other = await make({ days: [(weekday + 6) % 7] });
-    expect(code(await work(other, nisha).expect(400))).toBe('DAY_NOT_ELIGIBLE');
+    const recent = await make({ startDate: addDays(today, -1) });
+    expect(code(await work(recent, nisha, { date: addDays(today, -2) }).expect(400))).toBe('DAY_NOT_ELIGIBLE');
     const coming = await make({ startDate: addDays(today, 1) });
     expect(code(await work(coming, nisha).expect(400))).toBe('DAY_NOT_ELIGIBLE');
     const elsewhere = await make({ salonIds: ['s2'] });
@@ -239,9 +235,9 @@ describe('checking and points', () => {
     await decide(first, rahul).expect(200);
     expect(await awards(id)).toEqual([]);
     const done = (await decide(second, rahul).expect(200)).body.data;
-    expect(await awards(id)).toEqual([{ user_id: 'st1', source_key: 'all', points: 50, day, label: 'Keratin push · whole contest' }]);
+    expect(await awards(id)).toEqual([{ user_id: 'st1', source_key: 'all', points: 50, day, label: 'Keratin push' }]);
     const row = done.participants.find((person: { userId: string }) => person.userId === 'st1');
-    expect(row.pockets).toMatchObject([{ key: 'all', count: 3, verified: 3, confirmed: true, earned: 50 }]);
+    expect(row).toMatchObject({ progress: { count: 3, verified: 3, pending: 0, reached: true }, earned: 50 });
     await decide(second, rahul).expect(409);
     await decide(await sent(id, nisha, { qty: '9' }), admin).expect(200);
     expect(await awards(id)).toHaveLength(1);
@@ -265,17 +261,8 @@ describe('checking and points', () => {
     await sent(id, nisha);
     const bad = await sent(id, nisha, { qty: '5' });
     expect((await decide(bad, rahul, 'rejected').expect(200)).body.data.waiting).toBe(1);
-    expect((await read(id, nisha)).mine).toMatchObject({ count: 1, verified: 0, pending: 1, achieved: false });
+    expect((await read(id, nisha)).mine).toMatchObject({ count: 1, verified: 0, pending: 1, reached: false });
     await decide(bad, rahul).expect(409);
-  });
-
-  it('weekly: once for each week it is reached', async () => {
-    const id = await make({ period: 'week', targetQty: 1, startDate: addDays(today, -14) });
-    const days = [today, addDays(today, -7)];
-    for (const date of [...days, today]) await decide(await sent(id, nisha, { date }), rahul).expect(200);
-    const given = await awards(id);
-    expect(given.map((each) => each.source_key)).toEqual(days.map(mondayOf).sort());
-    expect(given[0]!.label).toMatch(/^Keratin push · week of \d{1,2} \w{3}$/);
   });
 
   it('verify all takes only those waiting at the caller\'s salons', async () => {

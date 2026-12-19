@@ -20,11 +20,11 @@ product contest the salon's manager too. `contest_salons` with no rows means eve
 
 ## The target
 
-`target_qty` for each person, either once over the whole contest (`period` `contest`) or again each week from
-Monday (`week`). Only its weekdays (`days`) between its dates count.
+`target_qty` for each person, over the whole contest. A contest has a start and an end date, and every day between
+them counts.
 
-A person's count in a period is a pocket (`src/contests/pockets.ts`), worked out on read: waiting and verified work
-together show the progress, and only verified work reaches the target for points.
+A person's progress (`src/contests/progress.ts`) is worked out on read: waiting and verified work together show it, and
+only verified work reaches the target for points.
 
 ## Submitting work
 
@@ -41,8 +41,8 @@ the caller's salons. Work from an ended or finished contest can still be checked
 
 ## Points
 
-Given when verified work reaches the target, once for each period (`source` `contest`, `source_id` the contest,
-`source_key` the week's Monday or `all`, `earned_on` the last day sold). The contest's own points (0: none), or the
+Given when verified work reaches the target, once (`source` `contest`, `source_id` the contest,
+`source_key` `all`, `earned_on` the last day sold). The contest's own points (0: none), or the
 default in Rewards, Applications (`settings` `points_contests`), which gives nothing while off nor for months before it
 was switched on. Points stay when the contest is changed or deleted.
 
@@ -62,7 +62,7 @@ A change is in the activity log. Work already submitted stays as it is.
 
 ## Editing
 
-Once work is in: product or service and the period stay, the dates must include the work, and its salons must stay.
+Once work is in: product or service stays, the dates must include the work, and its salons must stay.
 An ended contest cannot be edited.
 
 ## Endpoints (`/contests`)

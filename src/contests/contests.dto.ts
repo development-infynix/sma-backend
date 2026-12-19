@@ -1,7 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
-  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
@@ -16,7 +15,7 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-import type { Kind, Period } from './pockets.js';
+import type { Kind } from './progress.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -42,18 +41,6 @@ export class ContestDto {
   @Min(1, { message: 'The target is at least 1.' })
   @Max(9999, { message: 'The target is at most 9999.' })
   targetQty!: number;
-
-  @IsIn(['week', 'contest'])
-  period!: Period;
-
-  @IsArray()
-  @ArrayMinSize(1, { message: 'Choose at least one day of the week.' })
-  @ArrayMaxSize(7)
-  @ArrayUnique()
-  @IsInt({ each: true })
-  @Min(0, { each: true })
-  @Max(6, { each: true })
-  days!: number[];
 
   @Matches(DAY, { message: 'Use a real date (YYYY-MM-DD).' })
   startDate!: string;

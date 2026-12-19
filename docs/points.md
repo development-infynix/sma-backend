@@ -49,8 +49,8 @@ in `settings` (`points_checklist_approval`, `points_target_completion`, `points_
 - **Deep clean** (`deepClean`, `source` `deepclean`): the salon's active staff and its manager earn it for each deep
   clean, at its final approval (deep-clean.md). The points are the default, always needed while it is on. `custom`:
   whoever creates a deep clean chooses, its own points or the default.
-- **Contests** (`contests`, `source` `contest`): each person who reaches a contest's target with verified work, once for
-  each week or contest (contests.md). This is the default; a contest may have its own points, also while this is off.
+- **Contests** (`contests`, `source` `contest`): each person who reaches a contest's target with verified work, once
+  (contests.md). This is the default; a contest may have its own points, also while this is off.
 
 Switching one off stops new points; points already given stay. New points apply to later awards only.
 
