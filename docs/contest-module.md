@@ -200,8 +200,8 @@ keys under `contests/<contestId>/<entryId>/<uuid>.<ext>`, and `files.signedUrl(k
   `dashboard` stay greyed (D17).
 - Backend: nothing to change in `src/permissions/menus.ts`; `contests` is already a `MENUS` key, and staff is a
   `MENU_ROLES` entry that may hold it (`LOCKED_MENUS.staff` locks only `checklists` and `sales:targets`).
-- Rewards → Allocation: **no change**. The Contests card was removed on 2026-12-18 (owner); the Applications drawer
-  still holds the default, and **Star of the month** stays the only placeholder.
+- Rewards → Allocation: **no change**. Both the Contests card (2026-12-18) and the Star of the month card were removed by
+  the owner; the Applications drawer still holds the default.
 
 ## 4. Frontend
 

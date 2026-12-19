@@ -81,11 +81,11 @@ have it (staff only while they have some menu); HR does not, as HR earns nothing
 - **My points** (not admin): the month's total, what gave it, and every award by day.
 - **Analytics**: removed 2026-12-18, until its figures and charts are decided. `GET /points/insights` still
   returns the earlier ones; no screen reads it.
-- **Allocation** (everyone with the screen): five cards, one per way to earn or use points: Checklists,
-  Applications, Contests, Points to stars, Star of the month. Checklists opens the
+- **Allocation** (everyone with the screen): three cards, one per way to earn or use points: Checklists,
+  Applications, Points to stars. Checklists opens the
   item points as set now; there admin's pencil on a checklist edits its name, items and points in one save (`PUT /checklists`), and Add checklist makes one.
   Applications opens the four above, and so does Contests. Points to stars opens a drawer: **Settings** (admin) and **Progress**, each
-  person's way to the next star and the stars they have. Star of the month is a placeholder.
+  person's way to the next star and the stars they have. The Star of the month card was removed on 2026-12-18 (owner).
 
 One person's points are in Settings, the user drawer's **Points** tab: every award, this month first, then any month or all (100 at a time).
 Staff never see other people's points.
