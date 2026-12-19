@@ -91,15 +91,28 @@ export const contestParticipants = pgTable(
     joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
     removedAt: timestamp('removed_at', { withTimezone: true }),
     removedBy: text('removed_by').references(() => users.id),
+    /** The whole contest, sent in once every task is done. Null: still working on it. */
+    state: text('state'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    decidedBy: text('decided_by').references(() => users.id),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    /** Why it was last rejected; kept while it is sent in again. */
+    reason: text('reason').notNull().default(''),
   },
   (table) => [
     primaryKey({ columns: [table.contestId, table.userId] }),
     index('contest_participants_user_idx').on(table.userId),
+    check('contest_participants_state_check', sql`${table.state} in ('sent', 'verified', 'rejected') and (${table.state} <> 'rejected' or ${table.reason} <> '')`),
+    check(
+      'contest_participants_decided_check',
+      sql`(${table.state} is null) = (${table.submittedAt} is null)
+        and coalesce(${table.state} in ('verified', 'rejected'), false) = (${table.decidedBy} is not null) and (${table.decidedBy} is null) = (${table.decidedAt} is null)`,
+    ),
     check('contest_participants_removed_check', sql`(${table.removedAt} is null) = (${table.removedBy} is null)`),
   ],
 );
 
-/** A person's proof that they completed a task, checked once by the cluster manager or admin. */
+/** A person's proof that they completed a task: pending until the whole contest is checked. */
 export const contestEntries = pgTable(
   'contest_entries',
   {

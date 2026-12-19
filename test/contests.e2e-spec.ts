@@ -67,7 +67,20 @@ const sent = async (id: string, cookie: string, task = 0) => {
   const after = (await work(id, cookie, { task }).expect(201)).body.data.entries as Array<{ id: string }>;
   return after.find((entry) => !before.has(entry.id))!.id;
 };
-const decide = (entry: string, cookie: string, decision = 'verified') => send('patch', `/contests/entries/${entry}/verify`, cookie, { decision });
+const finish = (id: string, cookie: string) => send('post', `/contests/${id}/submit`, cookie);
+/** Every task done, and the contest sent in. */
+const handIn = async (id: string, cookie: string) => {
+  await join(id, cookie).expect(200);
+  for (const [task, { mine }] of ((await read(id, cookie)).tasks as Array<{ mine: string | null }>).entries()) {
+    if (mine !== 'pending') await work(id, cookie, { task }).expect(201);
+  }
+  return (await finish(id, cookie).expect(200)).body.data;
+};
+const decide = (id: string, user: string, cookie: string, body: object = { decision: 'verified' }) =>
+  send('patch', `/contests/${id}/participants/${user}/decision`, cookie, body);
+const refuse = (id: string, tasks: number[], reason = 'The bill is not clear') => ({ decision: 'rejected', reason, taskIds: tasks.map((task) => tasksOf.get(id)![task]!) });
+type Person = { userId: string; progress: object; earned: number | null; reason: string | null; canCheck: boolean };
+const person = async (id: string, user: string, cookie = admin) => ((await read(id, cookie)).participants as Person[]).find((each) => each.userId === user)!;
 const settings = (changes: object, cookie = admin) =>
   send('put', '/contests/settings', cookie, { clusterHost: false, managersHost: false, proofRequired: true, ...changes });
 const awards = async (id: string) =>
@@ -139,7 +152,7 @@ describe('running a contest', () => {
   it('lists live and coming ones; those over or ended under ended, and all of them under all', async () => {
     const live = await make();
     const coming = await make({ title: 'Later', startDate: addDays(today, 2) });
-    const entry = await sent(live, nisha);
+    await handIn(live, nisha);
     const list = async (view: string) => (await send('get', `/contests?view=${view}`, nisha).expect(200)).body.data.items as Array<{ id: string; status: string }>;
     expect((await list('live')).map((each) => [each.id, each.status])).toEqual([[live, 'live'], [coming, 'upcoming']]);
     expect((await send('post', `/contests/${live}/end`, admin).expect(200)).body.data.status).toBe('ended');
@@ -151,16 +164,16 @@ describe('running a contest', () => {
     await ctx.db.query('update contests set end_date = $2, join_by = $2 where id = $1', [over, addDays(today, -1)]);
     expect((await list('ended')).map((each) => each.status).sort()).toEqual(['ended', 'finished']);
     await send('get', '/contests?view=other', nisha).expect(400);
-    expect((await read(live, nisha)).entries).toMatchObject([{ id: entry, status: 'pending' }]);
+    expect((await read(live, nisha)).entries).toMatchObject([{ status: 'pending' }]);
     await send('patch', `/contests/${live}`, admin, BASE).expect(409);
     expect(code(await work(live, nisha).expect(409))).toBe('RECORD_LOCKED');
-    await decide(entry, rahul).expect(200); // still checked after it ended
+    await decide(live, 'st1', rahul).expect(200); // still checked after it ended
   });
 
-  it('keeps what was sent in fitting when it is edited, and pays once the tasks left are all done', async () => {
+  it('keeps the work done fitting when it is edited; a new task is to do for those waiting too', async () => {
     const id = await make({ tasks: TWO });
     const [shampoo, serum] = tasksOf.get(id)!;
-    const entry = await sent(id, nisha);
+    await sent(id, nisha);
     const edit = (changes: object) => send('patch', `/contests/${id}`, admin, { ...BASE, tasks: [{ ...TWO[0]!, id: shampoo }], ...changes });
     await edit({ startDate: addDays(today, 1) }).expect(409);
     await edit({ kind: 'product' }).expect(409);
@@ -170,9 +183,22 @@ describe('running a contest', () => {
     const renamed = [{ id: serum, title: 'Serum', targetQty: 60 }, { ...TWO[0]!, id: shampoo }, { title: 'Comb', targetQty: 5 }];
     const saved = (await edit({ title: 'Renamed', salonIds: ['s1'], tasks: renamed }).expect(200)).body.data;
     expect(saved).toMatchObject({ title: 'Renamed', salonIds: ['s1'], tasks: [{ id: serum, title: 'Serum', targetQty: 60 }, { id: shampoo }, { title: 'Comb' }] });
-    await decide(entry, rahul).expect(200);
+    await edit({}).expect(200); // the tasks without work go
+    expect((await read(id)).tasks).toHaveLength(1);
+    expect(await awards(id)).toEqual([]); // not sent in
+    await finish(id, nisha).expect(200);
+    const more = (await edit({ tasks: [{ ...TWO[0]!, id: shampoo }, { title: 'Comb', targetQty: 5 }] }).expect(200)).body.data;
+    expect(more.waiting).toBe(0);
+    await decide(id, 'st1', rahul).expect(409);
+    expect(await read(id, nisha)).toMatchObject({ mine: { total: 2, count: 1, state: null }, submit: { open: true } });
+  });
+
+  it('given points later, it pays those already verified', async () => {
+    const id = await make({ points: 0 });
+    await handIn(id, nisha);
+    await decide(id, 'st1', rahul).expect(200);
     expect(await awards(id)).toEqual([]);
-    await edit({}).expect(200);
+    await send('patch', `/contests/${id}`, admin, { ...BASE, tasks: [{ ...BASE.tasks[0]!, id: tasksOf.get(id)![0]! }] }).expect(200);
     expect(await awards(id)).toMatchObject([{ user_id: 'st1', points: 50 }]);
   });
 });
@@ -223,7 +249,7 @@ describe('participating', () => {
 
   it('the host removes someone: their work stops counting, and only the host brings them back', async () => {
     const id = await make();
-    const entry = await sent(id, nisha);
+    await handIn(id, nisha);
     for (const who of [rahul, anjali, nisha]) await take('delete', id, 'st1', who).expect(403);
     const without = (await take('delete', id, 'st1').expect(200)).body.data;
     expect(without).toMatchObject({ participants: [], removed: [{ userId: 'st1' }], entries: [], joined: 0, waiting: 0 });
@@ -231,22 +257,13 @@ describe('participating', () => {
     expect(await read(id, nisha)).toMatchObject({ me: 'removed', canJoin: false, mine: null, entries: [], removed: [] });
     await join(id, nisha).expect(403);
     await work(id, nisha).expect(403);
-    await decide(entry, rahul).expect(409);
+    await finish(id, nisha).expect(403);
+    await decide(id, 'st1', rahul).expect(404);
     expect((await send('post', `/contests/${id}/verify-all`, rahul).expect(200)).body.data).toEqual({ changed: 0 });
     const back = (await take('post', id, 'st1').expect(200)).body.data;
     expect(back).toMatchObject({ participants: [{ userId: 'st1', progress: { count: 1 } }], removed: [], waiting: 1 });
     await take('post', id, 'st1').expect(404);
-    await decide(entry, rahul).expect(200);
-    expect(await awards(id)).toHaveLength(1);
-  });
-
-  it('a task taken out while they were removed pays once they are back', async () => {
-    const id = await make({ tasks: TWO });
-    await decide(await sent(id, nisha), rahul).expect(200);
-    await take('delete', id, 'st1').expect(200);
-    await send('patch', `/contests/${id}`, admin, { ...BASE, tasks: [{ ...TWO[0]!, id: tasksOf.get(id)![0]! }] }).expect(200);
-    expect(await awards(id)).toEqual([]);
-    await take('post', id, 'st1').expect(200);
+    await decide(id, 'st1', rahul).expect(200);
     expect(await awards(id)).toHaveLength(1);
   });
 
@@ -263,21 +280,22 @@ describe('participating', () => {
 });
 
 describe('on hold', () => {
-  it('stops everything participants do, until it is resumed; the work is still checked', async () => {
+  it('stops everything participants do, until it is resumed; what was sent in is still checked', async () => {
     const id = await make({ kind: 'product', tasks: TWO });
     const entry = await sent(id, nisha);
     await join(id, anjali).expect(200);
+    await handIn(id, fathima);
     const edit = (changes: object) =>
       send('patch', `/contests/${id}`, admin, { ...BASE, kind: 'product', tasks: TWO.map((task, index) => ({ ...task, id: tasksOf.get(id)![index]! })), ...changes });
     expect((await edit({ onHold: true }).expect(200)).body.data.status).toBe('on_hold');
     expect(await read(id, nisha)).toMatchObject({ status: 'on_hold', submit: { open: false }, entries: [{ canDelete: false }] });
     expect(await read(id, anjali)).toMatchObject({ canLeave: false });
     for (const refused of [
-      work(id, nisha, { task: 1 }), send('delete', `/contests/entries/${entry}`, nisha), send('delete', `/contests/${id}/join`, anjali), join(id, meera),
+      work(id, nisha, { task: 1 }), send('delete', `/contests/entries/${entry}`, nisha), send('delete', `/contests/${id}/join`, anjali), join(id, meera), finish(id, nisha),
     ]) expect((await refused.expect(409)).body.error.message).toBe('The host has put this contest on hold.');
     const live = (await send('get', '/contests?view=live', nisha).expect(200)).body.data.items as Array<{ status: string }>;
     expect(live.map((each) => each.status)).toEqual(['on_hold']);
-    await decide(entry, rahul).expect(200);
+    await decide(id, 'm2', rahul).expect(200);
     expect((await edit({}).expect(200)).body.data.status).toBe('live');
     await work(id, nisha, { task: 1 }).expect(201);
     await edit({ onHold: true }).expect(200);
@@ -351,7 +369,9 @@ describe('hosting', () => {
     const seen = await read(id, anjali);
     expect(seen).toMatchObject({ canManage: true, mine: null, submit: { open: false }, entries: [{ id: entry, canDelete: false }] });
     expect(seen.participants.map((person: { userId: string }) => person.userId)).toContain('st1');
-    await decide(entry, anjali).expect(403);
+    await finish(id, nisha).expect(200);
+    expect(await person(id, 'st1', anjali)).toMatchObject({ progress: { count: 1, state: 'sent' }, canCheck: false });
+    await decide(id, 'st1', anjali).expect(403);
     const other = await make();
     expect((await read(other, anjali)).participants).toEqual([]);
     await send('post', `/contests/${other}/end`, anjali).expect(403);
@@ -369,7 +389,7 @@ describe('sending in work', () => {
     const product = await joined({ kind: 'product' });
     await join(product, anjali).expect(200);
     expect((await work(service, nisha).expect(201)).body.data).toMatchObject({
-      mine: { total: 1, count: 1, pending: 1 }, tasks: [{ mine: 'pending' }], entries: [{ userName: expect.any(String), taskTitle: 'Keratin treatment', note: 'B-104', date: today }],
+      mine: { total: 1, count: 1, state: null }, tasks: [{ mine: 'pending' }], entries: [{ userName: expect.any(String), taskTitle: 'Keratin treatment', note: 'B-104', date: today }],
     });
     expect(code(await work(service, anjali).expect(403))).toBe('ROLE_NOT_ELIGIBLE');
     expect((await read(service, anjali)).mine).toBeNull();
@@ -381,16 +401,12 @@ describe('sending in work', () => {
     expect((await read(product, nisha)).entries).toEqual([]);
   });
 
-  it('only while it runs, and each task once, until it is rejected', async () => {
+  it('only while it runs, and each task once', async () => {
     const id = await joined({ tasks: TWO });
-    const first = await sent(id, nisha);
-    expect(code(await work(id, nisha).expect(409))).toBe('CONFLICT');
-    expect((await read(id, nisha))).toMatchObject({ mine: { total: 2, count: 1 }, tasks: [{ mine: 'pending' }, { mine: null }] });
-    await decide(first, rahul, 'rejected').expect(200);
-    expect((await read(id, nisha))).toMatchObject({ mine: { count: 0 }, tasks: [{ mine: 'rejected' }, { mine: null }] });
     const both = await Promise.all([work(id, nisha), work(id, nisha)]); // at the same time
     expect(both.map((each) => each.status).sort()).toEqual([201, 409]);
-    expect((await read(id, nisha)).tasks[0].mine).toBe('pending');
+    expect(code(await work(id, nisha).expect(409))).toBe('CONFLICT');
+    expect((await read(id, nisha))).toMatchObject({ mine: { total: 2, count: 1 }, tasks: [{ mine: 'pending' }, { mine: null }], waiting: 0 });
     await work(id, nisha, { task: 1, note: 'x'.repeat(201) }).expect(400);
     const coming = await joined({ startDate: addDays(today, 1) });
     expect(code(await work(coming, nisha).expect(409))).toBe('RECORD_LOCKED');
@@ -433,61 +449,110 @@ describe('sending in work', () => {
     await work(await joined(), nisha, {}, null).expect(201);
   });
 
-  it('can be taken back while it waits; admin also removes a rejected one, nobody a verified one', async () => {
+  it('can be taken back until the contest is sent in; admin also removes a rejected one, nobody a verified one', async () => {
     const id = await make();
-    await send('delete', `/contests/entries/${await sent(id, nisha)}`, nisha).expect(200);
-    const rejected = await sent(id, nisha);
-    await send('delete', `/contests/entries/${rejected}`, rahul).expect(403);
-    await decide(rejected, rahul, 'rejected').expect(200);
-    await send('delete', `/contests/entries/${rejected}`, nisha).expect(409);
-    await send('delete', `/contests/entries/${rejected}`, admin).expect(200);
-    const verified = await sent(id, nisha);
-    await decide(verified, rahul).expect(200);
-    for (const who of [nisha, admin]) await send('delete', `/contests/entries/${verified}`, who).expect(409);
+    const drop = (entry: string, cookie: string) => send('delete', `/contests/entries/${entry}`, cookie);
+    await drop(await sent(id, nisha), nisha).expect(200);
+    const entry = await sent(id, nisha);
+    await drop(entry, rahul).expect(403);
+    await finish(id, nisha).expect(200);
+    for (const who of [nisha, admin]) await drop(entry, who).expect(409);
+    await decide(id, 'st1', rahul, refuse(id, [0])).expect(200);
+    await drop(entry, nisha).expect(409);
+    await drop(entry, admin).expect(200);
+    await handIn(id, nisha);
+    await decide(id, 'st1', rahul).expect(200);
+    const [verified] = (await read(id)).entries as Array<{ id: string; status: string; canDelete: boolean }>;
+    expect(verified).toMatchObject({ status: 'verified', canDelete: false });
+    for (const who of [nisha, admin]) await drop(verified!.id, who).expect(409);
   });
 });
 
 describe('checking and points', () => {
-  it('completing every task, verified, gives the points once, to that person alone', async () => {
+  it('tasks only move the progress; the whole contest is sent in once all are done, and verified gives the points once', async () => {
     const id = await make({ kind: 'product', tasks: TWO });
     await sent(id, anjali);
-    const first = await sent(id, nisha);
-    const second = await sent(id, nisha, 1);
-    for (const who of [anjali, nisha]) await decide(first, who).expect(403);
-    await decide(first, rahul).expect(200);
+    await sent(id, nisha);
+    expect(await person(id, 'st1', rahul)).toMatchObject({ progress: { total: 2, count: 1, state: null }, canCheck: false });
+    expect((await read(id, rahul)).waiting).toBe(0);
+    expect((await finish(id, nisha).expect(409)).body.error.message).toBe('Complete every task first: 1 to go.');
+    await decide(id, 'st1', rahul).expect(409); // not sent in
+    await work(id, nisha, { task: 1 }).expect(201);
+    expect((await finish(id, nisha).expect(200)).body.data).toMatchObject({ mine: { count: 2, state: 'sent' }, waiting: 1, submit: { open: false } });
+    await finish(id, nisha).expect(409);
+    expect(await read(id, rahul)).toMatchObject({ waiting: 1 });
+    expect((await person(id, 'st1', rahul)).canCheck).toBe(true);
+    for (const who of [anjali, nisha]) await decide(id, 'st1', who).expect(403);
     expect(await awards(id)).toEqual([]);
-    const done = (await decide(second, rahul).expect(200)).body.data;
+    const done = (await decide(id, 'st1', rahul).expect(200)).body.data;
     expect(await awards(id)).toEqual([{ user_id: 'st1', source_key: 'all', points: 50, day: today, label: 'Keratin push' }]);
-    const row = done.participants.find((person: { userId: string }) => person.userId === 'st1');
-    expect(row).toMatchObject({ progress: { total: 2, count: 2, verified: 2, pending: 0, reached: true }, earned: 50 });
-    await decide(second, rahul).expect(409);
-    const month = (await send('get', '/contests/mine', nisha).expect(200)).body.data;
-    expect(month).toMatchObject({ points: 50, hits: 2, waiting: 0 });
+    expect((done.participants as Person[]).find((each) => each.userId === 'st1')).toMatchObject({ progress: { count: 2, state: 'verified' }, earned: 50 });
+    await decide(id, 'st1', rahul).expect(409);
+    await finish(id, nisha).expect(409);
     // A task added later takes nothing back. Deleting the contest keeps the points too.
     const tasks = [...TWO.map((task, index) => ({ ...task, id: tasksOf.get(id)![index]! })), { title: 'Comb', targetQty: 5 }];
     await send('patch', `/contests/${id}`, admin, { ...BASE, kind: 'product', tasks }).expect(200);
+    expect((await person(id, 'st1')).progress).toMatchObject({ state: 'verified' });
     await send('delete', `/contests/${id}`, admin).expect(200);
     expect(await awards(id)).toHaveLength(1);
   });
 
-  it('two checks at the same time still add up', async () => {
-    const id = await make({ tasks: TWO });
-    const entries = [await sent(id, nisha), await sent(id, nisha, 1)];
-    const done = await Promise.all(entries.map((entry) => decide(entry, rahul)));
-    expect(done.map((each) => each.status)).toEqual([200, 200]);
+  it('rejected with a reason and the tasks at fault: only those are done again', async () => {
+    const id = await make({ kind: 'product', tasks: TWO });
+    await handIn(id, nisha);
+    await join(id, anjali).expect(200);
+    for (const body of [{ decision: 'rejected' }, refuse(id, [1], ' '), refuse(id, []), { ...refuse(id, [1]), reason: 'x'.repeat(501) }]) {
+      await decide(id, 'st1', rahul, body).expect(400);
+    }
+    await decide(id, 'st1', rahul, { ...refuse(id, [1]), taskIds: ['other'] }).expect(404);
+    await decide(id, 'st1', rahul, refuse(id, [1])).expect(200);
+    expect(await read(id, nisha)).toMatchObject({ mine: { count: 1, state: 'rejected' }, tasks: [{ mine: 'pending' }, { mine: 'rejected' }], waiting: 0, submit: { open: true } });
+    expect(await person(id, 'st1', nisha)).toMatchObject({ reason: 'The bill is not clear', decidedBy: 'Rahul Menon' });
+    expect((await person(id, 'st1', anjali)).reason).toBeNull(); // not for the others
+    await finish(id, nisha).expect(409);
+    await work(id, nisha).expect(409); // that one was fine
+    await work(id, nisha, { task: 1 }).expect(201);
+    await finish(id, nisha).expect(200);
+    expect((await person(id, 'st1', rahul)).reason).toBe('The bill is not clear'); // to compare with
+    await decide(id, 'st1', rahul).expect(200);
     expect(await awards(id)).toHaveLength(1);
   });
 
-  it('verify all takes only those waiting at the caller\'s salons', async () => {
+  it('the leaderboard: most tasks first, then whoever got there first; staff see it once they join', async () => {
     const id = await make({ kind: 'product', tasks: TWO });
-    await decide(await sent(id, nisha, 1), rahul, 'rejected').expect(200);
-    for (const who of [nisha, anjali, fathima, meera]) await sent(id, who);
+    const order = async (cookie: string) => ((await read(id, cookie)).participants as Person[]).map((each) => each.userId);
+    await sent(id, anjali);
+    await join(id, meera).expect(200);
+    await handIn(id, fathima);
+    expect(await read(id, nisha)).toMatchObject({ board: false, participants: [], joined: 3 });
+    for (const who of [admin, rahul, anjali]) expect(await order(who)).toEqual(['m2', 'm1', 'm4']);
+    await sent(id, nisha);
+    expect(await read(id, nisha)).toMatchObject({ board: true });
+    expect(await order(nisha)).toEqual(['m2', 'm1', 'st1', 'm4']); // as many as Anjali, but later
+    await work(id, nisha, { task: 1 }).expect(201);
+    expect(await order(nisha)).toEqual(['m2', 'st1', 'm1', 'm4']);
+    const listed = (await send('get', '/contests', anjali).expect(200)).body.data.items;
+    expect(listed[0].participants).toBeUndefined();
+  });
+
+  it('two checks at the same time: one counts', async () => {
+    const id = await make();
+    await handIn(id, nisha);
+    const both = await Promise.all([decide(id, 'st1', rahul), decide(id, 'st1', admin, refuse(id, [0]))]);
+    expect(both.map((each) => each.status).sort()).toEqual([200, 409]);
+  });
+
+  it('verify all takes only those sent in at the caller\'s salons', async () => {
+    const id = await make({ kind: 'product', tasks: TWO });
+    await sent(id, nisha); // not sent in
+    for (const who of [anjali, fathima, meera]) await handIn(id, who);
     await send('post', `/contests/${id}/verify-all`, anjali).expect(403);
-    expect((await send('post', `/contests/${id}/verify-all`, rahul).expect(200)).body.data).toEqual({ changed: 3 });
-    const left = ((await read(id)).entries as Array<{ userId: string; id: string; status: string }>).filter((entry) => entry.status === 'pending');
-    expect(left.map((entry) => entry.userId)).toEqual(['m4']);
-    expect(code(await decide(left[0]!.id, rahul).expect(403))).toBe('OUT_OF_SCOPE');
+    expect((await send('post', `/contests/${id}/verify-all`, rahul).expect(200)).body.data).toEqual({ changed: 2 });
+    expect((await awards(id)).map((each) => each.user_id)).toEqual(['m1', 'm2']);
+    expect((await person(id, 'm4', rahul)).canCheck).toBe(false);
+    expect(code(await decide(id, 'm4', rahul).expect(403))).toBe('OUT_OF_SCOPE');
     expect((await send('post', `/contests/${id}/verify-all`, admin).expect(200)).body.data).toEqual({ changed: 1 });
+    expect((await person(id, 'st1')).progress).toMatchObject({ count: 1, state: null });
   });
 
   it('uses the default points unless it has its own; 0 and switched off give none', async () => {
@@ -498,7 +563,8 @@ describe('checking and points', () => {
       );
     const reach = async (points: number | null) => {
       const id = await make({ points });
-      await decide(await sent(id, nisha), rahul).expect(200);
+      await handIn(id, nisha);
+      await decide(id, 'st1', rahul).expect(200);
       return { shown: (await read(id)).points, given: (await awards(id)).map((each) => each.points) };
     };
     await rule(false, 30);
@@ -507,7 +573,7 @@ describe('checking and points', () => {
     await rule(true, 30);
     expect(await reach(null)).toEqual({ shown: 30, given: [30] });
     expect(await reach(0)).toEqual({ shown: null, given: [] });
-  });
+  }, 90_000);
 
   it('needs the Contests menu', async () => {
     await ctx.db.query("delete from role_menus where role = 'staff' and menu = 'contests'");

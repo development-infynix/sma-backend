@@ -118,15 +118,27 @@ export class ListContestsDto {
   page?: number;
 }
 
-export class ContestMonthDto {
-  @IsOptional()
-  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'Give the month as YYYY-MM.' })
-  month?: string;
-}
-
-export class DecideEntryDto {
+/** One person's whole contest. */
+export class DecideContestDto {
   @IsIn(['verified', 'rejected'])
   decision!: 'verified' | 'rejected';
+
+  /** Both only for a rejection. */
+  @ValidateIf((input: DecideContestDto) => input.decision === 'rejected')
+  @Transform(trim)
+  @IsString({ message: 'Say why it is rejected.' })
+  @MinLength(1, { message: 'Say why it is rejected.' })
+  @MaxLength(500, { message: 'The reason is at most 500 characters.' })
+  reason?: string;
+
+  /** The tasks to do again. */
+  @ValidateIf((input: DecideContestDto) => input.decision === 'rejected')
+  @IsArray({ message: 'Choose the tasks that are not satisfactory.' })
+  @ArrayMinSize(1, { message: 'Choose the tasks that are not satisfactory.' })
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsString({ each: true })
+  taskIds?: string[];
 }
 
 export class ContestSettingsDto {

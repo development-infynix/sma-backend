@@ -5,7 +5,7 @@ import { CurrentActor } from '../common/actor.decorator.js';
 import { ErrorCodes } from '../common/codes.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { ContestDto, ContestMonthDto, ContestSettingsDto, DecideEntryDto, ListContestsDto } from './contests.dto.js';
+import { ContestDto, ContestSettingsDto, DecideContestDto, ListContestsDto } from './contests.dto.js';
 import { ContestsService, FILE_MAX_BYTES, MAX_FILES } from './contests.service.js';
 
 const invalid = (message: string) => new HttpException({ code: ErrorCodes.VALIDATION, message }, HttpStatus.BAD_REQUEST);
@@ -24,12 +24,6 @@ export class ContestsController {
     return this.contests.list(actor, query.view ?? 'live', query.page ?? 1);
   }
 
-  @Get('mine')
-  @Roles('manager', 'staff')
-  mine(@CurrentActor() actor: Actor, @Query() query: ContestMonthDto) {
-    return this.contests.mine(actor, query.month);
-  }
-
   @Get('settings')
   @Roles('admin')
   settings() {
@@ -40,12 +34,6 @@ export class ContestsController {
   @Roles('admin')
   saveSettings(@CurrentActor() actor: Actor, @Body() input: ContestSettingsDto) {
     return this.contests.saveSettings(actor, input);
-  }
-
-  @Patch('entries/:id/verify')
-  @Roles('admin', 'cluster')
-  decide(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: DecideEntryDto) {
-    return this.contests.decide(actor, id, input.decision);
   }
 
   @Delete('entries/:id')
@@ -132,6 +120,20 @@ export class ContestsController {
   @Roles('admin', 'cluster', 'manager')
   removeParticipant(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('userId') userId: string) {
     return this.contests.removeParticipant(actor, id, userId);
+  }
+
+  /** The caller sends in the whole contest to be checked, once every task is done. */
+  @Post(':id/submit')
+  @Roles('manager', 'staff')
+  @HttpCode(HttpStatus.OK)
+  finish(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.contests.finish(actor, id);
+  }
+
+  @Patch(':id/participants/:userId/decision')
+  @Roles('admin', 'cluster')
+  decide(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('userId') userId: string, @Body() input: DecideContestDto) {
+    return this.contests.decide(actor, id, userId, input);
   }
 
   @Post(':id/verify-all')

@@ -13,7 +13,7 @@ import { awardContestPoints } from '../points/contests-award.js';
 import { SettingsLogService } from '../settings-log/settings-log.service.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
-import type { ContestDto, ContestTaskDto, ContestSettingsDto } from './contests.dto.js';
+import type { ContestDto, ContestTaskDto, ContestSettingsDto, DecideContestDto } from './contests.dto.js';
 import {
   admits,
   progressOf,
@@ -23,6 +23,7 @@ import {
   type Kind,
   type Dates,
   type Progress,
+  type Submission,
 } from './progress.js';
 import { CONTEST_SETTINGS, readContestSettings, saveContestSettings, type ContestSettings } from './settings.js';
 
@@ -65,7 +66,7 @@ export type ContestSummary = {
   salonNames: string[];
   createdBy: string;
   canManage: boolean;
-  /** Not checked yet: at the reader's salons, or for a participant their own. */
+  /** People who sent in the contest and wait to be checked: at the reader's salons, or the reader themselves. */
   waiting: number;
   /** How many have joined, at every salon. */
   joined: number;
@@ -81,8 +82,17 @@ export type ContestSummary = {
 };
 
 export type ContestPerson = { userId: string; name: string; role: Role; salonId: string; salonName: string };
-/** `earned`: the points the contest has given them. */
-export type ContestParticipant = ContestPerson & { progress: Progress; earned: number | null };
+export type ContestParticipant = ContestPerson & {
+  progress: Progress;
+  /** The points the contest has given them. */
+  earned: number | null;
+  /** Why it was last rejected; only for themselves, the host and whoever checks. */
+  reason: string | null;
+  decidedBy: string | null;
+  submittedAt: string | null;
+  /** The reader may verify or reject it now. */
+  canCheck: boolean;
+};
 
 export type ContestEntry = {
   id: string;
@@ -102,17 +112,17 @@ export type ContestEntry = {
 };
 
 export type Contest = ContestSummary & {
-  /** Everyone who joined, for every reader. */
+  /** The reader may see the leaderboard: those who organise or host it, salon managers, and staff who joined. */
+  board: boolean;
+  /** The leaderboard: most tasks done first, then whoever got there first. Empty without `board`. */
   participants: ContestParticipant[];
   /** Those the host removed; empty for anyone who does not manage it. */
   removed: ContestPerson[];
-  /** Admin, cluster managers and whoever hosts it: from their salons. Others: their own. Waiting ones first, then newest; at most 300. */
+  /** Admin, cluster managers and whoever hosts it: from their salons. Others: their own. Those of people waiting to be checked first, then newest; at most 300. */
   entries: ContestEntry[];
   /** Whether the reader may send in work now. */
   submit: { open: boolean; proofRequired: boolean };
 };
-
-export type MyContests = { month: string; points: number; hits: number; waiting: number };
 
 type TaskRow = { id: string; title: string; targetQty: number; image: EntryPhoto | null };
 type Row = {
@@ -138,6 +148,7 @@ type Row = {
   in_scope: boolean;
   joined: number;
   me: 'joined' | 'removed' | null;
+  my_state: Submission;
 };
 type EntryRow = { contest_id: string; task_id: string; user_id: string; status: EntryStatus };
 
@@ -156,6 +167,8 @@ const invalid = (message: string) => fail(HttpStatus.BAD_REQUEST, ErrorCodes.VAL
 const conflict = (message: string) => fail(HttpStatus.CONFLICT, ErrorCodes.CONFLICT, message);
 const locked = (message: string) => fail(HttpStatus.CONFLICT, ErrorCodes.RECORD_LOCKED, message);
 const forbidden = (message: string) => fail(HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN, message);
+const SENT = 'You have submitted the contest, so it cannot change until it is checked.';
+const VERIFIED = 'Your contest is already verified.';
 const HELD = 'The host has put this contest on hold.';
 const gone = () => fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'That contest no longer exists.');
 
@@ -179,17 +192,19 @@ const SELECT = `select c.id, c.title, c.kind, c.start_date::text as start_date, 
     array(select x.salon_id from contest_salons x where x.contest_id = c.id order by x.salon_id) as salon_ids,
     array(select s.name from contest_salons x join salons s on s.id = x.salon_id
           where x.contest_id = c.id and s.id = any($1::text[]) order by s.name) as salon_names,
-    (select count(*)::int from contest_entries e where e.contest_id = c.id and e.status = 'pending' and ${COUNTS}
-       and (case when $3::boolean then e.salon_id = any($1::text[]) else e.user_id = $2::text end)) as waiting,
+    (select count(*)::int from contest_participants p join users u on u.id = p.user_id and u.active
+     where p.contest_id = c.id and p.removed_at is null and p.state = 'sent'
+       and (case when $3::boolean then p.salon_id = any($1::text[]) else p.user_id = $2::text end)) as waiting,
     (select count(*)::int from contest_participants p join users u on u.id = p.user_id and u.active
      where p.contest_id = c.id and p.removed_at is null) as joined,
     (select case when p.removed_at is null then 'joined' else 'removed' end from contest_participants p
-     where p.contest_id = c.id and p.user_id = $2::text) as me
+     where p.contest_id = c.id and p.user_id = $2::text) as me,
+    (select p.state from contest_participants p where p.contest_id = c.id and p.user_id = $2::text) as my_state
   from contests c join users cb on cb.id = c.created_by`;
 
 /**
  * Contests (docs/contests.md): admin hosts them, and where admin allows it cluster and salon managers for their salons; staff, and salon managers
- * in product contests, join and complete its tasks with proof; the cluster manager or admin checks each once.
+ * in product contests, join, do its tasks with proof and then send in the whole contest; the cluster manager or admin checks that.
  * Progress and a contest's status are worked out when read.
  */
 @Injectable()
@@ -237,22 +252,6 @@ export class ContestsService {
 
   get(actor: Actor, id: string): Promise<Contest> {
     return this.read(this.pool, actor, id);
-  }
-
-  /** The reader's own month: points contests gave, tasks completed (verified), and what still waits to be checked. */
-  async mine(actor: Actor, monthParam?: string): Promise<MyContests> {
-    const month = monthParam ?? todayInKolkata().slice(0, 7);
-    const result = await this.pool.query<Omit<MyContests, 'month'>>(
-      `select coalesce(sum(a.points), 0)::int as points,
-              (select count(*)::int from contest_entries e where e.user_id = $1 and e.status = 'verified' and ${COUNTS}
-                 and e.date >= $2::date and e.date < ($2::date + interval '1 month')::date) as hits,
-              (select count(*)::int from contest_entries e where e.user_id = $1 and e.status = 'pending' and ${COUNTS}) as waiting
-       from point_awards a
-       where a.user_id = $1 and a.source = 'contest'
-         and a.earned_on >= $2::date and a.earned_on < ($2::date + interval '1 month')::date`,
-      [actor.id, `${month}-01`],
-    );
-    return { month, ...result.rows[0]! };
   }
 
   settings(): Promise<ContestSettings> {
@@ -346,7 +345,11 @@ export class ContestsService {
       }
       await client.query('delete from contest_salons where contest_id = $1', [id]);
       await this.saveSalons(client, id, input.salonIds);
-      // With a task taken out, someone may have completed the rest.
+      // A new task is still to do for those waiting to be checked.
+      if (input.tasks.some((task) => !task.id)) {
+        await client.query("update contest_participants set state = null, submitted_at = null where contest_id = $1 and state = 'sent'", [id]);
+      }
+      // It may have been given points only now.
       await awardContestPoints(client, id);
       return this.read(client, actor, id);
     });
@@ -431,7 +434,7 @@ export class ContestsService {
       if (row.me !== 'joined') throw conflict('You have not joined this contest.');
       this.assertRunning(row);
       const sent = await client.query('select 1 from contest_entries where contest_id = $1 and user_id = $2 limit 1', [id, actor.id]);
-      if (sent.rowCount) throw locked('You have submitted work, so only the host can remove you.');
+      if (sent.rowCount) throw locked('You have done work in it, so only the host can remove you.');
       await client.query('delete from contest_participants where contest_id = $1 and user_id = $2', [id, actor.id]);
       return this.read(client, actor, id);
     });
@@ -463,13 +466,13 @@ export class ContestsService {
         [id, userId, person.salonId],
       );
       if (!back.rowCount) throw fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'They were not removed from this contest.');
-      // A task may have been taken out meanwhile.
+      // It may have been given points meanwhile.
       await awardContestPoints(client, id);
       return this.read(client, actor, id);
     });
   }
 
-  /** The caller completed a task; it counts for points once verified. */
+  /** The caller did a task. It moves their progress; nobody checks it until they send in the whole contest. */
   async submit(actor: Actor, id: string, taskId: string, note: string, files: Array<{ buffer: Buffer; filename: string }>): Promise<Contest> {
     if (note.length > 200) throw invalid('The note is at most 200 characters.');
     // Checked before anything is stored, and again when it is saved.
@@ -485,7 +488,7 @@ export class ContestsService {
            values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (task_id, user_id) where status <> 'rejected' do nothing`,
           [entryId, id, taskId, person.salonId, actor.id, todayInKolkata(), note, JSON.stringify(proofs.map((proof) => proof.kept))],
         );
-        if (!saved.rowCount) throw conflict('You have already submitted this task.');
+        if (!saved.rowCount) throw conflict('You have already done this task.');
         return this.read(client, actor, id);
       });
     } catch (error) {
@@ -494,7 +497,7 @@ export class ContestsService {
     }
   }
 
-  /** While it waits: whoever sent it in, or admin. Admin also a rejected one; a verified one stays. */
+  /** Until the contest is sent in: whoever did it, or admin. Admin also a rejected one; a verified one stays. */
   async removeEntry(actor: Actor, entryId: string): Promise<Contest> {
     const { contest, keys } = await this.inTransaction(async (client) => {
       const entry = await this.lockEntry(client, actor, entryId);
@@ -502,7 +505,8 @@ export class ContestsService {
         throw forbidden('Only whoever sent it in, or admin, can remove it.');
       }
       if (actor.role !== 'admin' && entry.on_hold) throw locked(HELD);
-      if (entry.status === 'verified') throw locked('It is already verified, so it stays.');
+      if (entry.status === 'verified' || entry.state === 'verified') throw locked('It is already verified, so it stays.');
+      if (entry.state === 'sent') throw locked(actor.role === 'admin' ? 'The contest was submitted: verify or reject it.' : SENT);
       if (entry.status === 'rejected' && actor.role !== 'admin') throw locked('It was already rejected, so only admin can remove it.');
       await client.query('delete from contest_entries where id = $1', [entryId]);
       return { contest: await this.read(client, actor, entry.contest_id), keys: entry.photos.map((photo) => photo.key) };
@@ -511,30 +515,84 @@ export class ContestsService {
     return contest;
   }
 
-  /** Once, for good; a target it completes gives its points. */
-  decide(actor: Actor, entryId: string, decision: 'verified' | 'rejected'): Promise<Contest> {
+  /** The caller sends in the whole contest to be checked, again after a rejection. */
+  finish(actor: Actor, id: string): Promise<Contest> {
     return this.inTransaction(async (client) => {
-      const entry = await this.lockEntry(client, actor, entryId);
-      if (entry.status !== 'pending') throw locked(`It was already ${entry.status}.`);
-      if (!entry.counts) throw locked('They were removed from the contest, so their work is not checked.');
-      await client.query('update contest_entries set status = $2, verified_by = $3, verified_at = now() where id = $1', [entryId, decision, actor.id]);
-      if (decision === 'verified') await awardContestPoints(client, entry.contest_id);
-      return this.read(client, actor, entry.contest_id);
+      const { row, person } = await this.participant(client, actor, id, 'update');
+      if (row.my_state === 'sent') throw locked(SENT);
+      if (row.my_state === 'verified') throw locked(VERIFIED);
+      const done = await client.query<{ task_id: string }>(
+        "select task_id from contest_entries where contest_id = $1 and user_id = $2 and status <> 'rejected'",
+        [id, actor.id],
+      );
+      const left = row.tasks.filter((task) => !done.rows.some((entry) => entry.task_id === task.id));
+      if (left.length) throw conflict(`Complete every task first: ${left.length} to go.`);
+      await client.query(
+        `update contest_participants set state = 'sent', submitted_at = now(), decided_by = null, decided_at = null, salon_id = $3
+         where contest_id = $1 and user_id = $2`,
+        [id, actor.id, person.salonId],
+      );
+      return this.read(client, actor, id);
     });
   }
 
-  /** Every one still waiting at the caller's salons. */
+  /** One person's whole contest. Verified, for good, it gives the points; rejected, the tasks named are to do again. */
+  decide(actor: Actor, id: string, userId: string, { decision, reason, taskIds = [] }: DecideContestDto): Promise<Contest> {
+    return this.inTransaction(async (client) => {
+      const row = await this.lock(client, actor, id, 'update');
+      const found = await client.query<{ salon_id: string; state: Submission }>(
+        'select salon_id, state from contest_participants where contest_id = $1 and user_id = $2 and removed_at is null',
+        [id, userId],
+      );
+      const person = found.rows[0];
+      if (!person) throw fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'They are not in this contest any more.');
+      assertSalonAccess(actor, person.salon_id);
+      if (person.state !== 'sent') throw locked(person.state ? `It was already ${person.state}.` : 'They have not submitted the contest.');
+      if (decision === 'verified') {
+        await this.verify(client, actor, id, [userId]);
+      } else {
+        for (const taskId of taskIds) this.task(row, taskId);
+        await client.query(
+          `update contest_entries set status = 'rejected', verified_by = $4, verified_at = now()
+           where contest_id = $1 and user_id = $2 and task_id = any($3::text[]) and status <> 'rejected'`,
+          [id, userId, taskIds, actor.id],
+        );
+        await client.query(
+          `update contest_participants set state = 'rejected', reason = $3, decided_by = $4, decided_at = now() where contest_id = $1 and user_id = $2`,
+          [id, userId, reason, actor.id],
+        );
+      }
+      return this.read(client, actor, id);
+    });
+  }
+
+  /** Everyone waiting at the caller's salons. */
   verifyAll(actor: Actor, id: string): Promise<{ changed: number }> {
     return this.inTransaction(async (client) => {
       await this.lock(client, actor, id, 'update');
-      const updated = await client.query(
-        `update contest_entries e set status = 'verified', verified_by = $2, verified_at = now()
-         where contest_id = $1 and status = 'pending' and salon_id = any($3::text[]) and ${COUNTS}`,
-        [id, actor.id, actor.salonIds],
+      const waiting = await client.query<{ user_id: string }>(
+        `select p.user_id from contest_participants p join users u on u.id = p.user_id and u.active
+         where p.contest_id = $1 and p.state = 'sent' and p.removed_at is null and p.salon_id = any($2::text[])`,
+        [id, actor.salonIds],
       );
-      if (updated.rowCount) await awardContestPoints(client, id);
-      return { changed: updated.rowCount ?? 0 };
+      await this.verify(client, actor, id, waiting.rows.map((person) => person.user_id));
+      return { changed: waiting.rows.length };
     });
+  }
+
+  /** Call with the contest row locked. */
+  private async verify(client: PoolClient, actor: Actor, id: string, userIds: string[]): Promise<void> {
+    if (!userIds.length) return;
+    await client.query(
+      `update contest_entries set status = 'verified', verified_by = $3, verified_at = now()
+       where contest_id = $1 and user_id = any($2::text[]) and status = 'pending'`,
+      [id, userIds, actor.id],
+    );
+    await client.query(
+      `update contest_participants set state = 'verified', decided_by = $3, decided_at = now() where contest_id = $1 and user_id = any($2::text[])`,
+      [id, userIds, actor.id],
+    );
+    await awardContestPoints(client, id);
   }
 
   private check(actor: Actor, input: ContestDto): void {
@@ -601,18 +659,26 @@ export class ContestsService {
     if (salonIds.length) await client.query('insert into contest_salons (contest_id, salon_id) select $1, unnest($2::text[])', [id, salonIds]);
   }
 
-  /** The caller as a participant, once the contest, the person, the task and the proof are all right. */
-  private async checkSubmission(client: PoolClient, actor: Actor, id: string, taskId: string, files: number): Promise<ContestPerson> {
-    const row = await this.lock(client, actor, id, 'share');
+  /** The caller, who joined a contest that is live. */
+  private async participant(client: PoolClient, actor: Actor, id: string, strength: 'update' | 'share'): Promise<{ row: Row; person: ContestPerson }> {
+    const row = await this.lock(client, actor, id, strength);
     const person = await this.eligible(client, id, actor.id);
     if (!person) throw this.notEligible(row, actor);
     if (row.me === 'removed') throw forbidden('The host removed you from this contest.');
     if (!row.me) throw conflict('Participate in the contest first.');
     this.assertRunning(row);
     if (statusOf(this.dates(row), rightNow()) !== 'live') throw locked('This contest is not running now.');
+    return { row, person };
+  }
+
+  /** The caller as a participant, once the contest, the person, the task and the proof are all right. */
+  private async checkSubmission(client: PoolClient, actor: Actor, id: string, taskId: string, files: number): Promise<ContestPerson> {
+    const { row, person } = await this.participant(client, actor, id, 'share');
+    if (row.my_state === 'sent') throw locked(SENT);
+    if (row.my_state === 'verified') throw locked(VERIFIED);
     this.task(row, taskId);
     const sent = await client.query("select 1 from contest_entries where task_id = $1 and user_id = $2 and status <> 'rejected'", [taskId, actor.id]);
-    if (sent.rowCount) throw conflict('You have already submitted this task.');
+    if (sent.rowCount) throw conflict('You have already done this task.');
     if ((await readContestSettings(client)).proofRequired && !files) {
       throw fail(HttpStatus.BAD_REQUEST, ErrorCodes.PROOF_REQUIRED, 'Add proof that the task is done.');
     }
@@ -627,7 +693,7 @@ export class ContestsService {
     return row;
   }
 
-  /** `update` where points may be given, so two checks at once add up; `share` to send in work. */
+  /** `share` only to do a task, so nobody sends in or checks the contest meanwhile. */
   private async lock(client: PoolClient, actor: Actor, id: string, strength: 'update' | 'share'): Promise<Row> {
     await client.query(`select 1 from contests where id = $1 for ${strength}`, [id]);
     return this.find(client, actor, id);
@@ -651,9 +717,10 @@ export class ContestsService {
       user_id: string;
       status: EntryStatus;
       photos: EntryPhoto[];
-      counts: boolean;
+      state: Submission;
       on_hold: boolean;
-    }>(`select contest_id, salon_id, user_id, status, photos, ${COUNTS} as counts,
+    }>(`select contest_id, salon_id, user_id, status, photos,
+          (select p.state from contest_participants p where p.contest_id = e.contest_id and p.user_id = e.user_id) as state,
           (select c.on_hold from contests c where c.id = e.contest_id) as on_hold from contest_entries e where id = $1 for update`, [entryId]);
     const row = entry.rows[0];
     if (!row) throw missing();
@@ -711,19 +778,21 @@ export class ContestsService {
   private async read(client: Pool | PoolClient, actor: Actor, id: string): Promise<Contest> {
     const row = await this.find(client, actor, id);
     const settings = await readContestSettings(client);
-    const people = await client.query<ContestPerson & { removed: boolean }>(
-      `select u.id as "userId", u.name, u.role, s.id as "salonId", s.name as "salonName", p.removed_at is not null as removed
-       from contest_participants p join users u on u.id = p.user_id and u.active join salons s on s.id = p.salon_id
+    type Person = ContestPerson & { removed: boolean; state: Submission; reason: string; decidedBy: string | null; submittedAt: Date | null };
+    const people = await client.query<Person>(
+      `select u.id as "userId", u.name, u.role, s.id as "salonId", s.name as "salonName", p.removed_at is not null as removed,
+              p.state, p.reason, v.name as "decidedBy", p.submitted_at as "submittedAt"
+       from contest_participants p join users u on u.id = p.user_id and u.active join salons s on s.id = p.salon_id left join users v on v.id = p.decided_by
        where p.contest_id = $1 order by s.name, u.role, u.name, u.id`,
       [id],
     );
     const pick = (removed: boolean) => people.rows.filter((each) => each.removed === removed).map(({ userId, name, role, salonId, salonName }) => ({ userId, name, role, salonId, salonName }));
-    const joined = pick(false);
+    const joined = people.rows.filter((each) => !each.removed);
     const seesAll = organises(actor) || this.manages(actor, row);
     const visible = `e.contest_id = $1 and (e.user_id = $4::text or ($2::boolean and e.salon_id = any($3::text[]))) and ${COUNTS}`;
     const params = [id, seesAll, actor.salonIds, actor.id];
-    const counted = await client.query<EntryRow>(
-      `select contest_id, task_id, user_id, status from contest_entries e where contest_id = $1 and ${COUNTS}`,
+    const counted = await client.query<EntryRow & { created_at: Date }>(
+      `select contest_id, task_id, user_id, status, created_at from contest_entries e where contest_id = $1 and ${COUNTS}`,
       [id],
     );
     const entries = await client.query<
@@ -737,7 +806,7 @@ export class ContestsService {
        join salons s on s.id = e.salon_id
        left join users v on v.id = e.verified_by
        where ${visible}
-       order by (e.status = 'pending') desc, e.date desc, e.created_at desc, e.id limit ${MAX_ENTRIES}`,
+       order by exists (select 1 from contest_participants p where p.contest_id = e.contest_id and p.user_id = e.user_id and p.state = 'sent') desc, e.date desc, e.created_at desc, e.id limit ${MAX_ENTRIES}`,
       params,
     );
     const awards = await client.query<{ user_id: string; points: number }>(
@@ -746,12 +815,31 @@ export class ContestsService {
     );
     const earned = new Map(awards.rows.map((award) => [award.user_id, award.points]));
     const own = counted.rows.filter((entry) => entry.user_id === actor.id);
+    const board = seesAll || actor.role === 'manager' || row.me === 'joined';
+    const places = new Map(
+      joined.map(({ userId }) => {
+        const done = counted.rows.filter((entry) => entry.user_id === userId && entry.status !== 'rejected');
+        return [userId, { count: done.length, at: Math.max(0, ...done.map((entry) => entry.created_at.getTime())) }];
+      }),
+    );
+    // Sorting keeps the order by salon and name for those who did nothing yet.
+    const ranked = [...joined].sort((a, b) => {
+      const [x, y] = [places.get(a.userId)!, places.get(b.userId)!];
+      return y.count - x.count || x.at - y.at;
+    });
+    /** Their work cannot change now. */
+    const closed = new Set(joined.filter(({ state }) => state === 'sent' || state === 'verified').map((person) => person.userId));
     return {
       ...(await this.summary(actor, row, await readContestRule(client), settings, own)),
-      participants: joined.map((person) => ({
-        ...person,
-        progress: progressOf(row.tasks.length, counted.rows.filter((entry) => entry.user_id === person.userId)),
-        earned: earned.get(person.userId) ?? null,
+      board,
+      participants: (board ? ranked : []).map(({ userId, name, role, salonId, salonName, state, reason, decidedBy, submittedAt }) => ({
+        userId, name, role, salonId, salonName,
+        progress: progressOf(row.tasks.length, counted.rows.filter((entry) => entry.user_id === userId), state),
+        earned: earned.get(userId) ?? null,
+        reason: (userId === actor.id || (seesAll && actor.salonIds.includes(salonId))) && reason ? reason : null,
+        decidedBy,
+        submittedAt: submittedAt?.toISOString() ?? null,
+        canCheck: organises(actor) && state === 'sent' && actor.salonIds.includes(salonId),
       })),
       removed: this.manages(actor, row) ? pick(true) : [],
       entries: await Promise.all(
@@ -761,12 +849,12 @@ export class ContestsService {
           files: await Promise.all(photos.map(async (file) => ({ ...(await this.link(file)), image: file.contentType.startsWith('image/') }))),
           canDelete:
             actor.role === 'admin'
-              ? entry.status !== 'verified'
-              : entry.status === 'pending' && entry.userId === actor.id && !row.on_hold,
+              ? entry.status !== 'verified' && !closed.has(entry.userId)
+              : entry.status === 'pending' && entry.userId === actor.id && !closed.has(entry.userId) && !row.on_hold,
         })),
       ),
       submit: {
-        open: row.me === 'joined' && statusOf(this.dates(row), rightNow()) === 'live' && Boolean(await this.eligible(client, id, actor.id)),
+        open: row.me === 'joined' && !closed.has(actor.id) && statusOf(this.dates(row), rightNow()) === 'live' && Boolean(await this.eligible(client, id, actor.id)),
         proofRequired: settings.proofRequired,
       },
     };
@@ -810,7 +898,7 @@ export class ContestsService {
       contestants,
       canJoin: contestants.some((role) => role === actor.role) && !row.me && this.running(row) && rightNow() <= `${row.join_by} ${row.join_time}`,
       canLeave: row.me === 'joined' && this.running(row) && own.length === 0,
-      mine: row.me === 'joined' ? progressOf(row.tasks.length, own) : null,
+      mine: row.me === 'joined' ? progressOf(row.tasks.length, own, row.my_state) : null,
     };
   }
 

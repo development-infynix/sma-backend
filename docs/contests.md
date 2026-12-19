@@ -1,7 +1,7 @@
 # Contests (2026-12-19)
 
-A contest is a list of tasks: products or services to sell, each with a count. Each person completes them on their
-own, with proof that is checked, and earns points for completing all of them. It never pays money.
+A contest is a list of tasks: products or services to sell, each with a count. Each person does them on their
+own, with proof, then submits the whole contest to be checked, and earns points once it is verified. It never pays money.
 
 ## Who does what
 
@@ -21,9 +21,10 @@ Who may join follows the settings, and the contest's `kind` and salons: the acti
 
 - People join themselves (`contest_participants`), from when the contest is created until participation
   closes (`join_by` and `join_time`, set by the host, no later than the end).
-- Everyone who can open the contest sees who joined and their progress. Proof and notes stay with the person,
-  the host and whoever checks the work.
-- They can leave until they submit work. After that only the host can remove them.
+- The contest's **Leaderboard** tab ranks who joined: most tasks done first, then whoever got there first. Admin, cluster
+  managers, the host and salon managers see it, and staff once they joined. Proof, notes and the reason for a rejection stay
+  with the person, the host and whoever checks the work.
+- They can leave until they do a task. After that only the host can remove them.
 - Someone the host removed cannot join again; the host can add them back, also after it closed. Meanwhile their work is
   kept, but is not shown, checked or counted. Points already given stay.
 
@@ -33,32 +34,37 @@ Who may join follows the settings, and the contest's `kind` and salons: the acti
 - Each product may have an image (JPEG, PNG or WebP, 10 MB). Changing the contest to services removes them.
 - A contest has a start and an end, each a date and a time (India time), and the tasks can be completed while it is live:
   through the end minute, so 23:59 is the whole last day.
-- Progress is how many of the tasks a person has completed (`src/contests/progress.ts`), worked out on read: waiting and
-  verified ones together show it, and only verified ones count for points. The count itself (say 70) is not added up
-  bit by bit: a person submits a task when it is done.
+- Progress is how many of the tasks a person has done (`src/contests/progress.ts`), worked out on read; a rejected one is
+  not, until it is done again. The count itself (say 70) is not added up bit by bit: a person updates a task when it is done.
 
-## Submitting a task
+## Updating a task
 
 - Up to 3 files as proof (image, PDF, Excel, CSV or Word, 10 MB each) and an optional note.
-- Once for each task; after a rejection it can be submitted again.
-- Everyone submits their own work only; nobody can submit for someone else.
-- It can be removed while it waits: by whoever sent it in, or admin. Admin can also remove a rejected one. A
-  verified one stays.
+- It only moves the person's progress bar, which the host, the cluster manager and admin follow. Nobody checks it yet.
+- Once for each task; after a rejection it is done again. Everyone updates their own only.
+- It can be removed until the contest is submitted: by whoever did it, or admin. Admin can also remove a rejected one.
+
+## Submitting the contest
+
+- Once every task is done, the person submits the whole contest while it is live (`contest_participants.state` `sent`).
+  From then nothing of theirs can change until it is checked. Work never submitted is never checked.
+- If the host adds a task meanwhile, those waiting get their contest back to do it. Those already verified stay so.
 
 ## Checking
 
-Once, by the salon's cluster manager or admin: verified or rejected, for good. "Verify all" takes every one waiting at
-the caller's salons. Work from an ended or finished contest can still be checked.
+The salon's cluster manager or admin checks the whole contest of one person, also after it ended:
+
+- **Verified**: for good, and the points are given. "Verify all" takes everyone waiting at the caller's salons.
+- **Rejected**: with a reason and the tasks that are not satisfactory. The person sees the reason, does only those tasks
+  again and submits the contest again, while it is live. The last reason stays visible to whoever checks it next.
 
 ## Points
 
-Given when all the tasks are completed and verified, once (`source` `contest`, `source_id` the contest,
-`source_key` `all`, `earned_on` the last day one was submitted). The contest's own points (0: none), or the
+Given when the contest is verified, once (`source` `contest`, `source_id` the contest,
+`source_key` `all`, `earned_on` the day of the last task). The contest's own points (0: none), or the
 default in Rewards, Applications (`settings` `points_contests`), which gives nothing while off nor for months before it
-was switched on. Points stay when the contest is changed or deleted.
-
-They are offered after each check and after an edit, as someone may have completed the tasks that are left. A contest that is
-given points later pays those who had already reached it at the next of these.
+was switched on. Points stay when the contest is changed or deleted. A contest given points by a later edit pays those
+already verified.
 
 ## Settings (admin, the gear)
 
@@ -94,7 +100,7 @@ Extending or opening participation also resumes a contest on hold. The start can
 
 ## Endpoints (`/contests`)
 
-`GET /` (`view` `live`, `all` or `ended`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
+`GET /` (`view` `live`, `all` or `ended`), `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
 contest), `POST|DELETE /:id/tasks/:taskId/image`
 (multipart `file`), `POST /:id/end`, `DELETE /:id`, `POST|DELETE /:id/join`, `POST|DELETE /:id/participants/:userId` (add back, remove), `POST /:id/tasks/:taskId/entries` (multipart: `note`, `file`),
-`POST /:id/verify-all`, `PATCH /entries/:id/verify`, `DELETE /entries/:id`.
+`POST /:id/submit`, `PATCH /:id/participants/:userId/decision` (`decision`, and for a rejection `reason` and `taskIds`), `POST /:id/verify-all`, `DELETE /entries/:id`.

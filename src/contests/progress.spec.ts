@@ -10,11 +10,10 @@ describe('contests', () => {
     for (const role of ['admin', 'cluster', 'hr'] as const) expect(admits('product', role)).toBe(false);
   });
 
-  it('counts tasks waiting and verified, but only verified ones complete the contest', () => {
+  it('counts the tasks done, not the rejected ones', () => {
     const entries = [{ status: 'verified' }, { status: 'pending' }, { status: 'rejected' }] as const;
-    expect(progressOf(2, [...entries])).toEqual({ total: 2, count: 2, verified: 1, pending: 1, reached: false });
-    expect(progressOf(1, [...entries]).reached).toBe(true);
-    expect(progressOf(2, [])).toEqual({ total: 2, count: 0, verified: 0, pending: 0, reached: false });
+    expect(progressOf(3, [...entries], 'rejected')).toEqual({ total: 3, count: 2, state: 'rejected' });
+    expect(progressOf(2, [], null)).toEqual({ total: 2, count: 0, state: null });
   });
 
   it('its status comes from its dates and times', () => {
