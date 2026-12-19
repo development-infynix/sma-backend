@@ -143,15 +143,15 @@ export class DeepCleanService {
   ) {}
 
   /** Open: everything not approved yet, soonest first. Done: approved ones, newest first, 60 a page. */
-  async list(actor: Actor, view: 'open' | 'done', page: number): Promise<{ items: DeepCleanSummary[]; hasMore: boolean }> {
+  async list(actor: Actor, view: 'open' | 'done' | 'all', page: number): Promise<{ items: DeepCleanSummary[]; hasMore: boolean }> {
     const { deepClean: rule } = await readApplications(this.pool);
     const result = await this.pool.query<Row>(
       view === 'open'
         ? `${SELECT} where d.salon_id = any($1::text[]) and not ${APPROVED} order by d.date, s.name, d.id`
-        : `${SELECT} where d.salon_id = any($1::text[]) and ${APPROVED} order by d.date desc, s.name, d.id limit $2 offset $3`,
+        : `${SELECT} where d.salon_id = any($1::text[]) ${view === 'done' ? `and ${APPROVED}` : ''} order by d.date desc, s.name, d.id limit $2 offset $3`,
       view === 'open' ? [actor.salonIds] : [actor.salonIds, PAGE + 1, (page - 1) * PAGE],
     );
-    const hasMore = view === 'done' && result.rows.length > PAGE;
+    const hasMore = view !== 'open' && result.rows.length > PAGE;
     const rows = hasMore ? result.rows.slice(0, PAGE) : result.rows;
     return { items: rows.map((row) => this.summary(actor, row, rule)), hasMore };
   }

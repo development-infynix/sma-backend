@@ -43,8 +43,8 @@ export class CreateDeepCleansDto {
 
 export class ListDeepCleansDto {
   @IsOptional()
-  @IsIn(['open', 'done'])
-  view?: 'open' | 'done';
+  @IsIn(['open', 'done', 'all'])
+  view?: 'open' | 'done' | 'all';
 
   @IsOptional()
   @Type(() => Number)

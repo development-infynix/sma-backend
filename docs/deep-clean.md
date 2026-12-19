@@ -59,7 +59,7 @@ salon's active staff and its manager. The default is the one in force at that mo
 
 ## Endpoints (`/deepclean`)
 
-`GET ?view=open|done&page=`, `GET :id`, `POST` (admin, cluster), `DELETE :id` (admin, cluster), `PATCH :id/items`,
+`GET ?view=open|done|all&page=`, `GET :id`, `POST` (admin, cluster), `DELETE :id` (admin, cluster), `PATCH :id/items`,
 `POST :id/photos/:pair/before|after`, `DELETE :id/photos/:pair` and `POST :id/submit` (salon manager), `POST :id/approve`, `POST :id/redo` (admin, cluster).
 
 Tables: `deep_cleans`, `deep_clean_items`, `deep_clean_approvals` (migration `0049_deep_cleans`), `deep_clean_photos` (`0050`). Photos: files disk,

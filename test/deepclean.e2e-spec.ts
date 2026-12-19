@@ -243,6 +243,10 @@ describe('approval and points', () => {
     await redo(id, admin, 'Again').expect(409);
     expect((await send('get', '/deepclean', admin).expect(200)).body.data.items).toEqual([]);
     expect((await send('get', '/deepclean?view=done', anjali).expect(200)).body.data).toMatchObject({ items: [{ id }], hasMore: false });
+    const later = await make({ date: addDays(today, 1) });
+    const all = (await send('get', '/deepclean?view=all', anjali).expect(200)).body.data;
+    expect(all.items.map((item: { id: string; status: string }) => [item.id, item.status])).toEqual([[later, 'upcoming'], [id, 'approved']]);
+    await send('get', '/deepclean?view=other', anjali).expect(400);
   });
 
   it('gives the default as it is at the approval, and nothing while off', async () => {
