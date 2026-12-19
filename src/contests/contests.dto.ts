@@ -107,10 +107,10 @@ export class DecideEntryDto {
 
 export class ContestSettingsDto {
   @IsBoolean()
-  managersSubmit!: boolean;
+  clusterHost!: boolean;
 
   @IsBoolean()
-  clusterSubmit!: boolean;
+  managersHost!: boolean;
 
   @IsBoolean()
   photoRequired!: boolean;

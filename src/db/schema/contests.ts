@@ -62,7 +62,7 @@ export const contestEntries = pgTable(
     salonId: text('salon_id').notNull().references(() => salons.id),
     /** Whose work it is. */
     userId: text('user_id').notNull().references(() => users.id),
-    /** Who sent it in: themselves, or a manager for them where admin allows it. */
+    /** Always the person themselves. */
     submittedBy: text('submitted_by').notNull().references(() => users.id),
     date: date('date').notNull(),
     qty: integer('qty').notNull(),

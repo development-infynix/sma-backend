@@ -67,8 +67,6 @@ export type ContestEntry = {
   userId: string;
   userName: string;
   salonName: string;
-  /** Set when someone else sent it in for them. */
-  submittedBy: string | null;
   date: string;
   qty: number;
   note: string;
@@ -81,12 +79,12 @@ export type ContestEntry = {
 };
 
 export type Contest = ContestSummary & {
-  /** Admin and cluster managers: everyone at their salons. Others: themselves, and those they may submit for. */
+  /** Admin, cluster managers and whoever hosts it: everyone at their salons. Others: themselves. */
   participants: ContestParticipant[];
   /** Waiting ones first, then newest; at most 300. */
   entries: ContestEntry[];
-  /** What the reader may send in now: for whom, and for which days. */
-  submit: { people: ContestPerson[]; days: string[]; photoRequired: boolean; billRequired: boolean };
+  /** Whether the reader may send in work now, and for which days. */
+  submit: { open: boolean; days: string[]; photoRequired: boolean; billRequired: boolean };
 };
 
 export type MyContests = { month: string; points: number; hits: number; waiting: number };
@@ -143,7 +141,7 @@ const SELECT = `select c.id, c.title, c.kind, c.item, c.target_qty, c.period, c.
   from contests c join users cb on cb.id = c.created_by`;
 
 /**
- * Contests (docs/contests.md): admin, or a cluster manager for their salons, runs them; staff, and salon managers
+ * Contests (docs/contests.md): admin hosts them, and where admin allows it cluster and salon managers for their salons; staff, and salon managers
  * in product contests, send in their own work; the cluster manager or admin checks each entry once.
  * Who takes part, their progress and a contest's status are worked out when read.
  */
@@ -158,11 +156,12 @@ export class ContestsService {
   ) {}
 
   /** Live: running now or still to come, soonest first. All: newest first, 60 a page. */
-  async list(actor: Actor, view: 'live' | 'all', page: number): Promise<{ items: ContestSummary[]; hasMore: boolean }> {
+  async list(actor: Actor, view: 'live' | 'all', page: number): Promise<{ items: ContestSummary[]; hasMore: boolean; canCreate: boolean }> {
     const today = todayInKolkata();
     const reader = [actor.salonIds, actor.id, organises(actor)];
-    const [rule, found] = await Promise.all([
+    const [rule, settings, found] = await Promise.all([
       readContestRule(this.pool),
+      readContestSettings(this.pool),
       view === 'live'
         ? this.pool.query<Row>(`${SELECT} where ${IN_SCOPE} and c.active and c.end_date >= $4::date order by c.start_date, c.title, c.id`, [...reader, today])
         : this.pool.query<Row>(`${SELECT} where ${IN_SCOPE} order by c.start_date desc, c.title, c.id limit $4 offset $5`, [
@@ -182,7 +181,11 @@ export class ContestsService {
             [actor.id, rows.map((row) => row.id)],
           )
         ).rows;
-    return { items: rows.map((row) => this.summary(actor, row, rule, own.filter((entry) => entry.contest_id === row.id), today)), hasMore };
+    return {
+      items: rows.map((row) => this.summary(actor, row, rule, own.filter((entry) => entry.contest_id === row.id), today)),
+      hasMore,
+      canCreate: this.mayHost(actor, settings),
+    };
   }
 
   get(actor: Actor, id: string): Promise<Contest> {
@@ -227,6 +230,7 @@ export class ContestsService {
     this.check(actor, input);
     if (input.endDate < todayInKolkata()) throw invalid('A new contest cannot already be over.');
     return this.inTransaction(async (client) => {
+      if (!this.mayHost(actor, await readContestSettings(client))) throw forbidden('Admin has not allowed you to create contests.');
       const id = randomUUID();
       await client.query(
         `insert into contests (id, title, kind, item, target_qty, period, days, start_date, end_date, points, description, created_by)
@@ -296,11 +300,11 @@ export class ContestsService {
     return { id };
   }
 
-  /** Sends in work: the caller's own, or for someone else where admin allows it. */
+  /** Sends in the caller's own work. */
   async submit(
     actor: Actor,
     id: string,
-    input: { userId?: string; date: string; qty: number; note: string },
+    input: { date: string; qty: number; note: string },
     files: Array<{ buffer: Buffer; filename: string }>,
   ): Promise<Contest> {
     if (!isDate(input.date)) throw invalid('Use a real date (YYYY-MM-DD).');
@@ -335,7 +339,7 @@ export class ContestsService {
         await client.query(
           `insert into contest_entries (id, contest_id, salon_id, user_id, submitted_by, date, qty, note, photos)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [entryId, id, person.salonId, person.userId, actor.id, input.date, input.qty, input.note, JSON.stringify(proofs.map((proof) => proof.photo))],
+          [entryId, id, person.salonId, actor.id, actor.id, input.date, input.qty, input.note, JSON.stringify(proofs.map((proof) => proof.photo))],
         );
         return this.read(client, actor, id);
       });
@@ -345,11 +349,11 @@ export class ContestsService {
     }
   }
 
-  /** While it waits: whoever it is for or sent it in, or admin. Admin also a rejected one; a verified one stays. */
+  /** While it waits: whoever sent it in, or admin. Admin also a rejected one; a verified one stays. */
   async removeEntry(actor: Actor, entryId: string): Promise<Contest> {
     const { contest, keys } = await this.inTransaction(async (client) => {
       const entry = await this.lockEntry(client, actor, entryId);
-      if (actor.role !== 'admin' && entry.user_id !== actor.id && entry.submitted_by !== actor.id) {
+      if (actor.role !== 'admin' && entry.user_id !== actor.id) {
         throw forbidden('Only whoever sent it in, or admin, can remove it.');
       }
       if (entry.status === 'verified') throw locked('It is already verified, so it stays.');
@@ -416,26 +420,22 @@ export class ContestsService {
     if (salonIds.length) await client.query('insert into contest_salons (contest_id, salon_id) select $1, unnest($2::text[])', [id, salonIds]);
   }
 
-  /** Whose work it is, once the contest, the person, the day and the proof are all right. */
+  /** The caller as a participant, once the contest, the person, the day and the proof are all right. */
   private async checkSubmission(
     client: PoolClient,
     actor: Actor,
     id: string,
-    input: { userId?: string; date: string; note: string },
+    input: { date: string; note: string },
     photos: number,
   ): Promise<ContestPerson> {
     const row = await this.lock(client, actor, id, 'share');
     const settings = await readContestSettings(client);
-    const person = (await this.mayFileFor(client, actor, row, settings)).find((each) => each.userId === (input.userId ?? actor.id));
+    const person = (await this.roster(client, actor, id)).find((each) => each.userId === actor.id);
     if (!person) {
       throw fail(
         HttpStatus.FORBIDDEN,
         ErrorCodes.ROLE_NOT_ELIGIBLE,
-        input.userId && input.userId !== actor.id
-          ? 'You cannot send in work for this person.'
-          : row.kind === 'service' && actor.role === 'manager'
-            ? 'Only staff take part in a service contest.'
-            : 'You do not take part in this contest.',
+        row.kind === 'service' && actor.role === 'manager' ? 'Only staff take part in a service contest.' : 'You do not take part in this contest.',
       );
     }
     const today = todayInKolkata();
@@ -482,10 +482,9 @@ export class ContestsService {
       contest_id: string;
       salon_id: string;
       user_id: string;
-      submitted_by: string;
       status: EntryStatus;
       photos: EntryPhoto[];
-    }>('select contest_id, salon_id, user_id, submitted_by, status, photos from contest_entries where id = $1 for update', [entryId]);
+    }>('select contest_id, salon_id, user_id, status, photos from contest_entries where id = $1 for update', [entryId]);
     const row = entry.rows[0];
     if (!row) throw missing();
     assertSalonAccess(actor, row.salon_id);
@@ -493,7 +492,12 @@ export class ContestsService {
   }
 
   private manages(actor: Actor, row: Row): boolean {
-    return actor.role === 'admin' || (actor.role === 'cluster' && row.created_by === actor.id);
+    return actor.role === 'admin' || ((actor.role === 'cluster' || actor.role === 'manager') && row.created_by === actor.id);
+  }
+
+  /** May create one. What they already created stays theirs to manage if this is switched off. */
+  private mayHost(actor: Actor, settings: ContestSettings): boolean {
+    return actor.role === 'admin' || (actor.role === 'cluster' && settings.clusterHost) || (actor.role === 'manager' && settings.managersHost);
   }
 
   /** Everyone who takes part at the reader's salons: derived, never enrolled. */
@@ -510,42 +514,28 @@ export class ContestsService {
     return result.rows;
   }
 
-  /** Whom the caller may send in work for: themselves if they take part, and others as the settings allow. */
-  private async mayFileFor(client: Pool | PoolClient, actor: Actor, row: Row, settings: ContestSettings): Promise<ContestPerson[]> {
-    if (actor.role === 'admin') return [];
-    return (await this.roster(client, actor, row.id)).filter(
-      (person) =>
-        person.userId === actor.id ||
-        (actor.role === 'manager' && settings.managersSubmit && person.role === 'staff') ||
-        (actor.role === 'cluster' && settings.clusterSubmit),
-    );
-  }
-
   private async read(client: Pool | PoolClient, actor: Actor, id: string): Promise<Contest> {
     const today = todayInKolkata();
     const row = await this.find(client, actor, id);
     const rules = this.rules(row);
     const settings = await readContestSettings(client);
-    const people = await this.mayFileFor(client, actor, row, settings);
-    const roster = organises(actor) ? await this.roster(client, actor, id) : people;
-    // Organisers: their salons'. Others: their own, what they sent in, and that of whom they may send in for.
-    const visible = `e.contest_id = $1 and (case when $2::boolean then e.salon_id = any($3::text[])
-      else e.user_id = $4::text or e.submitted_by = $4::text or (e.user_id = any($5::text[]) and e.salon_id = any($3::text[])) end)`;
-    const params = [id, organises(actor), actor.salonIds, actor.id, people.map((person) => person.userId)];
+    const everyone = await this.roster(client, actor, id);
+    const takesPart = everyone.some((person) => person.userId === actor.id);
+    const seesAll = organises(actor) || this.manages(actor, row);
+    const visible = `e.contest_id = $1 and (e.user_id = $4::text or ($2::boolean and e.salon_id = any($3::text[])))`;
+    const params = [id, seesAll, actor.salonIds, actor.id];
     const counted = await client.query<EntryRow & { name: string; role: Role; salon_name: string; active: boolean }>(
       `select e.contest_id, e.salon_id, e.user_id, e.date::text as date, e.qty, e.status, u.name, u.role, u.active, s.name as salon_name
        from contest_entries e join users u on u.id = e.user_id join salons s on s.id = e.salon_id where ${visible}`,
       params,
     );
     const entries = await client.query<
-      Omit<ContestEntry, 'photos' | 'canDelete' | 'verifiedAt'> & { submittedById: string; verifiedAt: Date | null; photos: EntryPhoto[] }
+      Omit<ContestEntry, 'photos' | 'canDelete' | 'verifiedAt'> & { verifiedAt: Date | null; photos: EntryPhoto[] }
     >(
-      `select e.id, e.user_id as "userId", u.name as "userName", s.name as "salonName", e.submitted_by as "submittedById",
-              case when e.submitted_by <> e.user_id then b.name end as "submittedBy",
+      `select e.id, e.user_id as "userId", u.name as "userName", s.name as "salonName",
               e.date::text as date, e.qty, e.note, e.status, v.name as "verifiedBy", e.verified_at as "verifiedAt", e.photos
        from contest_entries e
        join users u on u.id = e.user_id
-       join users b on b.id = e.submitted_by
        join salons s on s.id = e.salon_id
        left join users v on v.id = e.verified_by
        where ${visible}
@@ -553,7 +543,7 @@ export class ContestsService {
       params,
     );
     // Those who moved salon keep what they sent in; someone deactivated is not shown.
-    const shown = [...roster];
+    const shown = seesAll ? [...everyone] : everyone.filter((person) => person.userId === actor.id);
     for (const entry of counted.rows) {
       if (!entry.active || shown.some((person) => person.userId === entry.user_id)) continue;
       shown.push({ userId: entry.user_id, name: entry.name, role: entry.role, salonId: entry.salon_id, salonName: entry.salon_name });
@@ -576,7 +566,7 @@ export class ContestsService {
         ).map((pocket) => ({ ...pocket, earned: earned.get(`${person.userId} ${pocket.key}`) ?? null })),
       })),
       entries: await Promise.all(
-        entries.rows.map(async ({ submittedById, photos, verifiedAt, ...entry }) => ({
+        entries.rows.map(async ({ photos, verifiedAt, ...entry }) => ({
           ...entry,
           verifiedAt: verifiedAt?.toISOString() ?? null,
           photos: await Promise.all(
@@ -585,11 +575,11 @@ export class ContestsService {
           canDelete:
             actor.role === 'admin'
               ? entry.status !== 'verified'
-              : entry.status === 'pending' && (entry.userId === actor.id || submittedById === actor.id),
+              : entry.status === 'pending' && entry.userId === actor.id,
         })),
       ),
       submit: {
-        people: statusOf(rules, today) === 'live' ? people : [],
+        open: takesPart && statusOf(rules, today) === 'live',
         days,
         photoRequired: settings.photoRequired,
         billRequired: settings.billRequired,

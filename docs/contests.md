@@ -7,10 +7,13 @@ checked, and earns points. It never pays money, and it does not count in Incenti
 
 | Who | What |
 | --- | --- |
-| Admin | Creates for every salon or some; edits, ends and deletes any; checks any work; the settings |
-| Cluster manager with the Contests menu | Creates for their own salons (at least one); edits, ends and deletes only what they created; checks work from their salons |
-| Salon manager with the menu | Takes part in product contests only |
+| Admin | Hosts: creates for every salon or some; edits, ends and deletes any; checks any work; the settings |
+| Cluster manager with the Contests menu | Checks work from their salons. Hosts for their own salons once admin allows it |
+| Salon manager with the menu | Takes part in product contests only. Hosts for their own salon once admin allows it, without checking the work |
 | Staff with the menu | Take part in product and service contests |
+
+Cluster and salon managers edit, end and delete only what they created, also after hosting is switched off for them. A
+salon manager sees everyone's progress and work in a contest they host.
 
 Nobody enrols. Who takes part is worked out from the contest's `kind` and salons: the active staff, and for a
 product contest the salon's manager too. `contest_salons` with no rows means every salon, ones added later too.
@@ -27,7 +30,8 @@ together show the progress, and only verified work reaches the target for points
 
 - A day, a quantity (1 to 50), a bill number or note, and up to 3 photos (JPEG, PNG or WebP, 10 MB each).
 - For today or up to 14 days back, while the contest is live (`DAY_NOT_ELIGIBLE` otherwise).
-- It can be removed while it waits: by whoever it is for, whoever sent it in, or admin. Admin can also remove a rejected one. A
+- Everyone submits their own work only; nobody can submit for someone else.
+- It can be removed while it waits: by whoever sent it in, or admin. Admin can also remove a rejected one. A
   verified one stays.
 
 ## Checking
@@ -49,8 +53,8 @@ given points later pays those who had already reached it at the next of these.
 
 | Setting | `settings` key | Until saved |
 | --- | --- | --- |
-| Salon managers submit for their staff | `contests_managers_submit` | off |
-| Cluster managers submit for their salons | `contests_cluster_submit` | off |
+| Cluster managers can host | `contests_cluster_host` | off |
+| Salon managers can host | `contests_managers_host` | off |
 | Photo required | `contests_photo_required` | on |
 | Bill number or note required | `contests_bill_required` | on |
 
@@ -64,5 +68,5 @@ An ended contest cannot be edited.
 ## Endpoints (`/contests`)
 
 `GET /` (`view` `live` or `all`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
-contest), `POST /:id/end`, `DELETE /:id`, `POST /:id/entries` (multipart: `date`, `qty`, `note`, `userId`, `photo`),
+contest), `POST /:id/end`, `DELETE /:id`, `POST /:id/entries` (multipart: `date`, `qty`, `note`, `photo`),
 `POST /:id/verify-all`, `PATCH /entries/:id/verify`, `DELETE /entries/:id`.

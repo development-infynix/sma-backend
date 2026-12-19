@@ -1,19 +1,19 @@
 import type { Pool, PoolClient } from 'pg';
 
-/** Who may send in work, and what it must carry (docs/contests.md). */
+/** Who may host a contest beside admin, and what submitted work must carry (docs/contests.md). */
 export type ContestSettings = {
-  /** A salon manager may send in work for their own staff. */
-  managersSubmit: boolean;
-  /** A cluster manager may send in work for anyone who takes part in their cluster. */
-  clusterSubmit: boolean;
+  /** Cluster managers may create contests for their salons. */
+  clusterHost: boolean;
+  /** Salon managers may create contests for their salon. */
+  managersHost: boolean;
   photoRequired: boolean;
   billRequired: boolean;
 };
 
 /** `settings` keys, and what each is until admin saves it. */
 const KEYS: Record<keyof ContestSettings, { key: string; usual: boolean }> = {
-  managersSubmit: { key: 'contests_managers_submit', usual: false },
-  clusterSubmit: { key: 'contests_cluster_submit', usual: false },
+  clusterHost: { key: 'contests_cluster_host', usual: false },
+  managersHost: { key: 'contests_managers_host', usual: false },
   photoRequired: { key: 'contests_photo_required', usual: true },
   billRequired: { key: 'contests_bill_required', usual: true },
 };

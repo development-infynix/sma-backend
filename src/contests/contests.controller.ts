@@ -10,7 +10,7 @@ import { ContestsService, MAX_PHOTOS, PHOTO_MAX_BYTES } from './contests.service
 
 const invalid = (message: string) => new HttpException({ code: ErrorCodes.VALIDATION, message }, HttpStatus.BAD_REQUEST);
 
-/** Contests (docs/contests.md). Admin and cluster managers run and check them; staff and salon managers take part. */
+/** Contests (docs/contests.md). The service decides who may host; admin and cluster managers check the work. */
 @Controller('contests')
 @Menus('contests')
 @Roles('admin', 'cluster', 'manager', 'staff')
@@ -57,27 +57,27 @@ export class ContestsController {
   }
 
   @Post()
-  @Roles('admin', 'cluster')
+  @Roles('admin', 'cluster', 'manager')
   create(@CurrentActor() actor: Actor, @Body() input: ContestDto) {
     return this.contests.create(actor, input);
   }
 
   /** The whole contest, as POST. */
   @Patch(':id')
-  @Roles('admin', 'cluster')
+  @Roles('admin', 'cluster', 'manager')
   edit(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() input: ContestDto) {
     return this.contests.edit(actor, id, input);
   }
 
   @Post(':id/end')
-  @Roles('admin', 'cluster')
+  @Roles('admin', 'cluster', 'manager')
   @HttpCode(HttpStatus.OK)
   end(@CurrentActor() actor: Actor, @Param('id') id: string) {
     return this.contests.end(actor, id);
   }
 
   @Delete(':id')
-  @Roles('admin', 'cluster')
+  @Roles('admin', 'cluster', 'manager')
   remove(@CurrentActor() actor: Actor, @Param('id') id: string) {
     return this.contests.remove(actor, id);
   }
@@ -89,15 +89,15 @@ export class ContestsController {
     return this.contests.verifyAll(actor, id);
   }
 
-  /** Multipart: `date`, `qty`, optional `note` and `userId`, and up to 3 `photo` parts of at most 10 MB. */
+  /** Multipart: `date`, `qty`, optional `note`, and up to 3 `photo` parts of at most 10 MB. */
   @Post(':id/entries')
-  @Roles('cluster', 'manager', 'staff')
+  @Roles('manager', 'staff')
   async submit(@CurrentActor() actor: Actor, @Param('id') id: string, @Req() request: FastifyRequest) {
     if (!request.isMultipart()) throw invalid('Send the work as a multipart form.');
     const fields = new Map<string, string>();
     const photos: Array<{ buffer: Buffer; filename: string }> = [];
     try {
-      for await (const part of request.parts({ limits: { fileSize: PHOTO_MAX_BYTES, files: MAX_PHOTOS, fields: 4, fieldSize: 2000 } })) {
+      for await (const part of request.parts({ limits: { fileSize: PHOTO_MAX_BYTES, files: MAX_PHOTOS, fields: 3, fieldSize: 2000 } })) {
         if (part.type === 'field') {
           fields.set(part.fieldname, String(part.value));
           continue;
@@ -121,7 +121,6 @@ export class ContestsController {
       actor,
       id,
       {
-        userId: fields.get('userId') || undefined,
         date: fields.get('date') ?? '',
         qty: /^\d{1,3}$/.test(qty) ? Number(qty) : 0,
         note: (fields.get('note') ?? '').trim(),

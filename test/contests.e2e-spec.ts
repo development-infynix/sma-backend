@@ -56,7 +56,7 @@ const sent = async (id: string, cookie: string, fields: Record<string, string> =
 };
 const decide = (entry: string, cookie: string, decision = 'verified') => send('patch', `/contests/entries/${entry}/verify`, cookie, { decision });
 const settings = (changes: object, cookie = admin) =>
-  send('put', '/contests/settings', cookie, { managersSubmit: false, clusterSubmit: false, photoRequired: true, billRequired: true, ...changes });
+  send('put', '/contests/settings', cookie, { clusterHost: false, managersHost: false, photoRequired: true, billRequired: true, ...changes });
 const awards = async (id: string) =>
   (
     await ctx.db.query<{ user_id: string; source_key: string; points: number; day: string; label: string }>(
@@ -68,6 +68,7 @@ const code = (response: { body: { error: { code: string } } }) => response.body.
 
 describe('running a contest', () => {
   it('admin for every salon or some, a cluster manager only for theirs', async () => {
+    await settings({ clusterHost: true }).expect(200);
     const everywhere = await make();
     expect(await read(everywhere, meera)).toMatchObject({ salonIds: [], status: 'live', points: 50, canManage: false });
     await create(rahul).expect(400); // must choose salons
@@ -121,6 +122,50 @@ describe('running a contest', () => {
   });
 });
 
+describe('hosting', () => {
+  const canCreate = async (who: string) => (await send('get', '/contests', who).expect(200)).body.data.canCreate as boolean;
+
+  it('cluster and salon managers only once admin allows them, each on their own', async () => {
+    expect((await send('get', '/contests/settings', admin).expect(200)).body.data).toEqual({ clusterHost: false, managersHost: false, photoRequired: true, billRequired: true });
+    for (const who of [rahul, anjali, nisha]) {
+      await send('get', '/contests/settings', who).expect(403);
+      await settings({}, who).expect(403);
+      await create(who, { salonIds: ['s1'] }).expect(403);
+      expect(await canCreate(who)).toBe(false);
+    }
+    expect(await canCreate(admin)).toBe(true);
+    await settings({ clusterHost: true }).expect(200);
+    expect([await canCreate(rahul), await canCreate(anjali)]).toEqual([true, false]);
+    await create(rahul, { salonIds: ['s1'] }).expect(201);
+    await create(anjali, { salonIds: ['s1'] }).expect(403);
+    const log = await ctx.db.query("select details from settings_log where action = 'contest_settings_changed' order by id desc limit 1");
+    expect(log.rows[0].details).toEqual([{ field: 'clusterHost', from: 'off', to: 'on' }]);
+    await settings({ managersHost: true }).expect(200);
+    expect([await canCreate(rahul), await canCreate(anjali)]).toEqual([false, true]);
+    await create(nisha, { salonIds: ['s1'] }).expect(403); // staff never
+  });
+
+  it('a salon manager hosts for their salon alone, sees everyone in it, and does not check the work', async () => {
+    await settings({ managersHost: true }).expect(200);
+    await create(anjali).expect(400); // must choose a salon
+    await create(anjali, { salonIds: ['s2'] }).expect(403);
+    const id = await make({ salonIds: ['s1'] }, anjali);
+    const entry = await sent(id, nisha);
+    const seen = await read(id, anjali);
+    expect(seen).toMatchObject({ canManage: true, mine: null, submit: { open: false }, entries: [{ id: entry, canDelete: false }] });
+    expect(seen.participants.map((person: { userId: string }) => person.userId)).toContain('st1');
+    await decide(entry, anjali).expect(403);
+    const other = await make();
+    expect((await read(other, anjali)).participants).toEqual([]);
+    await send('post', `/contests/${other}/end`, anjali).expect(403);
+    // Switched off, what they host stays theirs to manage.
+    await settings({}).expect(200);
+    await send('patch', `/contests/${id}`, anjali, { ...BASE, title: 'Ours', salonIds: ['s1'] }).expect(200);
+    await send('post', `/contests/${id}/end`, anjali).expect(200);
+    await send('delete', `/contests/${id}`, anjali).expect(200);
+  });
+});
+
 describe('sending in work', () => {
   it('staff in both kinds, the salon manager only in a product contest, each their own', async () => {
     const service = await make();
@@ -167,26 +212,6 @@ describe('sending in work', () => {
     await settings({}).expect(200);
     expect((await read(id, nisha)).entries).toHaveLength(1); // it stays
     expect(code(await work(id, nisha, { note: '' }, null).expect(400))).toBe('PROOF_REQUIRED');
-  });
-
-  it('for someone else only where admin allows it', async () => {
-    const id = await make();
-    expect((await send('get', '/contests/settings', admin).expect(200)).body.data).toEqual({ managersSubmit: false, clusterSubmit: false, photoRequired: true, billRequired: true });
-    for (const who of [rahul, anjali, nisha]) {
-      await send('get', '/contests/settings', who).expect(403);
-      await settings({}, who).expect(403);
-    }
-    for (const who of [rahul, anjali]) expect(code(await work(id, who, { userId: 'st1' }).expect(403))).toBe('ROLE_NOT_ELIGIBLE');
-    await settings({ managersSubmit: true, clusterSubmit: true }).expect(200);
-    const filed = (await work(id, anjali, { userId: 'st1' }).expect(201)).body.data;
-    expect(filed.entries).toMatchObject([{ userId: 'st1', submittedBy: 'Anjali Krishnan', canDelete: true }]);
-    await work(id, anjali, { userId: 'st2' }).expect(403); // another salon's
-    await work(id, anjali).expect(403); // still not eligible themselves
-    await work(id, rahul, { userId: 'st2' }).expect(201);
-    await work(id, rahul, { userId: 'st4' }).expect(403); // another cluster's
-    await work(id, nisha, { userId: 'st2' }).expect(403);
-    const log = await ctx.db.query("select details from settings_log where action = 'contest_settings_changed' order by id desc limit 1");
-    expect(log.rows[0].details).toEqual([{ field: 'managersSubmit', from: 'off', to: 'on' }, { field: 'clusterSubmit', from: 'off', to: 'on' }]);
   });
 
   it('can be taken back while it waits; admin also removes a rejected one, nobody a verified one', async () => {
