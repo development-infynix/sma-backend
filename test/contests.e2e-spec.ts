@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { addDays, todayInKolkata } from '../src/common/dates.js';
+import { addDays, nowInKolkata, todayInKolkata } from '../src/common/dates.js';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 let ctx: TestContext;
@@ -37,7 +37,7 @@ const send = (method: Method, path: string, cookie: string, body?: object) => {
 };
 const BASE = {
   title: 'Keratin push', kind: 'service', tasks: [{ title: 'Keratin treatment', targetQty: 70 }] as Array<{ id?: string; title: string; targetQty: number }>,
-  startDate: addDays(today, -20), endDate: addDays(today, 10), joinBy: addDays(today, 1), points: 50, description: '', salonIds: [] as string[],
+  startDate: addDays(today, -20), endDate: addDays(today, 10), startTime: '00:00', endTime: '23:59', joinBy: addDays(today, 1), joinTime: '23:59', points: 50, description: '', salonIds: [] as string[],
 };
 const create = (cookie: string, changes: object = {}) => send('post', '/contests', cookie, { ...BASE, ...changes });
 /** Each contest's task ids, in order, as made. */
@@ -106,7 +106,37 @@ describe('running a contest', () => {
     for (const bad of [{ kind: 'other' }, { title: ' ' }, { points: -1 }]) await create(admin, bad).expect(400);
   });
 
-  it('lists live and coming ones; ended ones only under all, entries kept', async () => {
+  it('starts and ends at its times, India time', async () => {
+    const at = (minutes: number) => {
+      const when = new Date(Date.now() + minutes * 60_000);
+      return { day: todayInKolkata(when), time: nowInKolkata(when) };
+    };
+    const [before, soon, later] = [at(-10), at(10), at(20)];
+    await create(admin, { startDate: soon.day, startTime: soon.time, endDate: soon.day, endTime: soon.time, joinBy: soon.day }).expect(400);
+    await create(admin, { endDate: before.day, endTime: before.time, joinBy: before.day }).expect(400); // already over
+    const runs = { startDate: before.day, startTime: before.time, endDate: later.day, endTime: later.time };
+    await create(admin, { ...runs, joinBy: later.day, joinTime: at(21).time }).expect(400); // after it ends
+    await create(admin, { ...runs, joinBy: before.day, joinTime: before.time }).expect(400); // already closed
+    const closing = await make({ ...runs, joinBy: soon.day, joinTime: soon.time });
+    expect(await read(closing, nisha)).toMatchObject({ canJoin: true, joinBy: soon.day, joinTime: soon.time });
+    await ctx.db.query('update contests set join_by = $2, join_time = $3 where id = $1', [closing, before.day, before.time]);
+    expect((await read(closing, nisha)).canJoin).toBe(false);
+    expect(code(await join(closing, nisha).expect(409))).toBe('RECORD_LOCKED');
+    await send('delete', `/contests/${closing}`, admin).expect(200);
+    for (const startTime of ['24:00', '9:00', undefined]) await create(admin, { startTime }).expect(400);
+    const coming = await joined({ startDate: soon.day, startTime: soon.time, endDate: later.day, endTime: later.time, joinBy: later.day, joinTime: later.time });
+    expect(await read(coming)).toMatchObject({ status: 'upcoming', startTime: soon.time, endTime: later.time });
+    await work(coming, nisha).expect(409);
+    const id = await joined({ startDate: before.day, startTime: before.time, endDate: soon.day, endTime: soon.time, joinBy: soon.day, joinTime: soon.time });
+    await work(id, nisha).expect(201);
+    await ctx.db.query("update contests set start_date = start_date - 1, end_date = $2, end_time = $3, join_by = $2, join_time = $3 where id = $1", [id, before.day, before.time]);
+    expect((await read(id)).status).toBe('finished');
+    const list = async (view: string) => (await send('get', `/contests?view=${view}`, nisha).expect(200)).body.data.items.map((each: { id: string }) => each.id);
+    expect(await list('live')).toEqual([coming]);
+    expect(await list('ended')).toEqual([id]);
+  });
+
+  it('lists live and coming ones; those over or ended under ended, and all of them under all', async () => {
     const live = await make();
     const coming = await make({ title: 'Later', startDate: addDays(today, 2) });
     const entry = await sent(live, nisha);
@@ -116,6 +146,11 @@ describe('running a contest', () => {
     await send('post', `/contests/${live}/end`, admin).expect(409);
     expect((await list('live')).map((each) => each.id)).toEqual([coming]);
     expect((await list('all')).map((each) => each.id)).toEqual([coming, live]);
+    expect((await list('ended')).map((each) => [each.id, each.status])).toEqual([[live, 'ended']]);
+    const over = await make({ title: 'Over' });
+    await ctx.db.query('update contests set end_date = $2, join_by = $2 where id = $1', [over, addDays(today, -1)]);
+    expect((await list('ended')).map((each) => each.status).sort()).toEqual(['ended', 'finished']);
+    await send('get', '/contests?view=other', nisha).expect(400);
     expect((await read(live, nisha)).entries).toMatchObject([{ id: entry, status: 'pending' }]);
     await send('patch', `/contests/${live}`, admin, BASE).expect(409);
     expect(code(await work(live, nisha).expect(409))).toBe('RECORD_LOCKED');
@@ -163,7 +198,7 @@ describe('participating', () => {
     expect(listed[0]).toMatchObject({ joined: 2, canJoin: true });
   });
 
-  it('only those it is for, until its last day to join, while it is not over', async () => {
+  it('only those it is for, until participation closes, while it is not over', async () => {
     const service = await make();
     for (const who of [admin, rahul, anjali]) await join(service, who).expect(403);
     expect((await read(service, anjali)).canJoin).toBe(false);

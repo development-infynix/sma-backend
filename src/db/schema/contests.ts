@@ -17,8 +17,12 @@ export const contests = pgTable(
     kind: text('kind').notNull(),
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
-    /** The last day to join. */
+    /** HH:MM, India time. It is live through the end minute. */
+    startTime: text('start_time').notNull().default('00:00'),
+    endTime: text('end_time').notNull().default('23:59'),
+    /** Until when people can join, through that minute. */
     joinBy: date('join_by').notNull(),
+    joinTime: text('join_time').notNull().default('23:59'),
     /** Its own points (0: none); null: the default in Rewards, Applications. */
     points: integer('points'),
     description: text('description').notNull().default(''),
@@ -31,7 +35,16 @@ export const contests = pgTable(
     index('contests_active_end_idx').on(table.active, table.endDate),
     check('contests_kind_check', sql`${table.kind} in ('product', 'service')`),
     check('contests_dates_check', sql`${table.endDate} >= ${table.startDate}`),
-    check('contests_join_check', sql`${table.joinBy} <= ${table.endDate}`),
+    check(
+      'contests_times_check',
+      sql`${table.startTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' and ${table.endTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+        and (${table.endDate} > ${table.startDate} or ${table.endTime} > ${table.startTime})`,
+    ),
+    check(
+      'contests_join_check',
+      sql`${table.joinTime} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+        and (${table.joinBy} < ${table.endDate} or (${table.joinBy} = ${table.endDate} and ${table.joinTime} <= ${table.endTime}))`,
+    ),
     check('contests_points_check', sql`${table.points} is null or ${table.points} >= 0`),
   ],
 );

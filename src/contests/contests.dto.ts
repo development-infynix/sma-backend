@@ -20,6 +20,7 @@ import {
 import type { Kind } from './progress.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export class ContestTaskDto {
@@ -65,9 +66,19 @@ export class ContestDto {
   @Matches(DAY, { message: 'Use a real date (YYYY-MM-DD).' })
   endDate!: string;
 
-  /** The last day to join. */
-  @Matches(DAY, { message: 'Choose the last day to participate.' })
+  /** India time. */
+  @Matches(CLOCK, { message: 'Choose the time it starts (HH:MM).' })
+  startTime!: string;
+
+  @Matches(CLOCK, { message: 'Choose the time it ends (HH:MM).' })
+  endTime!: string;
+
+  /** Until when people can join. */
+  @Matches(DAY, { message: 'Choose until when people can participate.' })
   joinBy!: string;
+
+  @Matches(CLOCK, { message: 'Choose the time participation closes (HH:MM).' })
+  joinTime!: string;
 
   /** Its own points, 0 for none; null: the default ones. */
   @ValidateIf((input: ContestDto) => input.points !== null)
@@ -91,8 +102,8 @@ export class ContestDto {
 
 export class ListContestsDto {
   @IsOptional()
-  @IsIn(['live', 'all'])
-  view?: 'live' | 'all';
+  @IsIn(['live', 'all', 'ended'])
+  view?: 'live' | 'all' | 'ended';
 
   @IsOptional()
   @Type(() => Number)

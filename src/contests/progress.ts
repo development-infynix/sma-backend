@@ -4,7 +4,8 @@ export type Kind = 'product' | 'service';
 export type ContestStatus = 'upcoming' | 'live' | 'finished' | 'ended';
 export type EntryStatus = 'pending' | 'verified' | 'rejected';
 
-export type Dates = { startDate: string; endDate: string; active: boolean };
+/** `start`, `end`: YYYY-MM-DD HH:MM, India time. */
+export type Dates = { start: string; end: string; active: boolean };
 
 /** How many of the tasks one person has completed; worked out from their entries, never stored. */
 export type Progress = {
@@ -23,10 +24,11 @@ export function admits(kind: Kind, role: Role): boolean {
   return role === 'staff' || (kind === 'product' && role === 'manager');
 }
 
-export function statusOf({ active, startDate, endDate }: Dates, today: string): ContestStatus {
+/** `now`: YYYY-MM-DD HH:MM, India time. It is live through its end minute. */
+export function statusOf({ active, start, end }: Dates, now: string): ContestStatus {
   if (!active) return 'ended';
-  if (today < startDate) return 'upcoming';
-  return today > endDate ? 'finished' : 'live';
+  if (now < start) return 'upcoming';
+  return now > end ? 'finished' : 'live';
 }
 
 /** A person has at most one waiting or verified entry for each task. */

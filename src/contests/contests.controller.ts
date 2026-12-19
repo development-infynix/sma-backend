@@ -106,7 +106,7 @@ export class ContestsController {
     return this.contests.remove(actor, id);
   }
 
-  /** The caller joins, up to the contest's last day to. */
+  /** The caller joins, until the contest's participation closes. */
   @Post(':id/join')
   @Roles('manager', 'staff')
   @HttpCode(HttpStatus.OK)

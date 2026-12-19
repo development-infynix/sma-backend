@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { admits, progressOf, statusOf } from './progress.js';
 
-const dates = { startDate: '2026-12-01', endDate: '2027-01-10', active: true };
+const dates = { start: '2026-12-01 10:00', end: '2027-01-10 18:00', active: true };
 
 describe('contests', () => {
   it('a manager takes part only in a product contest, staff in both', () => {
@@ -17,10 +17,11 @@ describe('contests', () => {
     expect(progressOf(2, [])).toEqual({ total: 2, count: 0, verified: 0, pending: 0, reached: false });
   });
 
-  it('its status comes from its dates', () => {
-    expect(statusOf(dates, '2026-11-30')).toBe('upcoming');
-    expect(statusOf(dates, '2027-01-10')).toBe('live');
-    expect(statusOf(dates, '2027-01-11')).toBe('finished');
-    expect(statusOf({ ...dates, active: false }, '2026-12-16')).toBe('ended');
+  it('its status comes from its dates and times', () => {
+    expect(statusOf(dates, '2026-12-01 09:59')).toBe('upcoming');
+    expect(statusOf(dates, '2026-12-01 10:00')).toBe('live');
+    expect(statusOf(dates, '2027-01-10 18:00')).toBe('live');
+    expect(statusOf(dates, '2027-01-10 18:01')).toBe('finished');
+    expect(statusOf({ ...dates, active: false }, '2026-12-16 12:00')).toBe('ended');
   });
 });

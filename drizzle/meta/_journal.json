@@ -400,6 +400,13 @@
       "when": 1797664428017,
       "tag": "0056_contest_tasks_only",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1797670351583,
+      "tag": "0057_contest_times",
+      "breakpoints": true
     }
   ]
 }

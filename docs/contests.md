@@ -19,19 +19,20 @@ Who may join follows the contest's `kind` and salons: the active staff, and for 
 
 ## Participating
 
-- People join themselves (`contest_participants`), from when the contest is created until its last day to participate
-  (`join_by`, set by the host, on or before the end date).
+- People join themselves (`contest_participants`), from when the contest is created until participation
+  closes (`join_by` and `join_time`, set by the host, no later than the end).
 - Everyone who can open the contest sees who joined and their progress. Proof and notes stay with the person,
   the host and whoever checks the work.
 - They can leave until they submit work. After that only the host can remove them.
-- Someone the host removed cannot join again; the host can add them back, also after the last day. Meanwhile their work is
+- Someone the host removed cannot join again; the host can add them back, also after it closed. Meanwhile their work is
   kept, but is not shown, checked or counted. Points already given stay.
 
 ## Tasks
 
 - 1 to 20 (`contest_tasks`), all products or all services, as the contest's `kind`: a title and a count for each person.
 - Each product may have an image (JPEG, PNG or WebP, 10 MB). Changing the contest to services removes them.
-- A contest has a start and an end date, and the tasks can be completed while it is live.
+- A contest has a start and an end, each a date and a time (India time), and the tasks can be completed while it is live:
+  through the end minute, so 23:59 is the whole last day.
 - Progress is how many of the tasks a person has completed (`src/contests/progress.ts`), worked out on read: waiting and
   verified ones together show it, and only verified ones count for points. The count itself (say 70) is not added up
   bit by bit: a person submits a task when it is done.
@@ -77,7 +78,7 @@ An ended contest cannot be edited.
 
 ## Endpoints (`/contests`)
 
-`GET /` (`view` `live` or `all`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
+`GET /` (`view` `live`, `all` or `ended`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
 contest), `POST|DELETE /:id/tasks/:taskId/image`
 (multipart `file`), `POST /:id/end`, `DELETE /:id`, `POST|DELETE /:id/join`, `POST|DELETE /:id/participants/:userId` (add back, remove), `POST /:id/tasks/:taskId/entries` (multipart: `note`, `file`),
 `POST /:id/verify-all`, `PATCH /entries/:id/verify`, `DELETE /entries/:id`.
