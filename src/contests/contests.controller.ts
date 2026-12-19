@@ -6,11 +6,11 @@ import { ErrorCodes } from '../common/codes.js';
 import { Menus } from '../common/menus.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
 import { ContestDto, ContestMonthDto, ContestSettingsDto, DecideEntryDto, ListContestsDto } from './contests.dto.js';
-import { ContestsService, MAX_PHOTOS, PHOTO_MAX_BYTES } from './contests.service.js';
+import { ContestsService, FILE_MAX_BYTES, MAX_FILES } from './contests.service.js';
 
 const invalid = (message: string) => new HttpException({ code: ErrorCodes.VALIDATION, message }, HttpStatus.BAD_REQUEST);
 const tooLarge = () =>
-  new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+  new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A file can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
 
 /** Contests (docs/contests.md). The service decides who may host; admin and cluster managers check the work. */
 @Controller('contests')
@@ -71,26 +71,26 @@ export class ContestsController {
     return this.contests.edit(actor, id, input);
   }
 
-  /** The product's image: multipart, one part named `file`, at most 10 MB. */
-  @Post(':id/image')
+  /** A task's product image: multipart, one part named `file`, at most 10 MB. */
+  @Post(':id/tasks/:taskId/image')
   @Roles('admin', 'cluster', 'manager')
-  async setImage(@CurrentActor() actor: Actor, @Param('id') id: string, @Req() request: FastifyRequest) {
+  async setImage(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('taskId') taskId: string, @Req() request: FastifyRequest) {
     const missing = () => invalid('Send a multipart file part named file.');
     if (!request.isMultipart()) throw missing();
     try {
-      const file = await request.file({ limits: { fileSize: PHOTO_MAX_BYTES, files: 1 } });
+      const file = await request.file({ limits: { fileSize: FILE_MAX_BYTES, files: 1 } });
       if (!file || file.fieldname !== 'file') throw missing();
-      return await this.contests.setImage(actor, id, { buffer: await file.toBuffer(), filename: file.filename });
+      return await this.contests.setImage(actor, id, taskId, { buffer: await file.toBuffer(), filename: file.filename });
     } catch (error) {
       if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') throw tooLarge();
       throw error;
     }
   }
 
-  @Delete(':id/image')
+  @Delete(':id/tasks/:taskId/image')
   @Roles('admin', 'cluster', 'manager')
-  removeImage(@CurrentActor() actor: Actor, @Param('id') id: string) {
-    return this.contests.setImage(actor, id, null);
+  removeImage(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('taskId') taskId: string) {
+    return this.contests.setImage(actor, id, taskId, null);
   }
 
   @Post(':id/end')
@@ -141,41 +141,31 @@ export class ContestsController {
     return this.contests.verifyAll(actor, id);
   }
 
-  /** Multipart: `date`, `qty`, optional `note`, and up to 3 `photo` parts of at most 10 MB. */
-  @Post(':id/entries')
+  /** The caller completed a task. Multipart: optional `note`, and up to 3 `file` parts of at most 10 MB. */
+  @Post(':id/tasks/:taskId/entries')
   @Roles('manager', 'staff')
-  async submit(@CurrentActor() actor: Actor, @Param('id') id: string, @Req() request: FastifyRequest) {
+  async submit(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('taskId') taskId: string, @Req() request: FastifyRequest) {
     if (!request.isMultipart()) throw invalid('Send the work as a multipart form.');
     const fields = new Map<string, string>();
-    const photos: Array<{ buffer: Buffer; filename: string }> = [];
+    const files: Array<{ buffer: Buffer; filename: string }> = [];
     try {
-      for await (const part of request.parts({ limits: { fileSize: PHOTO_MAX_BYTES, files: MAX_PHOTOS, fields: 3, fieldSize: 2000 } })) {
+      for await (const part of request.parts({ limits: { fileSize: FILE_MAX_BYTES, files: MAX_FILES, fields: 1, fieldSize: 2000 } })) {
         if (part.type === 'field') {
           fields.set(part.fieldname, String(part.value));
           continue;
         }
         // Read either way, so the request can finish.
         const buffer = await part.toBuffer();
-        if (part.fieldname !== 'photo') throw invalid('Send photos in parts named photo.');
-        photos.push({ buffer, filename: part.filename });
+        if (part.fieldname !== 'file') throw invalid('Send the proof in parts named file.');
+        files.push({ buffer, filename: part.filename });
       }
     } catch (error) {
       const { code } = error as { code?: string };
       if (code === 'FST_REQ_FILE_TOO_LARGE') throw tooLarge();
-      if (code === 'FST_FILES_LIMIT') throw invalid(`Add at most ${MAX_PHOTOS} photos.`);
+      if (code === 'FST_FILES_LIMIT') throw invalid(`Add at most ${MAX_FILES} files.`);
       if (code === 'FST_FIELDS_LIMIT') throw invalid('That form has too many fields.');
       throw error;
     }
-    const qty = fields.get('qty') ?? '';
-    return this.contests.submit(
-      actor,
-      id,
-      {
-        date: fields.get('date') ?? '',
-        qty: /^\d{1,3}$/.test(qty) ? Number(qty) : 0,
-        note: (fields.get('note') ?? '').trim(),
-      },
-      photos,
-    );
+    return this.contests.submit(actor, id, taskId, (fields.get('note') ?? '').trim(), files);
   }
 }

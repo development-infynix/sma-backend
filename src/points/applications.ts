@@ -13,7 +13,7 @@ export type Applications = {
   target: ApplicationRule;
   /** Each completed deep clean event gives `points`, the default; `custom`: one may be given its own instead when it is created. */
   deepClean: ApplicationRule & { custom: boolean };
-  /** Each contest target reached, unless the contest has its own points. */
+  /** Completing all of a contest's tasks, unless the contest has its own points. */
   contests: ApplicationRule;
 };
 type Newer = 'deepClean' | 'contests';

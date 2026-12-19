@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
@@ -14,11 +15,30 @@ import {
   Min,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import type { Kind } from './progress.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export class ContestTaskDto {
+  /** One that is already in the contest; none: a new one. */
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @Transform(trim)
+  @IsString()
+  @MinLength(1, { message: 'Give each task its product or service.' })
+  @MaxLength(100, { message: 'A task is at most 100 characters.' })
+  title!: string;
+
+  @IsInt({ message: 'The count is a whole number.' })
+  @Min(1, { message: 'The count is at least 1.' })
+  @Max(9999, { message: 'The count is at most 9999.' })
+  targetQty!: number;
+}
 
 /** A new contest, or the whole of an edited one. */
 export class ContestDto {
@@ -31,16 +51,13 @@ export class ContestDto {
   @IsIn(['product', 'service'])
   kind!: Kind;
 
-  @Transform(trim)
-  @IsString()
-  @MinLength(1, { message: 'Say which product or service it is.' })
-  @MaxLength(100, { message: 'The product or service is at most 100 characters.' })
-  item!: string;
-
-  @IsInt({ message: 'The target is a whole number.' })
-  @Min(1, { message: 'The target is at least 1.' })
-  @Max(9999, { message: 'The target is at most 9999.' })
-  targetQty!: number;
+  /** In the order shown. Images are sent on their own. */
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Add at least one task.' })
+  @ArrayMaxSize(20, { message: 'A contest has at most 20 tasks.' })
+  @ValidateNested({ each: true })
+  @Type(() => ContestTaskDto)
+  tasks!: ContestTaskDto[];
 
   @Matches(DAY, { message: 'Use a real date (YYYY-MM-DD).' })
   startDate!: string;
@@ -104,8 +121,5 @@ export class ContestSettingsDto {
   managersHost!: boolean;
 
   @IsBoolean()
-  photoRequired!: boolean;
-
-  @IsBoolean()
-  billRequired!: boolean;
+  proofRequired!: boolean;
 }

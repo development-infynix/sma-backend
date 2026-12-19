@@ -13,10 +13,9 @@ import { awardContestPoints } from '../points/contests-award.js';
 import { SettingsLogService } from '../settings-log/settings-log.service.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
-import type { ContestDto } from './contests.dto.js';
+import type { ContestDto, ContestTaskDto } from './contests.dto.js';
 import {
   admits,
-  eligibleDays,
   progressOf,
   statusOf,
   type ContestStatus,
@@ -27,22 +26,30 @@ import {
 } from './progress.js';
 import { CONTEST_SETTINGS, readContestSettings, saveContestSettings, type ContestSettings } from './settings.js';
 
+type Link = { url: string; name: string };
+export type ContestTask = {
+  id: string;
+  title: string;
+  targetQty: number;
+  /** The product, as a short-lived link; null: none. */
+  image: Link | null;
+  /** The reader's own work on it; null: none yet, or they have not joined. */
+  mine: EntryStatus | null;
+};
+
 export type ContestSummary = {
   id: string;
   title: string;
   kind: Kind;
-  item: string;
-  /** For each participant, over the whole contest. */
-  targetQty: number;
+  /** What each participant has to complete, in order. */
+  tasks: ContestTask[];
   startDate: string;
   endDate: string;
   /** The last day to join. */
   joinBy: string;
   description: string;
-  /** The product, as a short-lived link; null: none. */
-  image: { url: string; name: string } | null;
   status: ContestStatus;
-  /** What reaching the target gives now; null: nothing. */
+  /** What completing every task gives now; null: nothing. */
   points: number | null;
   /** As saved: its own (0 for none), or null for the default. */
   ownPoints: number | null;
@@ -74,14 +81,15 @@ export type ContestEntry = {
   userId: string;
   userName: string;
   salonName: string;
+  taskId: string;
+  taskTitle: string;
   date: string;
-  qty: number;
   note: string;
   status: EntryStatus;
   verifiedBy: string | null;
   verifiedAt: string | null;
-  /** Short-lived links. */
-  photos: Array<{ url: string; name: string }>;
+  /** Its proof, as short-lived links; `image`: it can be shown as a picture. */
+  files: Array<Link & { image: boolean }>;
   canDelete: boolean;
 };
 
@@ -92,24 +100,23 @@ export type Contest = ContestSummary & {
   removed: ContestPerson[];
   /** Admin, cluster managers and whoever hosts it: from their salons. Others: their own. Waiting ones first, then newest; at most 300. */
   entries: ContestEntry[];
-  /** Whether the reader may send in work now, and for which days. */
-  submit: { open: boolean; days: string[]; photoRequired: boolean; billRequired: boolean };
+  /** Whether the reader may send in work now. */
+  submit: { open: boolean; proofRequired: boolean };
 };
 
 export type MyContests = { month: string; points: number; hits: number; waiting: number };
 
+type TaskRow = { id: string; title: string; targetQty: number; image: EntryPhoto | null };
 type Row = {
   id: string;
   title: string;
   kind: Kind;
-  item: string;
-  target_qty: number;
+  tasks: TaskRow[];
   start_date: string;
   end_date: string;
   join_by: string;
   points: number | null;
   description: string;
-  image: EntryPhoto | null;
   active: boolean;
   created_by: string;
   created_by_name: string;
@@ -120,13 +127,17 @@ type Row = {
   joined: number;
   me: 'joined' | 'removed' | null;
 };
-type EntryRow = { contest_id: string; salon_id: string; user_id: string; date: string; qty: number; status: EntryStatus };
+type EntryRow = { contest_id: string; task_id: string; user_id: string; status: EntryStatus };
 
 const PAGE = 60;
 const MAX_ENTRIES = 300;
-export const MAX_PHOTOS = 3;
-export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
-const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+export const MAX_FILES = 3;
+export const FILE_MAX_BYTES = 10 * 1024 * 1024;
+const IMAGES = { types: new Set(['jpg', 'jpeg', 'png', 'webp']), message: 'Use a JPEG, PNG or WebP image.' };
+const PROOF = {
+  types: new Set([...IMAGES.types, 'pdf', 'xls', 'xlsx', 'csv', 'doc', 'docx']),
+  message: 'Use an image (JPEG, PNG or WebP), PDF, Excel, CSV or Word file.',
+};
 
 const fail = (status: HttpStatus, code: ErrorCode, message: string) => new HttpException({ code, message }, status);
 const invalid = (message: string) => fail(HttpStatus.BAD_REQUEST, ErrorCodes.VALIDATION, message);
@@ -144,8 +155,10 @@ const IN_SCOPE = `(cardinality($1::text[]) > 0 and ${runsAt('$1')})`;
 /** Work of someone the host removed is kept, but seen and counted nowhere. */
 const COUNTS = `exists (select 1 from contest_participants p where p.contest_id = e.contest_id and p.user_id = e.user_id and p.removed_at is null)`;
 /** $1: the reader's salons, $2: the reader, $3: they organise contests. */
-const SELECT = `select c.id, c.title, c.kind, c.item, c.target_qty, c.start_date::text as start_date, c.end_date::text as end_date, c.join_by::text as join_by,
-    c.points, c.description, c.image, c.active, c.created_by, cb.name as created_by_name, ${IN_SCOPE} as in_scope,
+const SELECT = `select c.id, c.title, c.kind, c.start_date::text as start_date, c.end_date::text as end_date, c.join_by::text as join_by,
+    c.points, c.description, c.active, c.created_by, cb.name as created_by_name, ${IN_SCOPE} as in_scope,
+    (select coalesce(json_agg(json_build_object('id', t.id, 'title', t.title, 'targetQty', t.target_qty, 'image', t.image) order by t.position), '[]')
+     from contest_tasks t where t.contest_id = c.id) as tasks,
     array(select x.salon_id from contest_salons x where x.contest_id = c.id order by x.salon_id) as salon_ids,
     array(select s.name from contest_salons x join salons s on s.id = x.salon_id
           where x.contest_id = c.id and s.id = any($1::text[]) order by s.name) as salon_names,
@@ -159,7 +172,7 @@ const SELECT = `select c.id, c.title, c.kind, c.item, c.target_qty, c.start_date
 
 /**
  * Contests (docs/contests.md): admin hosts them, and where admin allows it cluster and salon managers for their salons; staff, and salon managers
- * in product contests, join and send in their own work; the cluster manager or admin checks each entry once.
+ * in product contests, join and complete its tasks with proof; the cluster manager or admin checks each once.
  * Progress and a contest's status are worked out when read.
  */
 @Injectable()
@@ -193,7 +206,7 @@ export class ContestsService {
       ? []
       : (
           await this.pool.query<EntryRow>(
-            `select contest_id, salon_id, user_id, date::text as date, qty, status from contest_entries
+            `select contest_id, task_id, user_id, status from contest_entries
              where user_id = $1 and contest_id = any($2::text[])`,
             [actor.id, rows.map((row) => row.id)],
           )
@@ -209,11 +222,13 @@ export class ContestsService {
     return this.read(this.pool, actor, id);
   }
 
-  /** The reader's own month: points contests gave, targets hit, and what still waits to be checked. */
+  /** The reader's own month: points contests gave, tasks completed (verified), and what still waits to be checked. */
   async mine(actor: Actor, monthParam?: string): Promise<MyContests> {
     const month = monthParam ?? todayInKolkata().slice(0, 7);
     const result = await this.pool.query<Omit<MyContests, 'month'>>(
-      `select coalesce(sum(a.points), 0)::int as points, count(a.id)::int as hits,
+      `select coalesce(sum(a.points), 0)::int as points,
+              (select count(*)::int from contest_entries e where e.user_id = $1 and e.status = 'verified' and ${COUNTS}
+                 and e.date >= $2::date and e.date < ($2::date + interval '1 month')::date) as hits,
               (select count(*)::int from contest_entries e where e.user_id = $1 and e.status = 'pending' and ${COUNTS}) as waiting
        from point_awards a
        where a.user_id = $1 and a.source = 'contest'
@@ -251,10 +266,11 @@ export class ContestsService {
       if (!this.mayHost(actor, await readContestSettings(client))) throw forbidden('Admin has not allowed you to create contests.');
       const id = randomUUID();
       await client.query(
-        `insert into contests (id, title, kind, item, target_qty, start_date, end_date, join_by, points, description, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        `insert into contests (id, title, kind, start_date, end_date, join_by, points, description, created_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [id, ...this.columns(input), actor.id],
       );
+      await this.saveTasks(client, id, [], input.tasks);
       await this.saveSalons(client, id, input.salonIds);
       return this.read(client, actor, id);
     });
@@ -263,7 +279,7 @@ export class ContestsService {
   /** Those who joined and what was sent in must still fit: the same kind, its dates inside, its salons kept. */
   async edit(actor: Actor, id: string, input: ContestDto): Promise<Contest> {
     this.check(actor, input);
-    let unused: EntryPhoto | null = null;
+    let unused: EntryPhoto[] = [];
     const saved = await this.inTransaction(async (client) => {
       const row = await this.lockToManage(client, actor, id);
       if (!row.active) throw locked('It has ended, so it cannot be changed.');
@@ -293,42 +309,43 @@ export class ContestsService {
         }
       }
       await client.query(
-        `update contests set title = $2, kind = $3, item = $4, target_qty = $5,
-                start_date = $6, end_date = $7, join_by = $8, points = $9, description = $10 where id = $1`,
+        `update contests set title = $2, kind = $3, start_date = $4, end_date = $5, join_by = $6,
+                points = $7, description = $8 where id = $1`,
         [id, ...this.columns(input)],
       );
+      unused = await this.saveTasks(client, id, row.tasks, input.tasks);
       // Only a product has an image.
-      if (input.kind !== 'product' && row.image) {
-        await client.query('update contests set image = null where id = $1', [id]);
-        unused = row.image;
+      if (input.kind !== 'product') {
+        await client.query('update contest_tasks set image = null where contest_id = $1', [id]);
+        unused = row.tasks.flatMap((task) => task.image ?? []);
       }
       await client.query('delete from contest_salons where contest_id = $1', [id]);
       await this.saveSalons(client, id, input.salonIds);
-      // A lower target may already be reached.
+      // With a task taken out, someone may have completed the rest.
       await awardContestPoints(client, id);
       return this.read(client, actor, id);
     });
-    if (unused) await this.deleteFiles([(unused as EntryPhoto).key]);
+    await this.deleteFiles(unused.map((image) => image.key));
     return saved;
   }
 
-  /** The product's image, in place of any before it; null takes it off. */
-  async setImage(actor: Actor, id: string, file: { buffer: Buffer; filename: string } | null): Promise<Contest> {
+  /** A task's product image, in place of any before it; null takes it off. */
+  async setImage(actor: Actor, id: string, taskId: string, file: { buffer: Buffer; filename: string } | null): Promise<Contest> {
     const check = async (client: PoolClient) => {
       const row = await this.lockToManage(client, actor, id);
       if (!row.active) throw locked('It has ended, so it cannot be changed.');
-      if (file && row.kind !== 'product') throw invalid('Only a product contest has an image.');
-      return row;
+      if (file && row.kind !== 'product') throw invalid('Only a product has an image.');
+      return this.task(row, taskId);
     };
     // Checked before anything is stored, and again when it is saved.
     await this.inTransaction(check);
-    const image = file && this.photo(`${id}/image`, file);
+    const image = file && this.file(`${id}/image`, file, IMAGES);
     try {
       if (file && image) await this.store(image, file.buffer);
       const { saved, before } = await this.inTransaction(async (client) => {
-        const row = await check(client);
-        await client.query('update contests set image = $2 where id = $1', [id, image && JSON.stringify(image)]);
-        return { saved: await this.read(client, actor, id), before: row.image };
+        const task = await check(client);
+        await client.query('update contest_tasks set image = $2 where id = $1', [taskId, image && JSON.stringify(image)]);
+        return { saved: await this.read(client, actor, id), before: task.image };
       });
       if (before) await this.deleteFiles([before.key]);
       return saved;
@@ -352,10 +369,10 @@ export class ContestsService {
   /** With everything sent in; points already given stay. */
   async remove(actor: Actor, id: string): Promise<{ id: string }> {
     const keys = await this.inTransaction(async (client) => {
-      const { image } = await this.lockToManage(client, actor, id);
+      const { tasks } = await this.lockToManage(client, actor, id);
       const sent = await client.query<{ photos: EntryPhoto[] }>('select photos from contest_entries where contest_id = $1', [id]);
       await client.query('delete from contests where id = $1', [id]);
-      return [...sent.rows.flatMap((row) => row.photos), ...(image ? [image] : [])].map((photo) => photo.key);
+      return [...sent.rows.flatMap((row) => row.photos), ...tasks.flatMap((task) => task.image ?? [])].map((file) => file.key);
     });
     await this.deleteFiles(keys);
     return { id };
@@ -418,39 +435,33 @@ export class ContestsService {
         [id, userId, person.salonId],
       );
       if (!back.rowCount) throw fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'They were not removed from this contest.');
-      // The target may have been lowered meanwhile.
+      // A task may have been taken out meanwhile.
       await awardContestPoints(client, id);
       return this.read(client, actor, id);
     });
   }
 
-  /** Sends in the caller's own work. */
-  async submit(
-    actor: Actor,
-    id: string,
-    input: { date: string; qty: number; note: string },
-    files: Array<{ buffer: Buffer; filename: string }>,
-  ): Promise<Contest> {
-    if (!isDate(input.date)) throw invalid('Use a real date (YYYY-MM-DD).');
-    if (!Number.isInteger(input.qty) || input.qty < 1 || input.qty > 50) throw invalid('The quantity is a whole number from 1 to 50.');
-    if (input.note.length > 200) throw invalid('The bill number or note is at most 200 characters.');
+  /** The caller completed a task; it counts for points once verified. */
+  async submit(actor: Actor, id: string, taskId: string, note: string, files: Array<{ buffer: Buffer; filename: string }>): Promise<Contest> {
+    if (note.length > 200) throw invalid('The note is at most 200 characters.');
     // Checked before anything is stored, and again when it is saved.
-    await this.inTransaction((client) => this.checkSubmission(client, actor, id, input, files.length));
+    await this.inTransaction((client) => this.checkSubmission(client, actor, id, taskId, files.length));
     const entryId = randomUUID();
-    const proofs = files.map((file) => ({ photo: this.photo(`${id}/${entryId}`, file), buffer: file.buffer }));
+    const proofs = files.map((file) => ({ kept: this.file(`${id}/${entryId}`, file, PROOF), buffer: file.buffer }));
     try {
-      for (const { photo, buffer } of proofs) await this.store(photo, buffer);
+      for (const { kept, buffer } of proofs) await this.store(kept, buffer);
       return await this.inTransaction(async (client) => {
-        const person = await this.checkSubmission(client, actor, id, input, files.length);
-        await client.query(
-          `insert into contest_entries (id, contest_id, salon_id, user_id, date, qty, note, photos)
-           values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [entryId, id, person.salonId, actor.id, input.date, input.qty, input.note, JSON.stringify(proofs.map((proof) => proof.photo))],
+        const person = await this.checkSubmission(client, actor, id, taskId, files.length);
+        const saved = await client.query(
+          `insert into contest_entries (id, contest_id, task_id, salon_id, user_id, date, note, photos)
+           values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (task_id, user_id) where status <> 'rejected' do nothing`,
+          [entryId, id, taskId, person.salonId, actor.id, todayInKolkata(), note, JSON.stringify(proofs.map((proof) => proof.kept))],
         );
+        if (!saved.rowCount) throw conflict('You have already submitted this task.');
         return this.read(client, actor, id);
       });
     } catch (error) {
-      await this.deleteFiles(proofs.map((proof) => proof.photo.key));
+      await this.deleteFiles(proofs.map((proof) => proof.kept.key));
       throw error;
     }
   }
@@ -511,8 +522,6 @@ export class ContestsService {
     return [
       input.title,
       input.kind,
-      input.item,
-      input.targetQty,
       input.startDate,
       input.endDate,
       input.joinBy,
@@ -521,35 +530,59 @@ export class ContestsService {
     ];
   }
 
+  /** Gives the images no longer used. A task someone sent in work for stays. */
+  private async saveTasks(client: PoolClient, id: string, before: TaskRow[], tasks: ContestTaskDto[]): Promise<EntryPhoto[]> {
+    const kept = tasks.flatMap((task) => task.id ?? []);
+    if (new Set(kept).size < kept.length || kept.some((each) => !before.some((task) => task.id === each))) {
+      throw conflict('Its tasks have changed meanwhile. Open the contest again.');
+    }
+    const out = before.filter((task) => !kept.includes(task.id));
+    const used = await client.query<{ title: string }>(
+      'select t.title from contest_tasks t where t.id = any($1::text[]) and exists (select 1 from contest_entries e where e.task_id = t.id) limit 1',
+      [out.map((task) => task.id)],
+    );
+    if (used.rows[0]) throw conflict(`Work has been sent in for "${used.rows[0].title}", so that task stays.`);
+    await client.query('delete from contest_tasks where id = any($1::text[])', [out.map((task) => task.id)]);
+    await client.query(
+      `insert into contest_tasks (id, contest_id, position, title, target_qty)
+       select each.id, $1, each.position, each.title, each.qty
+       from unnest($2::text[], $3::int[], $4::text[], $5::int[]) as each (id, position, title, qty)
+       on conflict (id) do update set position = excluded.position, title = excluded.title, target_qty = excluded.target_qty`,
+      [
+        id,
+        tasks.map((task) => task.id ?? randomUUID()),
+        tasks.map((_, index) => index),
+        tasks.map((task) => task.title),
+        tasks.map((task) => task.targetQty),
+      ],
+    );
+    return out.flatMap((task) => task.image ?? []);
+  }
+
+  private task(row: Row, taskId: string): TaskRow {
+    const task = row.tasks.find((each) => each.id === taskId);
+    if (!task) throw fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'That task is no longer in the contest.');
+    return task;
+  }
+
   private async saveSalons(client: PoolClient, id: string, salonIds: string[]): Promise<void> {
     if (salonIds.length) await client.query('insert into contest_salons (contest_id, salon_id) select $1, unnest($2::text[])', [id, salonIds]);
   }
 
-  /** The caller as a participant, once the contest, the person, the day and the proof are all right. */
-  private async checkSubmission(
-    client: PoolClient,
-    actor: Actor,
-    id: string,
-    input: { date: string; note: string },
-    photos: number,
-  ): Promise<ContestPerson> {
+  /** The caller as a participant, once the contest, the person, the task and the proof are all right. */
+  private async checkSubmission(client: PoolClient, actor: Actor, id: string, taskId: string, files: number): Promise<ContestPerson> {
     const row = await this.lock(client, actor, id, 'share');
-    const settings = await readContestSettings(client);
     const person = await this.eligible(client, id, actor.id);
     if (!person) throw this.notEligible(row, actor);
     if (row.me === 'removed') throw forbidden('The host removed you from this contest.');
     if (!row.me) throw conflict('Participate in the contest first.');
-    const today = todayInKolkata();
-    const dates = this.dates(row);
-    if (!eligibleDays(dates, today).includes(input.date)) {
-      throw fail(
-        HttpStatus.BAD_REQUEST,
-        ErrorCodes.DAY_NOT_ELIGIBLE,
-        statusOf(dates, today) === 'live' ? 'Choose a day from its start, at most 14 days back.' : 'This contest is not running now.',
-      );
+    if (statusOf(this.dates(row), todayInKolkata()) !== 'live') throw locked('This contest is not running now.');
+    this.task(row, taskId);
+    const sent = await client.query("select 1 from contest_entries where task_id = $1 and user_id = $2 and status <> 'rejected'", [taskId, actor.id]);
+    if (sent.rowCount) throw conflict('You have already submitted this task.');
+    if ((await readContestSettings(client)).proofRequired && !files) {
+      throw fail(HttpStatus.BAD_REQUEST, ErrorCodes.PROOF_REQUIRED, 'Add proof that the task is done.');
     }
-    if (settings.photoRequired && !photos) throw fail(HttpStatus.BAD_REQUEST, ErrorCodes.PROOF_REQUIRED, 'Add a photo of the bill or the work.');
-    if (settings.billRequired && !input.note) throw fail(HttpStatus.BAD_REQUEST, ErrorCodes.BILL_REQUIRED, 'Give the bill number or a note.');
     return person;
   }
 
@@ -646,15 +679,16 @@ export class ContestsService {
     const visible = `e.contest_id = $1 and (e.user_id = $4::text or ($2::boolean and e.salon_id = any($3::text[]))) and ${COUNTS}`;
     const params = [id, seesAll, actor.salonIds, actor.id];
     const counted = await client.query<EntryRow>(
-      `select contest_id, salon_id, user_id, date::text as date, qty, status from contest_entries e where contest_id = $1 and ${COUNTS}`,
+      `select contest_id, task_id, user_id, status from contest_entries e where contest_id = $1 and ${COUNTS}`,
       [id],
     );
     const entries = await client.query<
-      Omit<ContestEntry, 'photos' | 'canDelete' | 'verifiedAt'> & { verifiedAt: Date | null; photos: EntryPhoto[] }
+      Omit<ContestEntry, 'files' | 'canDelete' | 'verifiedAt'> & { verifiedAt: Date | null; photos: EntryPhoto[] }
     >(
       `select e.id, e.user_id as "userId", u.name as "userName", s.name as "salonName",
-              e.date::text as date, e.qty, e.note, e.status, v.name as "verifiedBy", e.verified_at as "verifiedAt", e.photos
+              t.id as "taskId", t.title as "taskTitle", e.date::text as date, e.note, e.status, v.name as "verifiedBy", e.verified_at as "verifiedAt", e.photos
        from contest_entries e
+       join contest_tasks t on t.id = e.task_id
        join users u on u.id = e.user_id
        join salons s on s.id = e.salon_id
        left join users v on v.id = e.verified_by
@@ -668,12 +702,11 @@ export class ContestsService {
     );
     const earned = new Map(awards.rows.map((award) => [award.user_id, award.points]));
     const own = counted.rows.filter((entry) => entry.user_id === actor.id);
-    const days = eligibleDays(dates, today);
     return {
       ...(await this.summary(actor, row, await readContestRule(client), own, today)),
       participants: joined.map((person) => ({
         ...person,
-        progress: progressOf(row.target_qty, counted.rows.filter((entry) => entry.user_id === person.userId)),
+        progress: progressOf(row.tasks.length, counted.rows.filter((entry) => entry.user_id === person.userId)),
         earned: earned.get(person.userId) ?? null,
       })),
       removed: this.manages(actor, row) ? pick(true) : [],
@@ -681,7 +714,7 @@ export class ContestsService {
         entries.rows.map(async ({ photos, verifiedAt, ...entry }) => ({
           ...entry,
           verifiedAt: verifiedAt?.toISOString() ?? null,
-          photos: await Promise.all(photos.map((photo) => this.link(photo))),
+          files: await Promise.all(photos.map(async (file) => ({ ...(await this.link(file)), image: file.contentType.startsWith('image/') }))),
           canDelete:
             actor.role === 'admin'
               ? entry.status !== 'verified'
@@ -690,9 +723,7 @@ export class ContestsService {
       ),
       submit: {
         open: row.me === 'joined' && statusOf(dates, today) === 'live' && Boolean(await this.eligible(client, id, actor.id)),
-        days,
-        photoRequired: settings.photoRequired,
-        billRequired: settings.billRequired,
+        proofRequired: settings.proofRequired,
       },
     };
   }
@@ -706,13 +737,18 @@ export class ContestsService {
       id: row.id,
       title: row.title,
       kind: row.kind,
-      item: row.item,
-      targetQty: row.target_qty,
+      tasks: await Promise.all(
+        row.tasks.map(async ({ id, title, targetQty, image }) => {
+          const mine = row.me === 'joined' ? own.filter((entry) => entry.task_id === id).map((entry) => entry.status) : [];
+          // Rejected only until it is sent in again.
+          const status = mine.find((each) => each !== 'rejected') ?? mine[0] ?? null;
+          return { id, title, targetQty, image: image && (await this.link(image)), mine: status };
+        }),
+      ),
       startDate: row.start_date,
       endDate: row.end_date,
       joinBy: row.join_by,
       description: row.description,
-      image: row.image && (await this.link(row.image)),
       status: statusOf(this.dates(row), today),
       points: (row.points ?? (rule.on ? rule.points : null)) || null,
       ownPoints: row.points,
@@ -725,19 +761,19 @@ export class ContestsService {
       me: row.me,
       canJoin: admits(row.kind, actor.role) && !row.me && this.running(row) && today <= row.join_by,
       canLeave: row.me === 'joined' && this.running(row) && own.length === 0,
-      mine: row.me === 'joined' ? progressOf(row.target_qty, own) : null,
+      mine: row.me === 'joined' ? progressOf(row.tasks.length, own) : null,
     };
   }
 
-  private async link({ key, name }: EntryPhoto): Promise<{ url: string; name: string }> {
+  private async link({ key, name }: EntryPhoto): Promise<Link> {
     return { url: await this.files.signedUrl(key, { expiresIn: '15m', filename: name, disposition: 'inline' }), name };
   }
 
-  /** Where a photo will be kept, once it is known to be one. */
-  private photo(folder: string, { buffer, filename }: { buffer: Buffer; filename: string }): EntryPhoto {
+  /** Where a file will be kept, once it is known to be one of those allowed. */
+  private file(folder: string, { buffer, filename }: { buffer: Buffer; filename: string }, allowed: typeof PROOF): EntryPhoto {
     const detected = sniffFile(buffer, filename);
-    if (!detected || !PHOTO_TYPES.has(detected.contentType)) {
-      throw fail(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ErrorCodes.INVALID_IMAGE, 'Use JPEG, PNG or WebP photos.');
+    if (!detected || !allowed.types.has(detected.extension)) {
+      throw fail(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ErrorCodes.INVALID_IMAGE, allowed.message);
     }
     return { key: `contests/${folder}/${randomUUID()}.${detected.extension}`, name: safeFilename(filename), contentType: detected.contentType };
   }

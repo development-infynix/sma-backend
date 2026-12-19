@@ -1,7 +1,7 @@
 # Contests (2026-12-19)
 
-A contest is a target for one product or service. Each person reaches it on their own, with work that was
-checked, and earns points. It never pays money, and it does not count in Incentives.
+A contest is a list of tasks: products or services to sell, each with a count. Each person completes them on their
+own, with proof that is checked, and earns points for completing all of them. It never pays money, and it does not count in Incentives.
 
 ## Who does what
 
@@ -20,30 +20,26 @@ Who may join follows the contest's `kind` and salons: the active staff, and for 
 ## Participating
 
 - People join themselves (`contest_participants`), from when the contest is created until its last day to participate
-  (`join_by`, set by the host, on or before the end date). Work before they joined counts, within the rules below.
-- Everyone who can open the contest sees who joined and their progress. Photos and bill numbers stay with the person,
+  (`join_by`, set by the host, on or before the end date).
+- Everyone who can open the contest sees who joined and their progress. Proof and notes stay with the person,
   the host and whoever checks the work.
 - They can leave until they submit work. After that only the host can remove them.
 - Someone the host removed cannot join again; the host can add them back, also after the last day. Meanwhile their work is
   kept, but is not shown, checked or counted. Points already given stay.
 
-## The target
+## Tasks
 
-`target_qty` for each person, over the whole contest. A contest has a start and an end date, and every day between
-them counts.
+- 1 to 20 (`contest_tasks`), all products or all services, as the contest's `kind`: a title and a count for each person.
+- Each product may have an image (JPEG, PNG or WebP, 10 MB). Changing the contest to services removes them.
+- A contest has a start and an end date, and the tasks can be completed while it is live.
+- Progress is how many of the tasks a person has completed (`src/contests/progress.ts`), worked out on read: waiting and
+  verified ones together show it, and only verified ones count for points. The count itself (say 70) is not added up
+  bit by bit: a person submits a task when it is done.
 
-A person's progress (`src/contests/progress.ts`) is worked out on read: waiting and verified work together show it, and
-only verified work reaches the target for points.
+## Submitting a task
 
-## Product image
-
-Optional, one for each product contest (`contests.image`; JPEG, PNG or WebP, 10 MB), shown on its card and in its details.
-Changing the contest to a service removes it.
-
-## Submitting work
-
-- A day, a quantity (1 to 50), a bill number or note, and up to 3 photos (JPEG, PNG or WebP, 10 MB each).
-- For today or up to 14 days back, while the contest is live (`DAY_NOT_ELIGIBLE` otherwise).
+- Up to 3 files as proof (image, PDF, Excel, CSV or Word, 10 MB each) and an optional note.
+- Once for each task; after a rejection it can be submitted again.
 - Everyone submits their own work only; nobody can submit for someone else.
 - It can be removed while it waits: by whoever sent it in, or admin. Admin can also remove a rejected one. A
   verified one stays.
@@ -55,12 +51,12 @@ the caller's salons. Work from an ended or finished contest can still be checked
 
 ## Points
 
-Given when verified work reaches the target, once (`source` `contest`, `source_id` the contest,
-`source_key` `all`, `earned_on` the last day sold). The contest's own points (0: none), or the
+Given when all the tasks are completed and verified, once (`source` `contest`, `source_id` the contest,
+`source_key` `all`, `earned_on` the last day one was submitted). The contest's own points (0: none), or the
 default in Rewards, Applications (`settings` `points_contests`), which gives nothing while off nor for months before it
 was switched on. Points stay when the contest is changed or deleted.
 
-They are offered after each check and after an edit, as a lower target may already be reached. A contest that is
+They are offered after each check and after an edit, as someone may have completed the tasks that are left. A contest that is
 given points later pays those who had already reached it at the next of these.
 
 ## Settings (admin, the gear)
@@ -69,19 +65,19 @@ given points later pays those who had already reached it at the next of these.
 | --- | --- | --- |
 | Cluster managers can host | `contests_cluster_host` | off |
 | Salon managers can host | `contests_managers_host` | off |
-| Photo required | `contests_photo_required` | on |
-| Bill number or note required | `contests_bill_required` | on |
+| Proof required | `contests_photo_required` | on |
 
 A change is in the activity log. Work already submitted stays as it is.
 
 ## Editing
 
-Once someone joined: product or service stays, and so does their salon. Once work is in, the dates must include it.
+Once someone joined: product or service stays, and so does their salon. Once work is in, the dates must include it, and
+the tasks it is for stay. Other tasks can be changed, added and taken out.
 An ended contest cannot be edited.
 
 ## Endpoints (`/contests`)
 
 `GET /` (`view` `live` or `all`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
-contest), `POST|DELETE /:id/image`
-(multipart `file`), `POST /:id/end`, `DELETE /:id`, `POST|DELETE /:id/join`, `POST|DELETE /:id/participants/:userId` (add back, remove), `POST /:id/entries` (multipart: `date`, `qty`, `note`, `photo`),
+contest), `POST|DELETE /:id/tasks/:taskId/image`
+(multipart `file`), `POST /:id/end`, `DELETE /:id`, `POST|DELETE /:id/join`, `POST|DELETE /:id/participants/:userId` (add back, remove), `POST /:id/tasks/:taskId/entries` (multipart: `note`, `file`),
 `POST /:id/verify-all`, `PATCH /entries/:id/verify`, `DELETE /entries/:id`.

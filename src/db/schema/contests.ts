@@ -1,4 +1,4 @@
-import { boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { salons, users } from './organization.js';
 
@@ -6,7 +6,7 @@ import { salons, users } from './organization.js';
 export type EntryPhoto = { key: string; name: string; contentType: string };
 
 /**
- * A contest (docs/contests.md): a target for one service or product, met by each participant on their own,
+ * A contest (docs/contests.md): tasks to sell products or services, completed by each participant on their own,
  * for points. Who may join follows `kind`: product, the salon managers and staff; service, staff only.
  */
 export const contests = pgTable(
@@ -15,10 +15,6 @@ export const contests = pgTable(
     id: text('id').primaryKey(),
     title: text('title').notNull(),
     kind: text('kind').notNull(),
-    /** What is sold, e.g. "Keratin treatment". */
-    item: text('item').notNull(),
-    /** For each participant. */
-    targetQty: integer('target_qty').notNull(),
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
     /** The last day to join. */
@@ -26,8 +22,6 @@ export const contests = pgTable(
     /** Its own points (0: none); null: the default in Rewards, Applications. */
     points: integer('points'),
     description: text('description').notNull().default(''),
-    /** Product contests: what the product looks like, if the host added it. */
-    image: jsonb('image').$type<EntryPhoto>(),
     /** False: ended early. Over or not started yet comes from the dates. */
     active: boolean('active').notNull().default(true),
     createdBy: text('created_by').notNull().references(() => users.id),
@@ -36,10 +30,28 @@ export const contests = pgTable(
   (table) => [
     index('contests_active_end_idx').on(table.active, table.endDate),
     check('contests_kind_check', sql`${table.kind} in ('product', 'service')`),
-    check('contests_target_check', sql`${table.targetQty} between 1 and 9999`),
     check('contests_dates_check', sql`${table.endDate} >= ${table.startDate}`),
     check('contests_join_check', sql`${table.joinBy} <= ${table.endDate}`),
     check('contests_points_check', sql`${table.points} is null or ${table.points} >= 0`),
+  ],
+);
+
+/** One thing to sell, and how many, for each participant. */
+export const contestTasks = pgTable(
+  'contest_tasks',
+  {
+    id: text('id').primaryKey(),
+    contestId: text('contest_id').notNull().references(() => contests.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    /** The product or service, e.g. "Argan shampoo". */
+    title: text('title').notNull(),
+    targetQty: integer('target_qty').notNull(),
+    /** Product contests: what it looks like, if the host added it. */
+    image: jsonb('image').$type<EntryPhoto>(),
+  },
+  (table) => [
+    index('contest_tasks_contest_idx').on(table.contestId, table.position),
+    check('contest_tasks_target_check', sql`${table.targetQty} between 1 and 9999`),
   ],
 );
 
@@ -72,19 +84,21 @@ export const contestParticipants = pgTable(
   ],
 );
 
-/** One submission of a person's own work, checked once by the cluster manager or admin. */
+/** A person's proof that they completed a task, checked once by the cluster manager or admin. */
 export const contestEntries = pgTable(
   'contest_entries',
   {
     id: text('id').primaryKey(),
     contestId: text('contest_id').notNull().references(() => contests.id, { onDelete: 'cascade' }),
     salonId: text('salon_id').notNull().references(() => salons.id),
+    /** The service keeps a task that has work; the cascade is for deleting a whole contest. */
+    taskId: text('task_id').notNull().references(() => contestTasks.id, { onDelete: 'cascade' }),
     /** Whose work it is. */
     userId: text('user_id').notNull().references(() => users.id),
+    /** The day it was sent in. */
     date: date('date').notNull(),
-    qty: integer('qty').notNull(),
-    /** The bill number, or a note. */
     note: text('note').notNull().default(''),
+    /** The proof: images, PDF, Excel and the like. */
     photos: jsonb('photos').$type<EntryPhoto[]>().notNull().default([]),
     status: text('status').notNull().default('pending'),
     verifiedBy: text('verified_by').references(() => users.id),
@@ -95,7 +109,8 @@ export const contestEntries = pgTable(
     index('contest_entries_contest_user_idx').on(table.contestId, table.userId),
     index('contest_entries_contest_salon_idx').on(table.contestId, table.salonId),
     index('contest_entries_status_idx').on(table.status),
-    check('contest_entries_qty_check', sql`${table.qty} between 1 and 50`),
+    // A task is completed once; after a rejection it can be sent in again.
+    uniqueIndex('contest_entries_once_idx').on(table.taskId, table.userId).where(sql`${table.status} <> 'rejected'`),
     check('contest_entries_status_check', sql`${table.status} in ('pending', 'verified', 'rejected')`),
     check(
       'contest_entries_verified_check',

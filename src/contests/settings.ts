@@ -1,21 +1,19 @@
 import type { Pool, PoolClient } from 'pg';
 
-/** Who may host a contest beside admin, and what submitted work must carry (docs/contests.md). */
+/** Who may host a contest beside admin, and whether submitted work needs proof (docs/contests.md). */
 export type ContestSettings = {
   /** Cluster managers may create contests for their salons. */
   clusterHost: boolean;
   /** Salon managers may create contests for their salon. */
   managersHost: boolean;
-  photoRequired: boolean;
-  billRequired: boolean;
+  proofRequired: boolean;
 };
 
 /** `settings` keys, and what each is until admin saves it. */
 const KEYS: Record<keyof ContestSettings, { key: string; usual: boolean }> = {
   clusterHost: { key: 'contests_cluster_host', usual: false },
   managersHost: { key: 'contests_managers_host', usual: false },
-  photoRequired: { key: 'contests_photo_required', usual: true },
-  billRequired: { key: 'contests_bill_required', usual: true },
+  proofRequired: { key: 'contests_photo_required', usual: true },
 };
 export const CONTEST_SETTINGS = Object.keys(KEYS) as Array<keyof ContestSettings>;
 
