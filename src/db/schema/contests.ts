@@ -24,6 +24,8 @@ export const contests = pgTable(
     /** Its own points (0: none); null: the default in Rewards, Applications. */
     points: integer('points'),
     description: text('description').notNull().default(''),
+    /** Product contests: what the product looks like, if the host added it. */
+    image: jsonb('image').$type<EntryPhoto>(),
     /** False: ended early. Over or not started yet comes from the dates. */
     active: boolean('active').notNull().default(true),
     createdBy: text('created_by').notNull().references(() => users.id),

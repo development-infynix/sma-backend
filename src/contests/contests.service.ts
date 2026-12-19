@@ -37,6 +37,8 @@ export type ContestSummary = {
   startDate: string;
   endDate: string;
   description: string;
+  /** The product, as a short-lived link; null: none. */
+  image: { url: string; name: string } | null;
   status: ContestStatus;
   /** What reaching the target gives now; null: nothing. */
   points: number | null;
@@ -95,6 +97,7 @@ type Row = {
   end_date: string;
   points: number | null;
   description: string;
+  image: EntryPhoto | null;
   active: boolean;
   created_by: string;
   created_by_name: string;
@@ -126,7 +129,7 @@ const runsAt = (salons: string) => `(not exists (select 1 from contest_salons x 
 const IN_SCOPE = `(cardinality($1::text[]) > 0 and ${runsAt('$1')})`;
 /** $1: the reader's salons, $2: the reader, $3: they organise contests. */
 const SELECT = `select c.id, c.title, c.kind, c.item, c.target_qty, c.start_date::text as start_date, c.end_date::text as end_date,
-    c.points, c.description, c.active, c.created_by, cb.name as created_by_name, ${IN_SCOPE} as in_scope,
+    c.points, c.description, c.image, c.active, c.created_by, cb.name as created_by_name, ${IN_SCOPE} as in_scope,
     array(select x.salon_id from contest_salons x where x.contest_id = c.id order by x.salon_id) as salon_ids,
     array(select s.name from contest_salons x join salons s on s.id = x.salon_id
           where x.contest_id = c.id and s.id = any($1::text[]) order by s.name) as salon_names,
@@ -176,7 +179,7 @@ export class ContestsService {
           )
         ).rows;
     return {
-      items: rows.map((row) => this.summary(actor, row, rule, own.filter((entry) => entry.contest_id === row.id), today)),
+      items: await Promise.all(rows.map((row) => this.summary(actor, row, rule, own.filter((entry) => entry.contest_id === row.id), today))),
       hasMore,
       canCreate: this.mayHost(actor, settings),
     };
@@ -239,7 +242,8 @@ export class ContestsService {
   /** What has been sent in must still fit: the same kind, its dates inside, its salons kept. */
   async edit(actor: Actor, id: string, input: ContestDto): Promise<Contest> {
     this.check(actor, input);
-    return this.inTransaction(async (client) => {
+    let unused: EntryPhoto | null = null;
+    const saved = await this.inTransaction(async (client) => {
       const row = await this.lockToManage(client, actor, id);
       if (!row.active) throw locked('It has ended, so it cannot be changed.');
       if (input.endDate !== row.end_date && input.endDate < todayInKolkata()) throw invalid('To stop it now, end the contest.');
@@ -263,12 +267,45 @@ export class ContestsService {
                 start_date = $6, end_date = $7, points = $8, description = $9 where id = $1`,
         [id, ...this.columns(input)],
       );
+      // Only a product has an image.
+      if (input.kind !== 'product' && row.image) {
+        await client.query('update contests set image = null where id = $1', [id]);
+        unused = row.image;
+      }
       await client.query('delete from contest_salons where contest_id = $1', [id]);
       await this.saveSalons(client, id, input.salonIds);
       // A lower target may already be reached.
       await awardContestPoints(client, id);
       return this.read(client, actor, id);
     });
+    if (unused) await this.deleteFiles([(unused as EntryPhoto).key]);
+    return saved;
+  }
+
+  /** The product's image, in place of any before it; null takes it off. */
+  async setImage(actor: Actor, id: string, file: { buffer: Buffer; filename: string } | null): Promise<Contest> {
+    const check = async (client: PoolClient) => {
+      const row = await this.lockToManage(client, actor, id);
+      if (!row.active) throw locked('It has ended, so it cannot be changed.');
+      if (file && row.kind !== 'product') throw invalid('Only a product contest has an image.');
+      return row;
+    };
+    // Checked before anything is stored, and again when it is saved.
+    await this.inTransaction(check);
+    const image = file && this.photo(`${id}/image`, file);
+    try {
+      if (file && image) await this.store(image, file.buffer);
+      const { saved, before } = await this.inTransaction(async (client) => {
+        const row = await check(client);
+        await client.query('update contests set image = $2 where id = $1', [id, image && JSON.stringify(image)]);
+        return { saved: await this.read(client, actor, id), before: row.image };
+      });
+      if (before) await this.deleteFiles([before.key]);
+      return saved;
+    } catch (error) {
+      if (image) await this.deleteFiles([image.key]);
+      throw error;
+    }
   }
 
   /** Stops it early; every entry stays and can still be checked. */
@@ -285,10 +322,10 @@ export class ContestsService {
   /** With everything sent in; points already given stay. */
   async remove(actor: Actor, id: string): Promise<{ id: string }> {
     const keys = await this.inTransaction(async (client) => {
-      await this.lockToManage(client, actor, id);
+      const { image } = await this.lockToManage(client, actor, id);
       const sent = await client.query<{ photos: EntryPhoto[] }>('select photos from contest_entries where contest_id = $1', [id]);
       await client.query('delete from contests where id = $1', [id]);
-      return sent.rows.flatMap((row) => row.photos.map((photo) => photo.key));
+      return [...sent.rows.flatMap((row) => row.photos), ...(image ? [image] : [])].map((photo) => photo.key);
     });
     await this.deleteFiles(keys);
     return { id };
@@ -307,27 +344,9 @@ export class ContestsService {
     // Checked before anything is stored, and again when it is saved.
     await this.inTransaction((client) => this.checkSubmission(client, actor, id, input, files.length));
     const entryId = randomUUID();
-    const proofs = files.map(({ buffer, filename }) => {
-      const detected = sniffFile(buffer, filename);
-      if (!detected || !PHOTO_TYPES.has(detected.contentType)) {
-        throw fail(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ErrorCodes.INVALID_IMAGE, 'Use JPEG, PNG or WebP photos.');
-      }
-      const photo: EntryPhoto = {
-        key: `contests/${id}/${entryId}/${randomUUID()}.${detected.extension}`,
-        name: safeFilename(filename),
-        contentType: detected.contentType,
-      };
-      return { photo, buffer };
-    });
+    const proofs = files.map((file) => ({ photo: this.photo(`${id}/${entryId}`, file), buffer: file.buffer }));
     try {
-      for (const { photo, buffer } of proofs) {
-        await this.files.put(photo.key, buffer, {
-          contentType: photo.contentType,
-          contentLength: buffer.length,
-          contentDisposition: `inline; filename="${photo.name}"`,
-          metadata: { originalname: photo.name },
-        });
-      }
+      for (const { photo, buffer } of proofs) await this.store(photo, buffer);
       return await this.inTransaction(async (client) => {
         const person = await this.checkSubmission(client, actor, id, input, files.length);
         await client.query(
@@ -545,7 +564,7 @@ export class ContestsService {
     const own = counted.rows.filter((entry) => entry.user_id === actor.id);
     const days = eligibleDays(dates, today);
     return {
-      ...this.summary(actor, row, await readContestRule(client), own, today),
+      ...(await this.summary(actor, row, await readContestRule(client), own, today)),
       participants: shown.map((person) => ({
         ...person,
         progress: progressOf(row.target_qty, counted.rows.filter((entry) => entry.user_id === person.userId)),
@@ -555,9 +574,7 @@ export class ContestsService {
         entries.rows.map(async ({ photos, verifiedAt, ...entry }) => ({
           ...entry,
           verifiedAt: verifiedAt?.toISOString() ?? null,
-          photos: await Promise.all(
-            photos.map(async ({ key, name }) => ({ url: await this.files.signedUrl(key, { expiresIn: '15m', filename: name, disposition: 'inline' }), name })),
-          ),
+          photos: await Promise.all(photos.map((photo) => this.link(photo))),
           canDelete:
             actor.role === 'admin'
               ? entry.status !== 'verified'
@@ -577,7 +594,7 @@ export class ContestsService {
     return { startDate: row.start_date, endDate: row.end_date, active: row.active };
   }
 
-  private summary(actor: Actor, row: Row, rule: { on: boolean; points: number | null }, own: EntryRow[], today: string): ContestSummary {
+  private async summary(actor: Actor, row: Row, rule: { on: boolean; points: number | null }, own: EntryRow[], today: string): Promise<ContestSummary> {
     return {
       id: row.id,
       title: row.title,
@@ -587,6 +604,7 @@ export class ContestsService {
       startDate: row.start_date,
       endDate: row.end_date,
       description: row.description,
+      image: row.image && (await this.link(row.image)),
       status: statusOf(this.dates(row), today),
       points: (row.points ?? (rule.on ? rule.points : null)) || null,
       ownPoints: row.points,
@@ -597,6 +615,28 @@ export class ContestsService {
       waiting: row.waiting,
       mine: admits(row.kind, actor.role) ? progressOf(row.target_qty, own) : null,
     };
+  }
+
+  private async link({ key, name }: EntryPhoto): Promise<{ url: string; name: string }> {
+    return { url: await this.files.signedUrl(key, { expiresIn: '15m', filename: name, disposition: 'inline' }), name };
+  }
+
+  /** Where a photo will be kept, once it is known to be one. */
+  private photo(folder: string, { buffer, filename }: { buffer: Buffer; filename: string }): EntryPhoto {
+    const detected = sniffFile(buffer, filename);
+    if (!detected || !PHOTO_TYPES.has(detected.contentType)) {
+      throw fail(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ErrorCodes.INVALID_IMAGE, 'Use JPEG, PNG or WebP photos.');
+    }
+    return { key: `contests/${folder}/${randomUUID()}.${detected.extension}`, name: safeFilename(filename), contentType: detected.contentType };
+  }
+
+  private async store(photo: EntryPhoto, buffer: Buffer): Promise<void> {
+    await this.files.put(photo.key, buffer, {
+      contentType: photo.contentType,
+      contentLength: buffer.length,
+      contentDisposition: `inline; filename="${photo.name}"`,
+      metadata: { originalname: photo.name },
+    });
   }
 
   private async deleteFiles(keys: string[]): Promise<void> {

@@ -26,6 +26,11 @@ them counts.
 A person's progress (`src/contests/progress.ts`) is worked out on read: waiting and verified work together show it, and
 only verified work reaches the target for points.
 
+## Product image
+
+Optional, one for each product contest (`contests.image`; JPEG, PNG or WebP, 10 MB), shown on its card and in its details.
+Changing the contest to a service removes it.
+
 ## Submitting work
 
 - A day, a quantity (1 to 50), a bill number or note, and up to 3 photos (JPEG, PNG or WebP, 10 MB each).
@@ -68,5 +73,6 @@ An ended contest cannot be edited.
 ## Endpoints (`/contests`)
 
 `GET /` (`view` `live` or `all`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
-contest), `POST /:id/end`, `DELETE /:id`, `POST /:id/entries` (multipart: `date`, `qty`, `note`, `photo`),
+contest), `POST|DELETE /:id/image`
+(multipart `file`), `POST /:id/end`, `DELETE /:id`, `POST /:id/entries` (multipart: `date`, `qty`, `note`, `photo`),
 `POST /:id/verify-all`, `PATCH /entries/:id/verify`, `DELETE /entries/:id`.

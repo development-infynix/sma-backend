@@ -9,6 +9,8 @@ import { ContestDto, ContestMonthDto, ContestSettingsDto, DecideEntryDto, ListCo
 import { ContestsService, MAX_PHOTOS, PHOTO_MAX_BYTES } from './contests.service.js';
 
 const invalid = (message: string) => new HttpException({ code: ErrorCodes.VALIDATION, message }, HttpStatus.BAD_REQUEST);
+const tooLarge = () =>
+  new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
 
 /** Contests (docs/contests.md). The service decides who may host; admin and cluster managers check the work. */
 @Controller('contests')
@@ -69,6 +71,28 @@ export class ContestsController {
     return this.contests.edit(actor, id, input);
   }
 
+  /** The product's image: multipart, one part named `file`, at most 10 MB. */
+  @Post(':id/image')
+  @Roles('admin', 'cluster', 'manager')
+  async setImage(@CurrentActor() actor: Actor, @Param('id') id: string, @Req() request: FastifyRequest) {
+    const missing = () => invalid('Send a multipart file part named file.');
+    if (!request.isMultipart()) throw missing();
+    try {
+      const file = await request.file({ limits: { fileSize: PHOTO_MAX_BYTES, files: 1 } });
+      if (!file || file.fieldname !== 'file') throw missing();
+      return await this.contests.setImage(actor, id, { buffer: await file.toBuffer(), filename: file.filename });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') throw tooLarge();
+      throw error;
+    }
+  }
+
+  @Delete(':id/image')
+  @Roles('admin', 'cluster', 'manager')
+  removeImage(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.contests.setImage(actor, id, null);
+  }
+
   @Post(':id/end')
   @Roles('admin', 'cluster', 'manager')
   @HttpCode(HttpStatus.OK)
@@ -109,9 +133,7 @@ export class ContestsController {
       }
     } catch (error) {
       const { code } = error as { code?: string };
-      if (code === 'FST_REQ_FILE_TOO_LARGE') {
-        throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
-      }
+      if (code === 'FST_REQ_FILE_TOO_LARGE') throw tooLarge();
       if (code === 'FST_FILES_LIMIT') throw invalid(`Add at most ${MAX_PHOTOS} photos.`);
       if (code === 'FST_FIELDS_LIMIT') throw invalid('That form has too many fields.');
       throw error;

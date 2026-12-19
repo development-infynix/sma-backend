@@ -372,6 +372,13 @@
       "when": 1797659292826,
       "tag": "0052_contest_dates_only",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797659980547,
+      "tag": "0053_contest_image",
+      "breakpoints": true
     }
   ]
 }

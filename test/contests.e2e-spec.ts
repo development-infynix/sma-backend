@@ -119,6 +119,33 @@ describe('running a contest', () => {
   });
 });
 
+describe('the product image', () => {
+  const upload = (id: string, cookie: string, file = PNG) =>
+    ctx.http().post(`${API}/contests/${id}/image`).set('Origin', ORIGIN).set('Cookie', cookie).attach('file', file, 'shampoo.png');
+
+  it('whoever manages a product contest adds, replaces and removes it; everyone sees it', async () => {
+    const id = await make({ kind: 'product' });
+    expect((await read(id)).image).toBeNull();
+    for (const who of [rahul, anjali, nisha]) await upload(id, who).expect(403);
+    expect(code(await upload(id, admin, Buffer.from('not a photo')).expect(415))).toBe('INVALID_IMAGE');
+    const first = (await upload(id, admin).expect(201)).body.data.image;
+    expect(first).toMatchObject({ name: 'shampoo.png', url: expect.stringContaining('/api/v1/files') });
+    expect((await upload(id, admin).expect(201)).body.data.image.url).not.toBe(first.url);
+    const listed = (await send('get', '/contests', nisha).expect(200)).body.data.items as Array<{ image: { name: string } }>;
+    expect(listed[0]!.image.name).toBe('shampoo.png');
+    // An ordinary edit keeps it.
+    expect((await send('patch', `/contests/${id}`, admin, { ...BASE, kind: 'product' }).expect(200)).body.data.image).not.toBeNull();
+    expect((await send('delete', `/contests/${id}/image`, admin).expect(200)).body.data.image).toBeNull();
+  });
+
+  it('a service contest has none, and changing to service drops it', async () => {
+    await upload(await make(), admin).expect(400);
+    const id = await make({ kind: 'product' });
+    await upload(id, admin).expect(201);
+    expect((await send('patch', `/contests/${id}`, admin, BASE).expect(200)).body.data.image).toBeNull();
+  });
+});
+
 describe('hosting', () => {
   const canCreate = async (who: string) => (await send('get', '/contests', who).expect(200)).body.data.canCreate as boolean;
 
