@@ -407,6 +407,13 @@
       "when": 1797670351583,
       "tag": "0057_contest_times",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797671365453,
+      "tag": "0058_contest_hold",
+      "breakpoints": true
     }
   ]
 }

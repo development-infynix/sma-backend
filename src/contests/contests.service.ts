@@ -125,6 +125,7 @@ type Row = {
   points: number | null;
   description: string;
   active: boolean;
+  on_hold: boolean;
   created_by: string;
   created_by_name: string;
   salon_ids: string[];
@@ -151,6 +152,7 @@ const invalid = (message: string) => fail(HttpStatus.BAD_REQUEST, ErrorCodes.VAL
 const conflict = (message: string) => fail(HttpStatus.CONFLICT, ErrorCodes.CONFLICT, message);
 const locked = (message: string) => fail(HttpStatus.CONFLICT, ErrorCodes.RECORD_LOCKED, message);
 const forbidden = (message: string) => fail(HttpStatus.FORBIDDEN, ErrorCodes.FORBIDDEN, message);
+const HELD = 'The host has put this contest on hold.';
 const gone = () => fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'That contest no longer exists.');
 
 /** Now in India, comparable with a contest's start and end. */
@@ -167,7 +169,7 @@ const IN_SCOPE = `(cardinality($1::text[]) > 0 and ${runsAt('$1')})`;
 const COUNTS = `exists (select 1 from contest_participants p where p.contest_id = e.contest_id and p.user_id = e.user_id and p.removed_at is null)`;
 /** $1: the reader's salons, $2: the reader, $3: they organise contests. */
 const SELECT = `select c.id, c.title, c.kind, c.start_date::text as start_date, c.end_date::text as end_date, c.start_time, c.end_time, c.join_by::text as join_by, c.join_time,
-    c.points, c.description, c.active, c.created_by, cb.name as created_by_name, ${IN_SCOPE} as in_scope,
+    c.points, c.description, c.active, c.on_hold, c.created_by, cb.name as created_by_name, ${IN_SCOPE} as in_scope,
     (select coalesce(json_agg(json_build_object('id', t.id, 'title', t.title, 'targetQty', t.target_qty, 'image', t.image) order by t.position), '[]')
      from contest_tasks t where t.contest_id = c.id) as tasks,
     array(select x.salon_id from contest_salons x where x.contest_id = c.id order by x.salon_id) as salon_ids,
@@ -322,8 +324,8 @@ export class ContestsService {
       }
       await client.query(
         `update contests set title = $2, kind = $3, start_date = $4, end_date = $5, start_time = $6, end_time = $7, join_by = $8, join_time = $9,
-                points = $10, description = $11 where id = $1`,
-        [id, ...this.columns(input)],
+                points = $10, description = $11, on_hold = $12 where id = $1`,
+        [id, ...this.columns(input), input.onHold ?? false],
       );
       unused = await this.saveTasks(client, id, row.tasks, input.tasks);
       // Only a product has an image.
@@ -398,7 +400,7 @@ export class ContestsService {
       if (row.me === 'removed') throw forbidden('The host removed you from this contest. Only they can add you back.');
       const person = await this.eligible(client, id, actor.id);
       if (!person) throw this.notEligible(row, actor);
-      if (!this.running(row)) throw locked('This contest is over.');
+      this.assertRunning(row);
       if (`${row.join_by} ${row.join_time}` < rightNow()) throw locked('Participation has closed.');
       await client.query(
         'insert into contest_participants (contest_id, user_id, salon_id) values ($1, $2, $3) on conflict do nothing',
@@ -413,7 +415,7 @@ export class ContestsService {
       // `update`, so no work comes in meanwhile.
       const row = await this.lock(client, actor, id, 'update');
       if (row.me !== 'joined') throw conflict('You have not joined this contest.');
-      if (!this.running(row)) throw locked('This contest is over.');
+      this.assertRunning(row);
       const sent = await client.query('select 1 from contest_entries where contest_id = $1 and user_id = $2 limit 1', [id, actor.id]);
       if (sent.rowCount) throw locked('You have submitted work, so only the host can remove you.');
       await client.query('delete from contest_participants where contest_id = $1 and user_id = $2', [id, actor.id]);
@@ -485,6 +487,7 @@ export class ContestsService {
       if (actor.role !== 'admin' && entry.user_id !== actor.id) {
         throw forbidden('Only whoever sent it in, or admin, can remove it.');
       }
+      if (actor.role !== 'admin' && entry.on_hold) throw locked(HELD);
       if (entry.status === 'verified') throw locked('It is already verified, so it stays.');
       if (entry.status === 'rejected' && actor.role !== 'admin') throw locked('It was already rejected, so only admin can remove it.');
       await client.query('delete from contest_entries where id = $1', [entryId]);
@@ -591,6 +594,7 @@ export class ContestsService {
     if (!person) throw this.notEligible(row, actor);
     if (row.me === 'removed') throw forbidden('The host removed you from this contest.');
     if (!row.me) throw conflict('Participate in the contest first.');
+    this.assertRunning(row);
     if (statusOf(this.dates(row), rightNow()) !== 'live') throw locked('This contest is not running now.');
     this.task(row, taskId);
     const sent = await client.query("select 1 from contest_entries where task_id = $1 and user_id = $2 and status <> 'rejected'", [taskId, actor.id]);
@@ -634,7 +638,9 @@ export class ContestsService {
       status: EntryStatus;
       photos: EntryPhoto[];
       counts: boolean;
-    }>(`select contest_id, salon_id, user_id, status, photos, ${COUNTS} as counts from contest_entries e where id = $1 for update`, [entryId]);
+      on_hold: boolean;
+    }>(`select contest_id, salon_id, user_id, status, photos, ${COUNTS} as counts,
+          (select c.on_hold from contests c where c.id = e.contest_id) as on_hold from contest_entries e where id = $1 for update`, [entryId]);
     const row = entry.rows[0];
     if (!row) throw missing();
     assertSalonAccess(actor, row.salon_id);
@@ -658,6 +664,11 @@ export class ContestsService {
     );
   }
 
+  private assertRunning(row: Row): void {
+    if (!this.running(row)) throw locked(statusOf(this.dates(row), rightNow()) === 'on_hold' ? HELD : 'This contest is over.');
+  }
+
+  /** Live or still to come, and not on hold. */
   private running(row: Row): boolean {
     const status = statusOf(this.dates(row), rightNow());
     return status === 'live' || status === 'upcoming';
@@ -731,7 +742,7 @@ export class ContestsService {
           canDelete:
             actor.role === 'admin'
               ? entry.status !== 'verified'
-              : entry.status === 'pending' && entry.userId === actor.id,
+              : entry.status === 'pending' && entry.userId === actor.id && !row.on_hold,
         })),
       ),
       submit: {
@@ -742,7 +753,7 @@ export class ContestsService {
   }
 
   private dates(row: Row): Dates {
-    return { start: `${row.start_date} ${row.start_time}`, end: `${row.end_date} ${row.end_time}`, active: row.active };
+    return { start: `${row.start_date} ${row.start_time}`, end: `${row.end_date} ${row.end_time}`, active: row.active, onHold: row.on_hold };
   }
 
   private async summary(actor: Actor, row: Row, rule: { on: boolean; points: number | null }, own: EntryRow[]): Promise<ContestSummary> {

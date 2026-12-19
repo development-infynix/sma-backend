@@ -1,0 +1,1 @@
+ALTER TABLE "contests" ADD COLUMN "on_hold" boolean DEFAULT false NOT NULL;

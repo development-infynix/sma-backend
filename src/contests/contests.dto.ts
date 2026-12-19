@@ -80,6 +80,11 @@ export class ContestDto {
   @Matches(CLOCK, { message: 'Choose the time participation closes (HH:MM).' })
   joinTime!: string;
 
+  /** Paused; left out: not. */
+  @IsOptional()
+  @IsBoolean()
+  onHold?: boolean;
+
   /** Its own points, 0 for none; null: the default ones. */
   @ValidateIf((input: ContestDto) => input.points !== null)
   @IsInt({ message: 'Points are a whole number.' })

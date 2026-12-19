@@ -28,6 +28,8 @@ export const contests = pgTable(
     description: text('description').notNull().default(''),
     /** False: ended early. Over or not started yet comes from the dates. */
     active: boolean('active').notNull().default(true),
+    /** The host paused it: nobody joins, leaves, submits or takes back work. */
+    onHold: boolean('on_hold').notNull().default(false),
     createdBy: text('created_by').notNull().references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -262,6 +262,29 @@ describe('participating', () => {
   });
 });
 
+describe('on hold', () => {
+  it('stops everything participants do, until it is resumed; the work is still checked', async () => {
+    const id = await make({ kind: 'product', tasks: TWO });
+    const entry = await sent(id, nisha);
+    await join(id, anjali).expect(200);
+    const edit = (changes: object) =>
+      send('patch', `/contests/${id}`, admin, { ...BASE, kind: 'product', tasks: TWO.map((task, index) => ({ ...task, id: tasksOf.get(id)![index]! })), ...changes });
+    expect((await edit({ onHold: true }).expect(200)).body.data.status).toBe('on_hold');
+    expect(await read(id, nisha)).toMatchObject({ status: 'on_hold', submit: { open: false }, entries: [{ canDelete: false }] });
+    expect(await read(id, anjali)).toMatchObject({ canLeave: false });
+    for (const refused of [
+      work(id, nisha, { task: 1 }), send('delete', `/contests/entries/${entry}`, nisha), send('delete', `/contests/${id}/join`, anjali), join(id, meera),
+    ]) expect((await refused.expect(409)).body.error.message).toBe('The host has put this contest on hold.');
+    const live = (await send('get', '/contests?view=live', nisha).expect(200)).body.data.items as Array<{ status: string }>;
+    expect(live.map((each) => each.status)).toEqual(['on_hold']);
+    await decide(entry, rahul).expect(200);
+    expect((await edit({}).expect(200)).body.data.status).toBe('live');
+    await work(id, nisha, { task: 1 }).expect(201);
+    await edit({ onHold: true }).expect(200);
+    await send('post', `/contests/${id}/end`, admin).expect(200); // can be ended while it waits
+  });
+});
+
 describe('a product image for each task', () => {
   const upload = (id: string, cookie: string, task = 0, file = PNG) =>
     ctx.http().post(`${API}/contests/${id}/tasks/${tasksOf.get(id)![task]}/image`).set('Origin', ORIGIN).set('Cookie', cookie).attach('file', file, 'shampoo.png');

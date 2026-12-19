@@ -76,6 +76,17 @@ Once someone joined: product or service stays, and so does their salon. Once wor
 the tasks it is for stay. Other tasks can be changed, added and taken out.
 An ended contest cannot be edited.
 
+The edit form does not show the start, end and participation fields. The host chooses what to do with the contest instead:
+
+| Choice | What it does |
+| --- | --- |
+| As it is | Nothing; a contest on hold resumes |
+| Extend | A later end. One that had finished is live again |
+| Open participation | A new time for participation to close, no later than the end |
+| On hold (`on_hold`) | Participants cannot join, leave, submit or take back work. The work already in is still checked, and the end does not move |
+
+Extending or opening participation also resumes a contest on hold. The start cannot be changed in the form.
+
 ## Endpoints (`/contests`)
 
 `GET /` (`view` `live`, `all` or `ended`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
