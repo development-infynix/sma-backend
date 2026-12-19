@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
 import type { Actor } from '../auth/actor.js';
 import { CurrentActor } from '../common/actor.decorator.js';
 import { Roles } from '../common/roles.decorator.js';
-import { ApplicationsDto, PointsHistoryDto, PointsMonthDto, StarRuleDto } from './points.dto.js';
+import { ApplicationsDto, PointsHistoryDto, PointsMonthDto, StarRuleDto, StarsQueryDto } from './points.dto.js';
 import { PointsService } from './points.service.js';
 
 /**
@@ -33,8 +33,8 @@ export class PointsController {
 
   @Get('stars')
   @Roles('admin', 'cluster', 'manager', 'staff')
-  stars(@CurrentActor() actor: Actor) {
-    return this.points.stars(actor);
+  stars(@CurrentActor() actor: Actor, @Query() query: StarsQueryDto) {
+    return this.points.stars(actor, query.q);
   }
 
   @Put('stars')

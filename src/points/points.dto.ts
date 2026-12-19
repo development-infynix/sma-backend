@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDefined, IsIn, IsInt, IsOptional, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { IsBoolean, IsDefined, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 export class PointsMonthDto {
   @IsOptional()
@@ -75,6 +75,14 @@ export class HikeDto {
   @Min(1, { message: 'Stars are at least 1.' })
   @Max(1000, { message: 'Stars are at most 1000.' })
   stars!: number | null;
+}
+
+/** GET /points/stars: search by name or salon. */
+export class StarsQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
 }
 
 /** PUT /points/stars (admin). Points null: no stars are given. */

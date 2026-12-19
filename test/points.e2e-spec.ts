@@ -452,4 +452,20 @@ describe('points to stars', () => {
     expect(all).not.toContain('u_admin');
     expect(all).not.toContain('h1');
   });
+
+  it('searches by name or salon, within what the reader reaches', async () => {
+    const find = async (q: string, cookie = admin) =>
+      (await get(`/points/stars?q=${encodeURIComponent(q)}`, cookie).expect(200)).body.data.people as Array<{ id: string; name: string; salonName: string | null }>;
+    const everyone = await find('');
+    const nishaRow = everyone.find((person) => person.id === 'st1')!;
+    expect((await find(` ${nishaRow.name.slice(0, 4).toUpperCase()} `)).map((person) => person.id)).toContain('st1');
+    const salon = await find(nishaRow.salonName!);
+    expect(salon.map((person) => person.id)).toEqual(expect.arrayContaining(['m1', 'st1']));
+    expect(salon.length).toBeLessThan(everyone.length);
+    for (const nobody of ['%', '_', 'zzzz']) expect(await find(nobody)).toEqual([]);
+    const other = everyone.find((person) => person.id === 'm2')!;
+    expect((await find(other.name)).map((person) => person.id)).toContain('m2');
+    expect((await find(other.name, anjali)).map((person) => person.id)).not.toContain('m2');
+    await get(`/points/stars?q=${'x'.repeat(101)}`, admin).expect(400);
+  });
 });

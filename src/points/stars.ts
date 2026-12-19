@@ -57,9 +57,10 @@ export async function settleStars(client: PoolClient): Promise<void> {
   );
 }
 
-/** Everyone who earns (admin), the people of the reader's salons and themselves (managers), or only themselves (staff). */
-export async function readStars(client: Pool | PoolClient, actor: Actor): Promise<StarsView> {
+/** Everyone who earns (admin), the people of the reader's salons and themselves (managers), or only themselves (staff). `q`: only those whose name or salon has it. */
+export async function readStars(client: Pool | PoolClient, actor: Actor, q?: string): Promise<StarsView> {
   const salonIds = actor.role === 'admin' ? null : actor.role === 'staff' ? [] : actor.salonIds;
+  const search = q?.trim() ? `%${q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   const [rule, people] = await Promise.all([
     readStarRule(client),
     client.query<StarPerson>(
@@ -80,8 +81,9 @@ export async function readStars(client: Pool | PoolClient, actor: Actor): Promis
        ) had
        where u.active and u.role in ('staff', 'manager', 'cluster')
          and ($1::text[] is null or u.id = $2 or (u.role <> 'cluster' and w.id = any($1::text[])))
+         and ($3::text is null or u.name ilike $3 or w.name ilike $3)
        order by had.stars desc, progress desc, u.name, u.id`,
-      [salonIds, actor.id],
+      [salonIds, actor.id, search],
     ),
   ]);
   return { rule, people: people.rows };

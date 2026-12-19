@@ -93,6 +93,6 @@ Staff never see other people's points.
 | `GET /points/insights?month=` | admin, cluster, manager | The month's figures (no screen reads them now), at the reader's salons only |
 | `GET /points/people/:userId?month=&page=` | admin, cluster, manager | That person's awards, 100 a page, every month unless one is given. Admin: anyone; others: at the reader's salons (`OUT_OF_SCOPE` otherwise) |
 | `GET /points/rules` | admin, cluster, manager, staff | Each checklist with its items' points, and the applications |
-| `GET /points/stars` | admin, cluster, manager, staff | The rule, and each person's progress and stars. Admin: everyone; managers: their salons' people and themselves; staff: themselves |
+| `GET /points/stars?q=` | admin, cluster, manager, staff | The rule, and each person's progress and stars. Admin: everyone; managers: their salons' people and themselves; staff: themselves. `q`: only names or salons with it |
 | `PUT /points/stars` | admin | `{points, hike: {on, stars}}`; answers as the GET |
 | `PUT /points/applications` | admin | Every application: on or off, and points (`deepClean` may be left out: unchanged) |

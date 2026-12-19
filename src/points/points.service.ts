@@ -242,8 +242,8 @@ export class PointsService {
     return { checklists: result.rows, applications, stars };
   }
 
-  stars(actor: Actor): Promise<StarsView> {
-    return readStars(this.pool, actor);
+  stars(actor: Actor, q?: string): Promise<StarsView> {
+    return readStars(this.pool, actor, q);
   }
 
   async saveStars(actor: Actor, rule: StarRule): Promise<StarsView> {
