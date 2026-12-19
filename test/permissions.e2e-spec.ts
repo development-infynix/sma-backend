@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { API, createTestContext, login, ORIGIN, type TestContext } from './harness.js';
 
 const DEFAULTS = {
-  cluster: ['dashboard', 'sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'checklists', 'sales:targets', 'sales:payments'],
+  cluster: ['sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'checklists', 'sales:targets', 'sales:payments'],
   manager: ['sales', 'clients', 'calendar', 'notices', 'deepclean', 'contests', 'checklists', 'sales:targets', 'sales:payments'],
   staff: ['calendar', 'notices'],
   hr: ['leaves'],
@@ -46,7 +46,7 @@ describe('BR-42 menu permissions', () => {
   it('only admin reads or changes them', async () => {
     for (const cookie of [cluster, manager, staff]) {
       expect((await get('/permissions', cookie).expect(403)).body.error.code).toBe('FORBIDDEN');
-      await save('staff', ['calendar', 'dashboard'], cookie).expect(403);
+      await save('staff', ['calendar'], cookie).expect(403);
     }
     expect((await get('/permissions', admin)).body.data).toEqual(DEFAULTS);
   });
@@ -57,6 +57,7 @@ describe('BR-42 menu permissions', () => {
     ['manager', []],
     ['manager', ['settings']],
     ['manager', ['approvals']], // removed menus
+    ['cluster', ['dashboard']], // a fixed screen, not a permission
     ['manager', ['staff']],
     ['manager', ['calendar', 'calendar']],
     ['manager', 'calendar'],
@@ -106,7 +107,7 @@ describe('BR-42 menu permissions', () => {
   it('Settings is no menu permission: managers keep their accounts and log, within their scope', async () => {
     const before = (await get('/users', manager).expect(200)).body.data;
     await save('manager', ['sales', 'sales:payments']).expect(200);
-    await save('cluster', ['dashboard']).expect(200);
+    await save('cluster', ['calendar']).expect(200);
     for (const cookie of [manager, cluster, admin]) {
       await get('/users', cookie).expect(200);
       await get('/settings/logs', cookie).expect(200);
@@ -117,7 +118,7 @@ describe('BR-42 menu permissions', () => {
   });
 
   it('every menu on gives staff no account access', async () => {
-    await save('staff', ['dashboard', 'sales', 'sales:payments', 'contests']).expect(200);
+    await save('staff', ['sales', 'sales:payments', 'contests']).expect(200);
     await get('/users', staff).expect(403);
     await get('/permissions', staff).expect(403);
   });

@@ -5,5 +5,6 @@ import { DeepCleanService } from './deepclean.service.js';
 @Module({
   controllers: [DeepCleanController],
   providers: [DeepCleanService],
+  exports: [DeepCleanService],
 })
 export class DeepCleanModule {}

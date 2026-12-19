@@ -143,7 +143,7 @@ Sidebar on ≥ 960 px, top bar + bottom tabs below. Nav shows `actor.menus` (BR-
 | Route | Screen | admin | cluster | manager | staff |
 |---|---|---|---|---|---|
 | `/login` | Login | ✓ | ✓ | ✓ | ✓ |
-| `/dashboard` | Dashboard | ✓ chain | ✓ cluster | – | – |
+| `/dashboard` | Dashboard (dashboard.md) | ✓ chain | ✓ own salons | – | – |
 | `/today` | Today (4 gated steps) | – | – | ✓ | – |
 | `/sales` | Sales | ✓ (targets/upload tabs) | ✓ (pace) | ✓ (my sales) | – |
 | `/records` | Records browser | ✓ all | ✓ cluster | – | – |
@@ -168,8 +168,8 @@ If this menu is off, the first menu the person has (`landingRoute(actor)`, BR-42
 
 | Role | Redirect |
 |---|---|
-| `admin` | `/sales` (until Dashboard is built) |
-| `cluster` | `/sales` (until Dashboard is built) |
+| `admin` | `/dashboard` |
+| `cluster` | `/dashboard` |
 | `manager` | `/today` |
 | `staff` | `/tasks` |
 
@@ -199,7 +199,7 @@ Every endpoint in `scope.md` §6.2, with the guard it must carry. `scoped` = §4
 | `GET /records/:salonId/:date` | `@Roles('admin','cluster','manager')`, scoped |
 | `GET /records`, `GET /records/history` | scoped / `@Roles('manager')` for history; never `staff` |
 | `GET /records/pending` | `@Roles('admin','cluster')` |
-| `GET /dashboard` | `@Roles('admin','cluster')` |
+| `GET /dashboard` | `@Roles('admin','cluster')`, scoped |
 | `GET /sales`, `GET /sales/performance` | scoped |
 | `POST /sales/manual`, `/sales/import/preview`, `/sales/import/commit`, `GET /sales/template` | `@Roles('admin')` |
 | `GET /targets` | `@Roles('admin','cluster')` |

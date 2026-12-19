@@ -8,6 +8,7 @@ import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { DatabaseModule } from './db/database.module.js';
 import { CalendarModule } from './calendar/calendar.module.js';
 import { ContestsModule } from './contests/contests.module.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
 import { DeepCleanModule } from './deepclean/deepclean.module.js';
 import { ClientsModule } from './clients/clients.module.js';
 import { ChecklistsModule } from './checklists/checklists.module.js';
@@ -44,6 +45,7 @@ import { storageOptions } from './storage/storage.options.js';
     PointsModule,
     DeepCleanModule,
     ContestsModule,
+    DashboardModule,
   ],
   controllers: [HealthController],
   providers: [

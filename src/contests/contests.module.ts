@@ -7,5 +7,6 @@ import { ContestsService } from './contests.service.js';
   imports: [SettingsLogModule],
   controllers: [ContestsController],
   providers: [ContestsService],
+  exports: [ContestsService],
 })
 export class ContestsModule {}

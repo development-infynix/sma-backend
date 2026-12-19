@@ -7,5 +7,6 @@ import { RecordsService } from '../records/records.service.js';
 @Module({
   controllers: [ChecklistsController, RecordsController],
   providers: [ChecklistsService, RecordsService],
+  exports: [RecordsService],
 })
 export class ChecklistsModule {}
