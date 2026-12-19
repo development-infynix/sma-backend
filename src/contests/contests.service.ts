@@ -36,6 +36,8 @@ export type ContestSummary = {
   targetQty: number;
   startDate: string;
   endDate: string;
+  /** The last day to join. */
+  joinBy: string;
   description: string;
   /** The product, as a short-lived link; null: none. */
   image: { url: string; name: string } | null;
@@ -52,7 +54,14 @@ export type ContestSummary = {
   canManage: boolean;
   /** Not checked yet: at the reader's salons, or for a participant their own. */
   waiting: number;
-  /** The reader's own count now; null: they do not take part. */
+  /** How many have joined, at every salon. */
+  joined: number;
+  /** The reader; null: never joined, or left. */
+  me: 'joined' | 'removed' | null;
+  canJoin: boolean;
+  /** Only until they send in work. */
+  canLeave: boolean;
+  /** The reader's own count now; null: they have not joined. */
   mine: Progress | null;
 };
 
@@ -77,9 +86,11 @@ export type ContestEntry = {
 };
 
 export type Contest = ContestSummary & {
-  /** Admin, cluster managers and whoever hosts it: everyone at their salons. Others: themselves. */
+  /** Everyone who joined, for every reader. */
   participants: ContestParticipant[];
-  /** Waiting ones first, then newest; at most 300. */
+  /** Those the host removed; empty for anyone who does not manage it. */
+  removed: ContestPerson[];
+  /** Admin, cluster managers and whoever hosts it: from their salons. Others: their own. Waiting ones first, then newest; at most 300. */
   entries: ContestEntry[];
   /** Whether the reader may send in work now, and for which days. */
   submit: { open: boolean; days: string[]; photoRequired: boolean; billRequired: boolean };
@@ -95,6 +106,7 @@ type Row = {
   target_qty: number;
   start_date: string;
   end_date: string;
+  join_by: string;
   points: number | null;
   description: string;
   image: EntryPhoto | null;
@@ -105,6 +117,8 @@ type Row = {
   salon_names: string[];
   waiting: number;
   in_scope: boolean;
+  joined: number;
+  me: 'joined' | 'removed' | null;
 };
 type EntryRow = { contest_id: string; salon_id: string; user_id: string; date: string; qty: number; status: EntryStatus };
 
@@ -127,20 +141,26 @@ const runsAt = (salons: string) => `(not exists (select 1 from contest_salons x 
   or exists (select 1 from contest_salons x where x.contest_id = c.id and x.salon_id = any(${salons}::text[])))`;
 /** It runs at one of the reader's salons; someone with no salon has none. */
 const IN_SCOPE = `(cardinality($1::text[]) > 0 and ${runsAt('$1')})`;
+/** Work of someone the host removed is kept, but seen and counted nowhere. */
+const COUNTS = `exists (select 1 from contest_participants p where p.contest_id = e.contest_id and p.user_id = e.user_id and p.removed_at is null)`;
 /** $1: the reader's salons, $2: the reader, $3: they organise contests. */
-const SELECT = `select c.id, c.title, c.kind, c.item, c.target_qty, c.start_date::text as start_date, c.end_date::text as end_date,
+const SELECT = `select c.id, c.title, c.kind, c.item, c.target_qty, c.start_date::text as start_date, c.end_date::text as end_date, c.join_by::text as join_by,
     c.points, c.description, c.image, c.active, c.created_by, cb.name as created_by_name, ${IN_SCOPE} as in_scope,
     array(select x.salon_id from contest_salons x where x.contest_id = c.id order by x.salon_id) as salon_ids,
     array(select s.name from contest_salons x join salons s on s.id = x.salon_id
           where x.contest_id = c.id and s.id = any($1::text[]) order by s.name) as salon_names,
-    (select count(*)::int from contest_entries e where e.contest_id = c.id and e.status = 'pending'
-       and (case when $3::boolean then e.salon_id = any($1::text[]) else e.user_id = $2::text end)) as waiting
+    (select count(*)::int from contest_entries e where e.contest_id = c.id and e.status = 'pending' and ${COUNTS}
+       and (case when $3::boolean then e.salon_id = any($1::text[]) else e.user_id = $2::text end)) as waiting,
+    (select count(*)::int from contest_participants p join users u on u.id = p.user_id and u.active
+     where p.contest_id = c.id and p.removed_at is null) as joined,
+    (select case when p.removed_at is null then 'joined' else 'removed' end from contest_participants p
+     where p.contest_id = c.id and p.user_id = $2::text) as me
   from contests c join users cb on cb.id = c.created_by`;
 
 /**
  * Contests (docs/contests.md): admin hosts them, and where admin allows it cluster and salon managers for their salons; staff, and salon managers
- * in product contests, send in their own work; the cluster manager or admin checks each entry once.
- * Who takes part, their progress and a contest's status are worked out when read.
+ * in product contests, join and send in their own work; the cluster manager or admin checks each entry once.
+ * Progress and a contest's status are worked out when read.
  */
 @Injectable()
 export class ContestsService {
@@ -194,7 +214,7 @@ export class ContestsService {
     const month = monthParam ?? todayInKolkata().slice(0, 7);
     const result = await this.pool.query<Omit<MyContests, 'month'>>(
       `select coalesce(sum(a.points), 0)::int as points, count(a.id)::int as hits,
-              (select count(*)::int from contest_entries e where e.user_id = $1 and e.status = 'pending') as waiting
+              (select count(*)::int from contest_entries e where e.user_id = $1 and e.status = 'pending' and ${COUNTS}) as waiting
        from point_awards a
        where a.user_id = $1 and a.source = 'contest'
          and a.earned_on >= $2::date and a.earned_on < ($2::date + interval '1 month')::date`,
@@ -226,12 +246,13 @@ export class ContestsService {
   async create(actor: Actor, input: ContestDto): Promise<Contest> {
     this.check(actor, input);
     if (input.endDate < todayInKolkata()) throw invalid('A new contest cannot already be over.');
+    if (input.joinBy < todayInKolkata()) throw invalid('The last day to participate cannot be in the past.');
     return this.inTransaction(async (client) => {
       if (!this.mayHost(actor, await readContestSettings(client))) throw forbidden('Admin has not allowed you to create contests.');
       const id = randomUUID();
       await client.query(
-        `insert into contests (id, title, kind, item, target_qty, start_date, end_date, points, description, created_by)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        `insert into contests (id, title, kind, item, target_qty, start_date, end_date, join_by, points, description, created_by)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [id, ...this.columns(input), actor.id],
       );
       await this.saveSalons(client, id, input.salonIds);
@@ -239,7 +260,7 @@ export class ContestsService {
     });
   }
 
-  /** What has been sent in must still fit: the same kind, its dates inside, its salons kept. */
+  /** Those who joined and what was sent in must still fit: the same kind, its dates inside, its salons kept. */
   async edit(actor: Actor, id: string, input: ContestDto): Promise<Contest> {
     this.check(actor, input);
     let unused: EntryPhoto | null = null;
@@ -253,6 +274,15 @@ export class ContestsService {
         [id],
       );
       const { first, last, salons } = used.rows[0]!;
+      if (row.joined && input.kind !== row.kind) throw conflict('People have joined, so product or service cannot change.');
+      if (input.salonIds.length) {
+        const left = await client.query(
+          `select 1 from contest_participants p join users u on u.id = p.user_id and u.active
+           where p.contest_id = $1 and p.removed_at is null and p.salon_id <> all($2::text[]) limit 1`,
+          [id, input.salonIds],
+        );
+        if (left.rowCount) throw conflict('Someone from a salon you took out has joined. Keep that salon, or remove them first.');
+      }
       if (first && last) {
         if (input.kind !== row.kind) {
           throw conflict('Work has been sent in, so product or service cannot change.');
@@ -264,7 +294,7 @@ export class ContestsService {
       }
       await client.query(
         `update contests set title = $2, kind = $3, item = $4, target_qty = $5,
-                start_date = $6, end_date = $7, points = $8, description = $9 where id = $1`,
+                start_date = $6, end_date = $7, join_by = $8, points = $9, description = $10 where id = $1`,
         [id, ...this.columns(input)],
       );
       // Only a product has an image.
@@ -331,6 +361,69 @@ export class ContestsService {
     return { id };
   }
 
+  /** Open from when it is created to its last day to join, also before it starts. */
+  join(actor: Actor, id: string): Promise<Contest> {
+    return this.inTransaction(async (client) => {
+      const row = await this.lock(client, actor, id, 'share');
+      if (row.me === 'joined') return this.read(client, actor, id);
+      if (row.me === 'removed') throw forbidden('The host removed you from this contest. Only they can add you back.');
+      const person = await this.eligible(client, id, actor.id);
+      if (!person) throw this.notEligible(row, actor);
+      if (!this.running(row)) throw locked('This contest is over.');
+      if (row.join_by < todayInKolkata()) throw locked('The last day to participate has passed.');
+      await client.query(
+        'insert into contest_participants (contest_id, user_id, salon_id) values ($1, $2, $3) on conflict do nothing',
+        [id, actor.id, person.salonId],
+      );
+      return this.read(client, actor, id);
+    });
+  }
+
+  leave(actor: Actor, id: string): Promise<Contest> {
+    return this.inTransaction(async (client) => {
+      // `update`, so no work comes in meanwhile.
+      const row = await this.lock(client, actor, id, 'update');
+      if (row.me !== 'joined') throw conflict('You have not joined this contest.');
+      if (!this.running(row)) throw locked('This contest is over.');
+      const sent = await client.query('select 1 from contest_entries where contest_id = $1 and user_id = $2 limit 1', [id, actor.id]);
+      if (sent.rowCount) throw locked('You have submitted work, so only the host can remove you.');
+      await client.query('delete from contest_participants where contest_id = $1 and user_id = $2', [id, actor.id]);
+      return this.read(client, actor, id);
+    });
+  }
+
+  /** Their work stops counting; points already given stay. */
+  removeParticipant(actor: Actor, id: string, userId: string): Promise<Contest> {
+    return this.inTransaction(async (client) => {
+      await this.lockToManage(client, actor, id);
+      const removed = await client.query(
+        `update contest_participants set removed_at = now(), removed_by = $3
+         where contest_id = $1 and user_id = $2 and removed_at is null`,
+        [id, userId, actor.id],
+      );
+      if (!removed.rowCount) throw fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'They are not in this contest any more.');
+      return this.read(client, actor, id);
+    });
+  }
+
+  /** With the work they had sent in; also after the last day to join. */
+  addBack(actor: Actor, id: string, userId: string): Promise<Contest> {
+    return this.inTransaction(async (client) => {
+      await this.lockToManage(client, actor, id);
+      const person = await this.eligible(client, id, userId);
+      if (!person) throw conflict('They can no longer take part in this contest.');
+      const back = await client.query(
+        `update contest_participants set removed_at = null, removed_by = null, salon_id = $3
+         where contest_id = $1 and user_id = $2 and removed_at is not null`,
+        [id, userId, person.salonId],
+      );
+      if (!back.rowCount) throw fail(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, 'They were not removed from this contest.');
+      // The target may have been lowered meanwhile.
+      await awardContestPoints(client, id);
+      return this.read(client, actor, id);
+    });
+  }
+
   /** Sends in the caller's own work. */
   async submit(
     actor: Actor,
@@ -383,6 +476,7 @@ export class ContestsService {
     return this.inTransaction(async (client) => {
       const entry = await this.lockEntry(client, actor, entryId);
       if (entry.status !== 'pending') throw locked(`It was already ${entry.status}.`);
+      if (!entry.counts) throw locked('They were removed from the contest, so their work is not checked.');
       await client.query('update contest_entries set status = $2, verified_by = $3, verified_at = now() where id = $1', [entryId, decision, actor.id]);
       if (decision === 'verified') await awardContestPoints(client, entry.contest_id);
       return this.read(client, actor, entry.contest_id);
@@ -394,8 +488,8 @@ export class ContestsService {
     return this.inTransaction(async (client) => {
       await this.lock(client, actor, id, 'update');
       const updated = await client.query(
-        `update contest_entries set status = 'verified', verified_by = $2, verified_at = now()
-         where contest_id = $1 and status = 'pending' and salon_id = any($3::text[])`,
+        `update contest_entries e set status = 'verified', verified_by = $2, verified_at = now()
+         where contest_id = $1 and status = 'pending' and salon_id = any($3::text[]) and ${COUNTS}`,
         [id, actor.id, actor.salonIds],
       );
       if (updated.rowCount) await awardContestPoints(client, id);
@@ -408,6 +502,8 @@ export class ContestsService {
     if (actor.role !== 'admin' && !input.salonIds.length) throw invalid('Choose at least one salon.');
     if (!isDate(input.startDate) || !isDate(input.endDate)) throw invalid('Use a real date (YYYY-MM-DD).');
     if (input.endDate < input.startDate) throw invalid('It must end on or after the day it starts.');
+    if (!isDate(input.joinBy)) throw invalid('Use a real date (YYYY-MM-DD).');
+    if (input.joinBy > input.endDate) throw invalid('The last day to participate must be on or before the day it ends.');
     if (daysBetween(input.startDate, input.endDate) > 366) throw invalid('A contest is at most a year long.');
   }
 
@@ -419,6 +515,7 @@ export class ContestsService {
       input.targetQty,
       input.startDate,
       input.endDate,
+      input.joinBy,
       input.points,
       input.description,
     ];
@@ -438,14 +535,10 @@ export class ContestsService {
   ): Promise<ContestPerson> {
     const row = await this.lock(client, actor, id, 'share');
     const settings = await readContestSettings(client);
-    const person = (await this.roster(client, actor, id)).find((each) => each.userId === actor.id);
-    if (!person) {
-      throw fail(
-        HttpStatus.FORBIDDEN,
-        ErrorCodes.ROLE_NOT_ELIGIBLE,
-        row.kind === 'service' && actor.role === 'manager' ? 'Only staff take part in a service contest.' : 'You do not take part in this contest.',
-      );
-    }
+    const person = await this.eligible(client, id, actor.id);
+    if (!person) throw this.notEligible(row, actor);
+    if (row.me === 'removed') throw forbidden('The host removed you from this contest.');
+    if (!row.me) throw conflict('Participate in the contest first.');
     const today = todayInKolkata();
     const dates = this.dates(row);
     if (!eligibleDays(dates, today).includes(input.date)) {
@@ -492,7 +585,8 @@ export class ContestsService {
       user_id: string;
       status: EntryStatus;
       photos: EntryPhoto[];
-    }>('select contest_id, salon_id, user_id, status, photos from contest_entries where id = $1 for update', [entryId]);
+      counts: boolean;
+    }>(`select contest_id, salon_id, user_id, status, photos, ${COUNTS} as counts from contest_entries e where id = $1 for update`, [entryId]);
     const row = entry.rows[0];
     if (!row) throw missing();
     assertSalonAccess(actor, row.salon_id);
@@ -508,18 +602,31 @@ export class ContestsService {
     return actor.role === 'admin' || (actor.role === 'cluster' && settings.clusterHost) || (actor.role === 'manager' && settings.managersHost);
   }
 
-  /** Everyone who takes part at the reader's salons: derived, never enrolled. */
-  private async roster(client: Pool | PoolClient, actor: Actor, id: string): Promise<ContestPerson[]> {
+  private notEligible(row: Row, actor: Actor): HttpException {
+    return fail(
+      HttpStatus.FORBIDDEN,
+      ErrorCodes.ROLE_NOT_ELIGIBLE,
+      row.kind === 'service' && actor.role === 'manager' ? 'Only staff take part in a service contest.' : 'You cannot take part in this contest.',
+    );
+  }
+
+  private running(row: Row): boolean {
+    const status = statusOf(this.dates(row), todayInKolkata());
+    return status === 'live' || status === 'upcoming';
+  }
+
+  /** The person, if their role and salon let them take part, whether or not they joined. */
+  private async eligible(client: Pool | PoolClient, id: string, userId: string): Promise<ContestPerson | undefined> {
     const result = await client.query<ContestPerson>(
       `select u.id as "userId", u.name, u.role, s.id as "salonId", s.name as "salonName"
        from contests c
-       join salons s on s.id = any($2::text[]) and not s.archived and ${runsAt('array[s.id]')}
-       join users u on u.active and ((u.role = 'staff' and u.salon_id = s.id) or (c.kind = 'product' and u.role = 'manager' and u.id = s.manager_id))
+       join salons s on not s.archived and ${runsAt('array[s.id]')}
+       join users u on u.id = $2 and u.active and ((u.role = 'staff' and u.salon_id = s.id) or (c.kind = 'product' and u.role = 'manager' and u.id = s.manager_id))
        where c.id = $1
-       order by s.name, u.role, u.name, u.id`,
-      [id, actor.salonIds],
+       order by s.name, s.id limit 1`,
+      [id, userId],
     );
-    return result.rows;
+    return result.rows[0];
   }
 
   private async read(client: Pool | PoolClient, actor: Actor, id: string): Promise<Contest> {
@@ -527,15 +634,20 @@ export class ContestsService {
     const row = await this.find(client, actor, id);
     const dates = this.dates(row);
     const settings = await readContestSettings(client);
-    const everyone = await this.roster(client, actor, id);
-    const takesPart = everyone.some((person) => person.userId === actor.id);
+    const people = await client.query<ContestPerson & { removed: boolean }>(
+      `select u.id as "userId", u.name, u.role, s.id as "salonId", s.name as "salonName", p.removed_at is not null as removed
+       from contest_participants p join users u on u.id = p.user_id and u.active join salons s on s.id = p.salon_id
+       where p.contest_id = $1 order by s.name, u.role, u.name, u.id`,
+      [id],
+    );
+    const pick = (removed: boolean) => people.rows.filter((each) => each.removed === removed).map(({ userId, name, role, salonId, salonName }) => ({ userId, name, role, salonId, salonName }));
+    const joined = pick(false);
     const seesAll = organises(actor) || this.manages(actor, row);
-    const visible = `e.contest_id = $1 and (e.user_id = $4::text or ($2::boolean and e.salon_id = any($3::text[])))`;
+    const visible = `e.contest_id = $1 and (e.user_id = $4::text or ($2::boolean and e.salon_id = any($3::text[]))) and ${COUNTS}`;
     const params = [id, seesAll, actor.salonIds, actor.id];
-    const counted = await client.query<EntryRow & { name: string; role: Role; salon_name: string; active: boolean }>(
-      `select e.contest_id, e.salon_id, e.user_id, e.date::text as date, e.qty, e.status, u.name, u.role, u.active, s.name as salon_name
-       from contest_entries e join users u on u.id = e.user_id join salons s on s.id = e.salon_id where ${visible}`,
-      params,
+    const counted = await client.query<EntryRow>(
+      `select contest_id, salon_id, user_id, date::text as date, qty, status from contest_entries e where contest_id = $1 and ${COUNTS}`,
+      [id],
     );
     const entries = await client.query<
       Omit<ContestEntry, 'photos' | 'canDelete' | 'verifiedAt'> & { verifiedAt: Date | null; photos: EntryPhoto[] }
@@ -550,26 +662,21 @@ export class ContestsService {
        order by (e.status = 'pending') desc, e.date desc, e.created_at desc, e.id limit ${MAX_ENTRIES}`,
       params,
     );
-    // Those who moved salon keep what they sent in; someone deactivated is not shown.
-    const shown = seesAll ? [...everyone] : everyone.filter((person) => person.userId === actor.id);
-    for (const entry of counted.rows) {
-      if (!entry.active || shown.some((person) => person.userId === entry.user_id)) continue;
-      shown.push({ userId: entry.user_id, name: entry.name, role: entry.role, salonId: entry.salon_id, salonName: entry.salon_name });
-    }
     const awards = await client.query<{ user_id: string; points: number }>(
       `select user_id, points from point_awards where source = 'contest' and source_id = $1 and user_id = any($2::text[])`,
-      [id, shown.map((person) => person.userId)],
+      [id, joined.map((person) => person.userId)],
     );
     const earned = new Map(awards.rows.map((award) => [award.user_id, award.points]));
     const own = counted.rows.filter((entry) => entry.user_id === actor.id);
     const days = eligibleDays(dates, today);
     return {
       ...(await this.summary(actor, row, await readContestRule(client), own, today)),
-      participants: shown.map((person) => ({
+      participants: joined.map((person) => ({
         ...person,
         progress: progressOf(row.target_qty, counted.rows.filter((entry) => entry.user_id === person.userId)),
         earned: earned.get(person.userId) ?? null,
       })),
+      removed: this.manages(actor, row) ? pick(true) : [],
       entries: await Promise.all(
         entries.rows.map(async ({ photos, verifiedAt, ...entry }) => ({
           ...entry,
@@ -582,7 +689,7 @@ export class ContestsService {
         })),
       ),
       submit: {
-        open: takesPart && statusOf(dates, today) === 'live',
+        open: row.me === 'joined' && statusOf(dates, today) === 'live' && Boolean(await this.eligible(client, id, actor.id)),
         days,
         photoRequired: settings.photoRequired,
         billRequired: settings.billRequired,
@@ -603,6 +710,7 @@ export class ContestsService {
       targetQty: row.target_qty,
       startDate: row.start_date,
       endDate: row.end_date,
+      joinBy: row.join_by,
       description: row.description,
       image: row.image && (await this.link(row.image)),
       status: statusOf(this.dates(row), today),
@@ -613,7 +721,11 @@ export class ContestsService {
       createdBy: row.created_by_name,
       canManage: this.manages(actor, row),
       waiting: row.waiting,
-      mine: admits(row.kind, actor.role) ? progressOf(row.target_qty, own) : null,
+      joined: row.joined,
+      me: row.me,
+      canJoin: admits(row.kind, actor.role) && !row.me && this.running(row) && today <= row.join_by,
+      canLeave: row.me === 'joined' && this.running(row) && own.length === 0,
+      mine: row.me === 'joined' ? progressOf(row.target_qty, own) : null,
     };
   }
 

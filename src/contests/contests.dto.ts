@@ -48,6 +48,10 @@ export class ContestDto {
   @Matches(DAY, { message: 'Use a real date (YYYY-MM-DD).' })
   endDate!: string;
 
+  /** The last day to join. */
+  @Matches(DAY, { message: 'Choose the last day to participate.' })
+  joinBy!: string;
+
   /** Its own points, 0 for none; null: the default ones. */
   @ValidateIf((input: ContestDto) => input.points !== null)
   @IsInt({ message: 'Points are a whole number.' })

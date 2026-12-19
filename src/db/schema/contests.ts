@@ -7,7 +7,7 @@ export type EntryPhoto = { key: string; name: string; contentType: string };
 
 /**
  * A contest (docs/contests.md): a target for one service or product, met by each participant on their own,
- * for points. Who takes part follows `kind`: product, the salon managers and staff; service, staff only.
+ * for points. Who may join follows `kind`: product, the salon managers and staff; service, staff only.
  */
 export const contests = pgTable(
   'contests',
@@ -21,6 +21,8 @@ export const contests = pgTable(
     targetQty: integer('target_qty').notNull(),
     startDate: date('start_date').notNull(),
     endDate: date('end_date').notNull(),
+    /** The last day to join. */
+    joinBy: date('join_by').notNull(),
     /** Its own points (0: none); null: the default in Rewards, Applications. */
     points: integer('points'),
     description: text('description').notNull().default(''),
@@ -36,6 +38,7 @@ export const contests = pgTable(
     check('contests_kind_check', sql`${table.kind} in ('product', 'service')`),
     check('contests_target_check', sql`${table.targetQty} between 1 and 9999`),
     check('contests_dates_check', sql`${table.endDate} >= ${table.startDate}`),
+    check('contests_join_check', sql`${table.joinBy} <= ${table.endDate}`),
     check('contests_points_check', sql`${table.points} is null or ${table.points} >= 0`),
   ],
 );
@@ -48,6 +51,25 @@ export const contestSalons = pgTable(
     salonId: text('salon_id').notNull().references(() => salons.id),
   },
   (table) => [primaryKey({ columns: [table.contestId, table.salonId] })],
+);
+
+/** Who joined. Someone the host removed keeps their row, so only the host can bring them back. */
+export const contestParticipants = pgTable(
+  'contest_participants',
+  {
+    contestId: text('contest_id').notNull().references(() => contests.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id),
+    /** Theirs when they joined. */
+    salonId: text('salon_id').notNull().references(() => salons.id),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    removedBy: text('removed_by').references(() => users.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.contestId, table.userId] }),
+    index('contest_participants_user_idx').on(table.userId),
+    check('contest_participants_removed_check', sql`(${table.removedAt} is null) = (${table.removedBy} is null)`),
+  ],
 );
 
 /** One submission of a person's own work, checked once by the cluster manager or admin. */

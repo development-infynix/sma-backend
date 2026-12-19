@@ -7,16 +7,25 @@ checked, and earns points. It never pays money, and it does not count in Incenti
 
 | Who | What |
 | --- | --- |
-| Admin | Hosts: creates for every salon or some; edits, ends and deletes any; checks any work; the settings |
+| Admin | Hosts: creates for every salon or some; edits, ends and deletes any, and removes participants; checks any work; the settings |
 | Cluster manager with the Contests menu | Checks work from their salons. Hosts for their own salons once admin allows it |
 | Salon manager with the menu | Takes part in product contests only. Hosts for their own salon once admin allows it, without checking the work |
 | Staff with the menu | Take part in product and service contests |
 
-Cluster and salon managers edit, end and delete only what they created, also after hosting is switched off for them. A
+Cluster and salon managers edit, end and delete, and remove participants from, only what they created, also after hosting is switched off for them. A
 salon manager sees everyone's progress and work in a contest they host.
 
-Nobody enrols. Who takes part is worked out from the contest's `kind` and salons: the active staff, and for a
-product contest the salon's manager too. `contest_salons` with no rows means every salon, ones added later too.
+Who may join follows the contest's `kind` and salons: the active staff, and for a product contest the salon's manager too. `contest_salons` with no rows means every salon, ones added later too.
+
+## Participating
+
+- People join themselves (`contest_participants`), from when the contest is created until its last day to participate
+  (`join_by`, set by the host, on or before the end date). Work before they joined counts, within the rules below.
+- Everyone who can open the contest sees who joined and their progress. Photos and bill numbers stay with the person,
+  the host and whoever checks the work.
+- They can leave until they submit work. After that only the host can remove them.
+- Someone the host removed cannot join again; the host can add them back, also after the last day. Meanwhile their work is
+  kept, but is not shown, checked or counted. Points already given stay.
 
 ## The target
 
@@ -67,12 +76,12 @@ A change is in the activity log. Work already submitted stays as it is.
 
 ## Editing
 
-Once work is in: product or service stays, the dates must include the work, and its salons must stay.
+Once someone joined: product or service stays, and so does their salon. Once work is in, the dates must include it.
 An ended contest cannot be edited.
 
 ## Endpoints (`/contests`)
 
 `GET /` (`view` `live` or `all`), `GET /mine`, `GET|PUT /settings`, `GET /:id`, `POST /`, `PATCH /:id` (the whole
 contest), `POST|DELETE /:id/image`
-(multipart `file`), `POST /:id/end`, `DELETE /:id`, `POST /:id/entries` (multipart: `date`, `qty`, `note`, `photo`),
+(multipart `file`), `POST /:id/end`, `DELETE /:id`, `POST|DELETE /:id/join`, `POST|DELETE /:id/participants/:userId` (add back, remove), `POST /:id/entries` (multipart: `date`, `qty`, `note`, `photo`),
 `POST /:id/verify-all`, `PATCH /entries/:id/verify`, `DELETE /entries/:id`.

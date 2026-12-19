@@ -37,10 +37,17 @@ const send = (method: Method, path: string, cookie: string, body?: object) => {
 };
 const BASE = {
   title: 'Keratin push', kind: 'service', item: 'Keratin treatment', targetQty: 3,
-  startDate: addDays(today, -20), endDate: addDays(today, 10), points: 50, description: '', salonIds: [] as string[],
+  startDate: addDays(today, -20), endDate: addDays(today, 10), joinBy: addDays(today, 1), points: 50, description: '', salonIds: [] as string[],
 };
 const create = (cookie: string, changes: object = {}) => send('post', '/contests', cookie, { ...BASE, ...changes });
 const make = async (changes: object = {}, cookie = admin) => (await create(cookie, changes).expect(201)).body.data.id as string;
+const join = (id: string, cookie: string) => send('post', `/contests/${id}/join`, cookie);
+/** One Nisha has joined. */
+const joined = async (changes: object = {}) => {
+  const id = await make(changes);
+  await join(id, nisha).expect(200);
+  return id;
+};
 const read = async (id: string, cookie = admin) => (await send('get', `/contests/${id}`, cookie).expect(200)).body.data;
 const work = (id: string, cookie: string, fields: Record<string, string> = {}, photo: Buffer | null = PNG) => {
   const req = ctx.http().post(`${API}/contests/${id}/entries`).set('Origin', ORIGIN).set('Cookie', cookie);
@@ -49,6 +56,7 @@ const work = (id: string, cookie: string, fields: Record<string, string> = {}, p
 };
 /** Sends it in, and gives its id. */
 const sent = async (id: string, cookie: string, fields: Record<string, string> = {}) => {
+  await join(id, cookie).expect(200);
   const before = new Set(((await read(id, cookie)).entries as Array<{ id: string }>).map((entry) => entry.id));
   const after = (await work(id, cookie, fields).expect(201)).body.data.entries as Array<{ id: string }>;
   return after.find((entry) => !before.has(entry.id))!.id;
@@ -85,7 +93,8 @@ describe('running a contest', () => {
     await create(admin, { endDate: addDays(today, -1) }).expect(400);
     await create(admin, { startDate: addDays(today, 5), endDate: addDays(today, 4) }).expect(400);
     await create(admin, { startDate: '2026-02-31' }).expect(400);
-    await create(admin, { startDate: today, endDate: today }).expect(201); // one day is fine
+    await create(admin, { startDate: today, endDate: today, joinBy: today }).expect(201); // one day is fine
+    for (const joinBy of [addDays(today, -1), addDays(today, 11), '', undefined]) await create(admin, { joinBy }).expect(400);
     for (const bad of [{ targetQty: 0 }, { kind: 'other' }, { title: ' ' }, { points: -1 }]) await create(admin, bad).expect(400);
   });
 
@@ -116,6 +125,91 @@ describe('running a contest', () => {
     expect(await awards(id)).toEqual([]);
     await edit({ targetQty: 2 }).expect(200);
     expect(await awards(id)).toMatchObject([{ user_id: 'st1', points: 50 }]);
+  });
+});
+
+describe('participating', () => {
+  const people = (contest: { participants: Array<{ userId: string }> }) => contest.participants.map((person) => person.userId);
+  const take = (method: 'post' | 'delete', id: string, user: string, cookie = admin) => send(method, `/contests/${id}/participants/${user}`, cookie);
+
+  it('nobody is in until they join; then everyone sees them and their progress, not their proof', async () => {
+    const id = await make({ kind: 'product' });
+    expect(await read(id, nisha)).toMatchObject({ participants: [], joined: 0, me: null, canJoin: true, mine: null, submit: { open: false } });
+    expect(code(await work(id, nisha).expect(409))).toBe('CONFLICT');
+    const mine = (await join(id, nisha).expect(200)).body.data;
+    expect(mine).toMatchObject({ joined: 1, me: 'joined', canJoin: false, canLeave: true, mine: { count: 0 }, submit: { open: true } });
+    await join(id, nisha).expect(200); // twice is fine
+    await join(id, meera).expect(200);
+    await sent(id, nisha, { qty: '2' });
+    const other = await read(id, anjali); // not in it herself
+    expect(people(other).sort()).toEqual(['m4', 'st1']);
+    expect(other.participants.find((person: { userId: string }) => person.userId === 'st1').progress).toMatchObject({ count: 2 });
+    expect(other).toMatchObject({ entries: [], removed: [], me: null });
+    const listed = (await send('get', '/contests', anjali).expect(200)).body.data.items;
+    expect(listed[0]).toMatchObject({ joined: 2, canJoin: true });
+  });
+
+  it('only those it is for, until its last day to join, while it is not over', async () => {
+    const service = await make();
+    for (const who of [admin, rahul, anjali]) await join(service, who).expect(403);
+    expect((await read(service, anjali)).canJoin).toBe(false);
+    await join(await make({ salonIds: ['s2'] }), nisha).expect(403);
+    await join(await make({ startDate: addDays(today, 2) }), nisha).expect(200); // before it starts
+    await ctx.db.query('update contests set join_by = $2 where id = $1', [service, addDays(today, -1)]);
+    expect((await read(service, nisha)).canJoin).toBe(false);
+    expect(code(await join(service, nisha).expect(409))).toBe('RECORD_LOCKED');
+    const over = await make();
+    await send('post', `/contests/${over}/end`, admin).expect(200);
+    await join(over, nisha).expect(409);
+  });
+
+  it('leaving is possible until work is sent in', async () => {
+    const id = await joined();
+    expect((await send('delete', `/contests/${id}/join`, nisha).expect(200)).body.data).toMatchObject({ me: null, joined: 0, canJoin: true });
+    await send('delete', `/contests/${id}/join`, nisha).expect(409);
+    await sent(id, nisha);
+    expect((await read(id, nisha)).canLeave).toBe(false);
+    await send('delete', `/contests/${id}/join`, nisha).expect(409);
+  });
+
+  it('the host removes someone: their work stops counting, and only the host brings them back', async () => {
+    const id = await make();
+    const entry = await sent(id, nisha, { qty: '3' });
+    for (const who of [rahul, anjali, nisha]) await take('delete', id, 'st1', who).expect(403);
+    const without = (await take('delete', id, 'st1').expect(200)).body.data;
+    expect(without).toMatchObject({ participants: [], removed: [{ userId: 'st1' }], entries: [], joined: 0, waiting: 0 });
+    await take('delete', id, 'st1').expect(404);
+    expect(await read(id, nisha)).toMatchObject({ me: 'removed', canJoin: false, mine: null, entries: [], removed: [] });
+    await join(id, nisha).expect(403);
+    await work(id, nisha).expect(403);
+    await decide(entry, rahul).expect(409);
+    expect((await send('post', `/contests/${id}/verify-all`, rahul).expect(200)).body.data).toEqual({ changed: 0 });
+    const back = (await take('post', id, 'st1').expect(200)).body.data;
+    expect(back).toMatchObject({ participants: [{ userId: 'st1', progress: { count: 3 } }], removed: [], waiting: 1 });
+    await take('post', id, 'st1').expect(404);
+    await decide(entry, rahul).expect(200);
+    expect(await awards(id)).toHaveLength(1);
+  });
+
+  it('a target lowered while they were removed pays once they are back', async () => {
+    const id = await make();
+    await decide(await sent(id, nisha, { qty: '2' }), rahul).expect(200);
+    await take('delete', id, 'st1').expect(200);
+    await send('patch', `/contests/${id}`, admin, { ...BASE, targetQty: 2 }).expect(200);
+    expect(await awards(id)).toEqual([]);
+    await take('post', id, 'st1').expect(200);
+    expect(await awards(id)).toHaveLength(1);
+  });
+
+  it('once someone joined, its kind and their salon stay', async () => {
+    const id = await joined();
+    const edit = (changes: object) => send('patch', `/contests/${id}`, admin, { ...BASE, ...changes });
+    await edit({ kind: 'product' }).expect(409);
+    await edit({ salonIds: ['s2'] }).expect(409);
+    await edit({ salonIds: ['s1'], joinBy: addDays(today, 3) }).expect(200);
+    await take('delete', id, 'st1').expect(200);
+    await edit({ salonIds: ['s2'] }).expect(200);
+    await take('post', id, 'st1').expect(409); // it no longer runs at their salon
   });
 });
 
@@ -192,39 +286,36 @@ describe('hosting', () => {
 
 describe('sending in work', () => {
   it('staff in both kinds, the salon manager only in a product contest, each their own', async () => {
-    const service = await make();
-    const product = await make({ kind: 'product' });
+    const service = await joined();
+    const product = await joined({ kind: 'product' });
+    await join(product, anjali).expect(200);
     expect((await work(service, nisha).expect(201)).body.data).toMatchObject({ mine: { count: 1, pending: 1 }, entries: [{ userName: expect.any(String), note: 'B-104' }] });
     expect(code(await work(service, anjali).expect(403))).toBe('ROLE_NOT_ELIGIBLE');
     expect((await read(service, anjali)).mine).toBeNull();
     const own = (await work(product, anjali).expect(201)).body.data;
-    expect(own.participants.map((person: { userId: string }) => person.userId)).toEqual(['m1']);
+    expect(own.participants.map((person: { userId: string }) => person.userId).sort()).toEqual(['m1', 'st1']);
     expect(own.entries[0].photos[0].url).toContain('/api/v1/files');
     for (const who of [admin, rahul]) await work(product, who).expect(403);
     // Nobody in the same salon sees the other's.
     expect((await read(product, nisha)).entries).toEqual([]);
-    const all = (await read(service, rahul)).participants as Array<{ userId: string }>;
-    expect(all.map((person) => person.userId)).toEqual(expect.arrayContaining(['st1', 'st2', 'st3']));
-    expect(all.map((person) => person.userId)).not.toContain('m1');
-    expect(all.map((person) => person.userId)).not.toContain('st4');
   });
 
   it('only from its start, up to 14 days back, with a quantity from 1 to 50', async () => {
-    const id = await make();
+    const id = await joined();
     for (const date of [addDays(today, 1), addDays(today, -15)]) expect(code(await work(id, nisha, { date }).expect(400))).toBe('DAY_NOT_ELIGIBLE');
     await work(id, nisha, { date: addDays(today, -14) }).expect(201);
     for (const qty of ['0', '51', '1.5', '']) await work(id, nisha, { qty }).expect(400);
     await work(id, nisha, { note: 'x'.repeat(201) }).expect(400);
-    const recent = await make({ startDate: addDays(today, -1) });
+    const recent = await joined({ startDate: addDays(today, -1) });
     expect(code(await work(recent, nisha, { date: addDays(today, -2) }).expect(400))).toBe('DAY_NOT_ELIGIBLE');
-    const coming = await make({ startDate: addDays(today, 1) });
+    const coming = await joined({ startDate: addDays(today, 1) });
     expect(code(await work(coming, nisha).expect(400))).toBe('DAY_NOT_ELIGIBLE');
     const elsewhere = await make({ salonIds: ['s2'] });
     expect(code(await work(elsewhere, nisha).expect(403))).toBe('OUT_OF_SCOPE');
   });
 
   it('needs a photo and a bill while the settings say so', async () => {
-    const id = await make();
+    const id = await joined();
     expect(code(await work(id, nisha, {}, null).expect(400))).toBe('PROOF_REQUIRED');
     expect(code(await work(id, nisha, { note: ' ' }).expect(400))).toBe('BILL_REQUIRED');
     expect(code(await work(id, nisha, {}, Buffer.from('not a photo')).expect(415))).toBe('INVALID_IMAGE');

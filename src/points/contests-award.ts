@@ -16,6 +16,7 @@ export async function awardContestPoints(client: PoolClient, contestId: string):
      cross join lateral (
        select e.user_id, (array_agg(e.salon_id order by e.date desc, e.id))[1] as salon_id, sum(e.qty) as qty, max(e.date) as last
        from contest_entries e
+       join contest_participants cp on cp.contest_id = e.contest_id and cp.user_id = e.user_id and cp.removed_at is null
        where e.contest_id = c.id and e.status = 'verified'
        group by e.user_id
      ) p

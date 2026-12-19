@@ -379,6 +379,13 @@
       "when": 1797659980547,
       "tag": "0053_contest_image",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797662410690,
+      "tag": "0054_contest_participants",
+      "breakpoints": true
     }
   ]
 }

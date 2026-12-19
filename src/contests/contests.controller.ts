@@ -106,6 +106,34 @@ export class ContestsController {
     return this.contests.remove(actor, id);
   }
 
+  /** The caller joins, up to the contest's last day to. */
+  @Post(':id/join')
+  @Roles('manager', 'staff')
+  @HttpCode(HttpStatus.OK)
+  join(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.contests.join(actor, id);
+  }
+
+  @Delete(':id/join')
+  @Roles('manager', 'staff')
+  leave(@CurrentActor() actor: Actor, @Param('id') id: string) {
+    return this.contests.leave(actor, id);
+  }
+
+  /** Adds back someone the host removed. */
+  @Post(':id/participants/:userId')
+  @Roles('admin', 'cluster', 'manager')
+  @HttpCode(HttpStatus.OK)
+  addBack(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('userId') userId: string) {
+    return this.contests.addBack(actor, id, userId);
+  }
+
+  @Delete(':id/participants/:userId')
+  @Roles('admin', 'cluster', 'manager')
+  removeParticipant(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('userId') userId: string) {
+    return this.contests.removeParticipant(actor, id, userId);
+  }
+
   @Post(':id/verify-all')
   @Roles('admin', 'cluster')
   @HttpCode(HttpStatus.OK)
