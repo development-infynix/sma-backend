@@ -321,7 +321,9 @@ describe('hosting', () => {
   const canCreate = async (who: string) => (await send('get', '/contests', who).expect(200)).body.data.canCreate as boolean;
 
   it('cluster and salon managers only once admin allows them, each on their own', async () => {
-    expect((await send('get', '/contests/settings', admin).expect(200)).body.data).toEqual({ clusterHost: false, managersHost: false, proofRequired: true });
+    expect((await send('get', '/contests/settings', admin).expect(200)).body.data).toEqual({
+      clusterHost: false, managersHost: false, staffJoin: true, managersJoin: true, proofRequired: true,
+    });
     for (const who of [rahul, anjali, nisha]) {
       await send('get', '/contests/settings', who).expect(403);
       await settings({}, who).expect(403);
@@ -397,6 +399,23 @@ describe('sending in work', () => {
     tasksOf.set(coming, ['other']);
     tasksOf.set(id, ['other']);
     await work(id, nisha).expect(404);
+  });
+
+  it('who may join is a setting; those already in go on', async () => {
+    const service = await make();
+    const product = await joined({ kind: 'product' });
+    expect([(await read(service)).contestants, (await read(product)).contestants]).toEqual([['staff'], ['staff', 'manager']]);
+    await settings({ managersJoin: false }).expect(200);
+    expect(await read(product, anjali)).toMatchObject({ contestants: ['staff'], canJoin: false });
+    expect((await join(product, anjali).expect(403)).body.error.message).toBe('Admin has not allowed salon managers to participate in contests.');
+    await settings({}).expect(200); // left out: as saved
+    expect((await read(product, anjali)).canJoin).toBe(false);
+    await settings({ managersJoin: true, staffJoin: false }).expect(200);
+    await join(product, anjali).expect(200);
+    await join(service, anjali).expect(403); // a service contest never takes managers
+    await join(service, nisha).expect(403);
+    expect((await read(service, nisha)).contestants).toEqual([]);
+    await work(product, nisha).expect(201);
   });
 
   it('takes images, PDF and Excel as proof, needed while the settings say so; the note never is', async () => {

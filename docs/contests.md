@@ -15,7 +15,7 @@ own, with proof that is checked, and earns points for completing all of them. It
 Cluster and salon managers edit, end and delete, and remove participants from, only what they created, also after hosting is switched off for them. A
 salon manager sees everyone's progress and work in a contest they host.
 
-Who may join follows the contest's `kind` and salons: the active staff, and for a product contest the salon's manager too. `contest_salons` with no rows means every salon, ones added later too.
+Who may join follows the settings, and the contest's `kind` and salons: the active staff, and for a product contest the salon's manager too. `contest_salons` with no rows means every salon, ones added later too.
 
 ## Participating
 
@@ -66,7 +66,12 @@ given points later pays those who had already reached it at the next of these.
 | --- | --- | --- |
 | Cluster managers can host | `contests_cluster_host` | off |
 | Salon managers can host | `contests_managers_host` | off |
+| Staff can participate | `contests_staff_join` | on |
+| Salon managers can participate, in product contests only | `contests_managers_join` | on |
 | Proof required | `contests_photo_required` | on |
+
+Cluster managers never participate; the drawer shows them switched off. Switching staff or salon managers off stops new
+people joining: those already in a contest go on.
 
 A change is in the activity log. Work already submitted stays as it is.
 

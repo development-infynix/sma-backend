@@ -1,11 +1,15 @@
 import type { Pool, PoolClient } from 'pg';
 
-/** Who may host a contest beside admin, and whether submitted work needs proof (docs/contests.md). */
+/** Who may host a contest beside admin, who may join one, and whether submitted work needs proof (docs/contests.md). */
 export type ContestSettings = {
   /** Cluster managers may create contests for their salons. */
   clusterHost: boolean;
   /** Salon managers may create contests for their salon. */
   managersHost: boolean;
+  /** Staff may join. */
+  staffJoin: boolean;
+  /** Salon managers may join product contests; never service ones. */
+  managersJoin: boolean;
   proofRequired: boolean;
 };
 
@@ -13,6 +17,8 @@ export type ContestSettings = {
 const KEYS: Record<keyof ContestSettings, { key: string; usual: boolean }> = {
   clusterHost: { key: 'contests_cluster_host', usual: false },
   managersHost: { key: 'contests_managers_host', usual: false },
+  staffJoin: { key: 'contests_staff_join', usual: true },
+  managersJoin: { key: 'contests_managers_join', usual: true },
   proofRequired: { key: 'contests_photo_required', usual: true },
 };
 export const CONTEST_SETTINGS = Object.keys(KEYS) as Array<keyof ContestSettings>;
@@ -25,7 +31,7 @@ export async function readContestSettings(client: Pool | PoolClient): Promise<Co
   return Object.fromEntries(CONTEST_SETTINGS.map((name) => [name, saved.get(KEYS[name].key) ?? KEYS[name].usual])) as ContestSettings;
 }
 
-/** Entries already sent in stay as they are. */
+/** People who already joined, and entries already sent in, stay as they are. */
 export async function saveContestSettings(client: PoolClient, input: ContestSettings): Promise<void> {
   await client.query(
     `insert into settings (key, value) select * from unnest($1::text[], $2::text[])

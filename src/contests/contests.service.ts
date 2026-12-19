@@ -13,7 +13,7 @@ import { awardContestPoints } from '../points/contests-award.js';
 import { SettingsLogService } from '../settings-log/settings-log.service.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
-import type { ContestDto, ContestTaskDto } from './contests.dto.js';
+import type { ContestDto, ContestTaskDto, ContestSettingsDto } from './contests.dto.js';
 import {
   admits,
   progressOf,
@@ -36,6 +36,8 @@ export type ContestTask = {
   /** The reader's own work on it; null: none yet, or they have not joined. */
   mine: EntryStatus | null;
 };
+
+export type Contestant = 'staff' | 'manager';
 
 export type ContestSummary = {
   id: string;
@@ -69,6 +71,8 @@ export type ContestSummary = {
   joined: number;
   /** The reader; null: never joined, or left. */
   me: 'joined' | 'removed' | null;
+  /** Who may join now; those who joined before a setting changed stay in. */
+  contestants: Contestant[];
   canJoin: boolean;
   /** Only until they send in work. */
   canLeave: boolean;
@@ -225,7 +229,7 @@ export class ContestsService {
           )
         ).rows;
     return {
-      items: await Promise.all(rows.map((row) => this.summary(actor, row, rule, own.filter((entry) => entry.contest_id === row.id)))),
+      items: await Promise.all(rows.map((row) => this.summary(actor, row, rule, settings, own.filter((entry) => entry.contest_id === row.id)))),
       hasMore,
       canCreate: this.mayHost(actor, settings),
     };
@@ -255,9 +259,16 @@ export class ContestsService {
     return readContestSettings(this.pool);
   }
 
-  saveSettings(actor: Actor, input: ContestSettings): Promise<ContestSettings> {
+  saveSettings(actor: Actor, sent: ContestSettingsDto): Promise<ContestSettings> {
     return this.inTransaction(async (client) => {
       const before = await readContestSettings(client);
+      const input: ContestSettings = {
+        clusterHost: sent.clusterHost,
+        managersHost: sent.managersHost,
+        staffJoin: sent.staffJoin ?? before.staffJoin,
+        managersJoin: sent.managersJoin ?? before.managersJoin,
+        proofRequired: sent.proofRequired,
+      };
       const changes = CONTEST_SETTINGS.filter((name) => before[name] !== input[name]).map((name) => ({
         field: name,
         from: before[name] ? 'on' : 'off',
@@ -400,6 +411,9 @@ export class ContestsService {
       if (row.me === 'removed') throw forbidden('The host removed you from this contest. Only they can add you back.');
       const person = await this.eligible(client, id, actor.id);
       if (!person) throw this.notEligible(row, actor);
+      if (!this.contestants(row, await readContestSettings(client)).some((role) => role === actor.role)) {
+        throw forbidden(`Admin has not allowed ${actor.role === 'staff' ? 'staff' : 'salon managers'} to participate in contests.`);
+      }
       this.assertRunning(row);
       if (`${row.join_by} ${row.join_time}` < rightNow()) throw locked('Participation has closed.');
       await client.query(
@@ -656,6 +670,12 @@ export class ContestsService {
     return actor.role === 'admin' || (actor.role === 'cluster' && settings.clusterHost) || (actor.role === 'manager' && settings.managersHost);
   }
 
+  /** Who may join it now, by its kind and the settings. */
+  private contestants(row: Row, settings: ContestSettings): Contestant[] {
+    const allowed = { staff: settings.staffJoin, manager: settings.managersJoin };
+    return (['staff', 'manager'] as const).filter((role) => allowed[role] && admits(row.kind, role));
+  }
+
   private notEligible(row: Row, actor: Actor): HttpException {
     return fail(
       HttpStatus.FORBIDDEN,
@@ -727,7 +747,7 @@ export class ContestsService {
     const earned = new Map(awards.rows.map((award) => [award.user_id, award.points]));
     const own = counted.rows.filter((entry) => entry.user_id === actor.id);
     return {
-      ...(await this.summary(actor, row, await readContestRule(client), own)),
+      ...(await this.summary(actor, row, await readContestRule(client), settings, own)),
       participants: joined.map((person) => ({
         ...person,
         progress: progressOf(row.tasks.length, counted.rows.filter((entry) => entry.user_id === person.userId)),
@@ -756,7 +776,8 @@ export class ContestsService {
     return { start: `${row.start_date} ${row.start_time}`, end: `${row.end_date} ${row.end_time}`, active: row.active, onHold: row.on_hold };
   }
 
-  private async summary(actor: Actor, row: Row, rule: { on: boolean; points: number | null }, own: EntryRow[]): Promise<ContestSummary> {
+  private async summary(actor: Actor, row: Row, rule: { on: boolean; points: number | null }, settings: ContestSettings, own: EntryRow[]): Promise<ContestSummary> {
+    const contestants = this.contestants(row, settings);
     return {
       id: row.id,
       title: row.title,
@@ -786,7 +807,8 @@ export class ContestsService {
       waiting: row.waiting,
       joined: row.joined,
       me: row.me,
-      canJoin: admits(row.kind, actor.role) && !row.me && this.running(row) && rightNow() <= `${row.join_by} ${row.join_time}`,
+      contestants,
+      canJoin: contestants.some((role) => role === actor.role) && !row.me && this.running(row) && rightNow() <= `${row.join_by} ${row.join_time}`,
       canLeave: row.me === 'joined' && this.running(row) && own.length === 0,
       mine: row.me === 'joined' ? progressOf(row.tasks.length, own) : null,
     };
