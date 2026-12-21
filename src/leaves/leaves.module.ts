@@ -5,5 +5,6 @@ import { LeavesService } from './leaves.service.js';
 @Module({
   controllers: [LeavesController],
   providers: [LeavesService],
+  exports: [LeavesService],
 })
 export class LeavesModule {}

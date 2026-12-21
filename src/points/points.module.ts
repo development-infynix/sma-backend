@@ -6,5 +6,6 @@ import { PointsSweeper } from './points.sweeper.js';
 @Module({
   controllers: [PointsController],
   providers: [PointsService, PointsSweeper],
+  exports: [PointsService],
 })
 export class PointsModule {}

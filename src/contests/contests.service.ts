@@ -68,6 +68,8 @@ export type ContestSummary = {
   canManage: boolean;
   /** People who sent in the contest and wait to be checked: at the reader's salons, or the reader themselves. */
   waiting: number;
+  /** The reader checks the work: admin, and cluster managers unless admin switched that off. */
+  canCheck: boolean;
   /** How many have joined, at every salon. */
   joined: number;
   /** The reader; null: never joined, or left. */
@@ -264,6 +266,7 @@ export class ContestsService {
       const input: ContestSettings = {
         clusterHost: sent.clusterHost,
         managersHost: sent.managersHost,
+        clusterCheck: sent.clusterCheck ?? before.clusterCheck,
         staffJoin: sent.staffJoin ?? before.staffJoin,
         managersJoin: sent.managersJoin ?? before.managersJoin,
         proofRequired: sent.proofRequired,
@@ -540,6 +543,7 @@ export class ContestsService {
   decide(actor: Actor, id: string, userId: string, { decision, reason, taskIds = [] }: DecideContestDto): Promise<Contest> {
     return this.inTransaction(async (client) => {
       const row = await this.lock(client, actor, id, 'update');
+      await this.assertChecks(client, actor);
       const found = await client.query<{ salon_id: string; state: Submission }>(
         'select salon_id, state from contest_participants where contest_id = $1 and user_id = $2 and removed_at is null',
         [id, userId],
@@ -570,6 +574,7 @@ export class ContestsService {
   verifyAll(actor: Actor, id: string): Promise<{ changed: number }> {
     return this.inTransaction(async (client) => {
       await this.lock(client, actor, id, 'update');
+      await this.assertChecks(client, actor);
       const waiting = await client.query<{ user_id: string }>(
         `select p.user_id from contest_participants p join users u on u.id = p.user_id and u.active
          where p.contest_id = $1 and p.state = 'sent' and p.removed_at is null and p.salon_id = any($2::text[])`,
@@ -732,6 +737,15 @@ export class ContestsService {
     return actor.role === 'admin' || ((actor.role === 'cluster' || actor.role === 'manager') && row.created_by === actor.id);
   }
 
+  /** Checks the work from their salons. */
+  private checks(actor: Actor, settings: ContestSettings): boolean {
+    return actor.role === 'admin' || (actor.role === 'cluster' && settings.clusterCheck);
+  }
+
+  private async assertChecks(client: PoolClient, actor: Actor): Promise<void> {
+    if (!this.checks(actor, await readContestSettings(client))) throw forbidden('Only admin checks contests now; you can only view them.');
+  }
+
   /** May create one. What they already created stays theirs to manage if this is switched off. */
   private mayHost(actor: Actor, settings: ContestSettings): boolean {
     return actor.role === 'admin' || (actor.role === 'cluster' && settings.clusterHost) || (actor.role === 'manager' && settings.managersHost);
@@ -839,7 +853,7 @@ export class ContestsService {
         reason: (userId === actor.id || (seesAll && actor.salonIds.includes(salonId))) && reason ? reason : null,
         decidedBy,
         submittedAt: submittedAt?.toISOString() ?? null,
-        canCheck: organises(actor) && state === 'sent' && actor.salonIds.includes(salonId),
+        canCheck: this.checks(actor, settings) && state === 'sent' && actor.salonIds.includes(salonId),
       })),
       removed: this.manages(actor, row) ? pick(true) : [],
       entries: await Promise.all(
@@ -893,6 +907,7 @@ export class ContestsService {
       createdBy: row.created_by_name,
       canManage: this.manages(actor, row),
       waiting: row.waiting,
+      canCheck: this.checks(actor, settings),
       joined: row.joined,
       me: row.me,
       contestants,

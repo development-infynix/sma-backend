@@ -372,6 +372,17 @@ export class CalendarService {
     };
   }
 
+  /** The latest announcements still in force: notices not revoked, events not over (the dashboard). */
+  async current(actor: Actor, limit: number): Promise<CalendarEvent[]> {
+    const result = await this.pool.query<Row>(
+      `select ${COLUMNS} from calendar_events e ${JOINS}
+       where ${visible(actor)} and e.type = 'announcement' and (${SHOWN_STATE}) in ('published', 'live', 'upcoming')
+       order by e.created_at desc, e.id limit $4`,
+      [actor.id, actor.role, actor.salonIds, limit],
+    );
+    return Promise.all(result.rows.map((row) => this.present(row, actor)));
+  }
+
   async get(actor: Actor, id: string): Promise<CalendarEvent> {
     const row = await this.find(this.pool, actor, id);
     if (!row) throw notFound();

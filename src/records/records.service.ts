@@ -5,7 +5,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Actor } from '../auth/actor.js';
 import { ErrorCodes } from '../common/codes.js';
 import { addDays, clockLabel, daysBetween, isDate, nowInKolkata, todayInKolkata } from '../common/dates.js';
-import { ADMIN_APPROVAL, APPROVE_BY, parseDays, SUBMIT_BY } from '../checklists/checklists.service.js';
+import { ADMIN_APPROVAL, APPROVE_BY, CLUSTER_ON, parseDays, SUBMIT_BY } from '../checklists/checklists.service.js';
 import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
 import { awardApprovalPoints, awardRejectionPoints } from '../points/applications.js';
@@ -34,7 +34,7 @@ export type DaySummary = {
   approveBy: string | null;
   /** False until the day's checklists close (`submitBy`): approving opens then. */
   approvalOpen: boolean;
-  /** False when the salon has no cluster manager: admin approves alone. */
+  /** False when admin approves alone: the salon has no cluster manager, or their approval is switched off. Once decided, only the levels that did it. */
   needsCluster: boolean;
   /** False when the cluster manager's approval is final (admin approval off in the config). */
   needsAdmin: boolean;
@@ -70,7 +70,9 @@ const approvalColumns = (day: string) => `(select days from checklist_days_off w
                order by from_date desc limit 1) as exempt_days,
               nullif((select value from settings where key = '${SUBMIT_BY}'), '') as submit_by,
               nullif((select value from settings where key = '${APPROVE_BY}'), '') as approve_by,
-              s.cluster_id is not null as needs_cluster,
+              case when ca.record_id is not null or rj.level = 'cluster' then true
+                   when aa.record_id is not null or rj.level = 'admin' then false
+                   else s.cluster_id is not null and ${CLUSTER_ON} end as needs_cluster,
               coalesce((select value from settings where key = '${ADMIN_APPROVAL}'), '') <> 'off' as admin_approval,
               coalesce(ca.final, false) as cluster_final,
               ca.approved_at as cluster_at, cu.name as cluster_by,
@@ -431,7 +433,7 @@ export class RecordsService {
 
   /**
    * The cluster manager approves a submitted day of one of their salons, then admin approves it
-   * (admin alone when the salon has no cluster manager). Each level once, in that order.
+   * (admin alone when the salon has no cluster manager, or their approval is switched off). Each level once, in that order.
    */
   async approve(actor: Actor, salonId: string, date: string): Promise<Day> {
     const { adminApproval } = await this.checkApprover(actor, salonId, date, 'approve');
@@ -519,8 +521,8 @@ export class RecordsService {
    * then admin (unless the cluster manager's approval is final); never after a rejection.
    */
   private async turn(client: PoolClient, actor: Actor, salonId: string, date: string, adminApproval: boolean, verb: string) {
-    const found = await client.query<{ id: string; status: string; needs_cluster: boolean; rejected: boolean }>(
-      `select r.id, r.status, s.cluster_id is not null as needs_cluster,
+    const found = await client.query<{ id: string; status: string; needs_cluster: boolean; cluster_on: boolean; rejected: boolean }>(
+      `select r.id, r.status, s.cluster_id is not null and ${CLUSTER_ON} as needs_cluster, ${CLUSTER_ON} as cluster_on,
               exists (select 1 from record_rejections x where x.record_id = r.id) as rejected
        from records r join salons s on s.id = r.salon_id
        where r.salon_id = $1 and r.date = $2 for update of r`,
@@ -538,6 +540,12 @@ export class RecordsService {
     const levels = done.rows.map((row) => row.level);
     const level = actor.role === 'cluster' ? 'cluster' : 'admin';
     if (levels.includes(level)) throw this.locked('This day is already approved at your level.');
+    if (level === 'cluster' && !record.cluster_on) {
+      throw new HttpException(
+        { code: ErrorCodes.FORBIDDEN, message: 'Cluster manager approval is off: admin approves, and you can only view.' },
+        HttpStatus.FORBIDDEN,
+      );
+    }
     // A day already finally approved (the cluster manager's, while admin approval was off) is not rejected.
     if (verb === 'rejects' && done.rows.some((row) => row.final)) throw this.locked('This day is already approved.');
     if (level === 'admin' && record.needs_cluster && !adminApproval) {

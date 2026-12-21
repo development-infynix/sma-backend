@@ -36,7 +36,7 @@ afterAll(async () => {
   await ctx?.close();
 });
 beforeEach(async () => {
-  await ctx.db.query("delete from settings where key in ('checklist_submit_by', 'checklist_approve_by', 'checklist_admin_approval')");
+  await ctx.db.query("delete from settings where key in ('checklist_submit_by', 'checklist_approve_by', 'checklist_admin_approval', 'checklist_cluster_approval')");
   await ctx.db.query('delete from checklist_days_off');
   await ctx.db.query('delete from point_awards');
   await ctx.db.query('delete from record_rejections');
@@ -295,6 +295,32 @@ describe('rejections', () => {
     expect((await get('/points/mine', nisha).expect(200)).body.data.total).toBe(0);
   });
 
+  it('cluster manager approval off: they only view, and admin approves alone', async () => {
+    const config = (changes: object) => send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], ...changes });
+    await config({ adminApproval: false, clusterApproval: false }).expect(400);
+    await submitAll();
+    expect((await day(rahul)).approval).toBe('waiting_cluster');
+    expect((await config({ clusterApproval: false }).expect(200)).body.data).toMatchObject({ adminApproval: true, clusterApproval: false });
+    await config({ adminApproval: false }).expect(400); // the other is already off
+    expect(await day(rahul)).toMatchObject({ approval: 'waiting_admin', needsCluster: false, needsAdmin: true });
+    await approve(rahul).expect(403);
+    await reject(rahul).expect(403);
+    expect((await approve(admin).expect(200)).body.data).toMatchObject({ approval: 'approved', needsCluster: false });
+    // Switched back on, a day admin approved alone stays as it was decided.
+    await config({ clusterApproval: true }).expect(200);
+    expect(await day(rahul)).toMatchObject({ approval: 'approved', needsCluster: false, clusterApprovedAt: null });
+  });
+
+  it('a day the cluster manager approved or rejected keeps that after their approval is switched off', async () => {
+    const off = () => send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], clusterApproval: false }).expect(200);
+    await submitAll();
+    await approve(rahul).expect(200);
+    await off();
+    expect(await day(rahul)).toMatchObject({ approval: 'waiting_admin', needsCluster: true, clusterApprovedBy: 'Rahul Menon' });
+    await ctx.db.query("delete from record_approvals; insert into record_rejections (record_id, level, rejected_by, note) select id, 'cluster', 'c1', 'x' from records");
+    expect(await day(rahul)).toMatchObject({ approval: 'rejected', needsCluster: true });
+  });
+
   it('a day already finally approved cannot be rejected', async () => {
     await send('put', '/checklists/config', admin, { submitBy: null, approveBy: null, exemptDays: [], adminApproval: false }).expect(200);
     await submitAll();
@@ -382,9 +408,9 @@ describe('deadlines', () => {
     ctx.db.query('insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, value]);
 
   it('admin sets them; managers read them; both must be times, approvals after checklists', async () => {
-    expect((await get('/checklists/config', anjali).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [], adminApproval: true });
-    expect((await put({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true }).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true });
-    expect((await get('/checklists/config', rahul).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true });
+    expect((await get('/checklists/config', anjali).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [], adminApproval: true, clusterApproval: true });
+    expect((await put({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true }).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true, clusterApproval: true });
+    expect((await get('/checklists/config', rahul).expect(200)).body.data).toEqual({ submitBy: '16:00', approveBy: '18:00', exemptDays: [0, 6], adminApproval: true, clusterApproval: true });
     await put({ exemptDays: [0, 1, 2, 3, 4, 5, 6] }).expect(400);
     await put({ exemptDays: [7] }).expect(400);
     await put({ exemptDays: [1, 1] }).expect(400);
@@ -392,7 +418,7 @@ describe('deadlines', () => {
     await put({ submitBy: '4pm' }).expect(400);
     await put({ submitBy: '24:00' }).expect(400);
     await put({ submitBy: '16:00' }, rahul).expect(403);
-    expect((await put({ submitBy: null, approveBy: null }).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [], adminApproval: true });
+    expect((await put({ submitBy: null, approveBy: null }).expect(200)).body.data).toEqual({ submitBy: null, approveBy: null, exemptDays: [], adminApproval: true, clusterApproval: true });
     await get('/checklists/config', nisha).expect(403);
   });
 

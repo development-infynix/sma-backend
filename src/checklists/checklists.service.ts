@@ -26,12 +26,18 @@ export type Deadlines = {
   exemptDays: number[];
   /** Admin approves after the cluster manager; off: the cluster manager's approval is final. */
   adminApproval: boolean;
+  /** Off: cluster managers only view, and admin approves alone. One of the two is always on. */
+  clusterApproval: boolean;
 };
 
 export const SUBMIT_BY = 'checklist_submit_by';
 export const APPROVE_BY = 'checklist_approve_by';
 /** 'off' turns admin approval off; anything else (or no row) keeps it on. */
 export const ADMIN_APPROVAL = 'checklist_admin_approval';
+/** 'off': cluster managers only view; anything else (or no row) keeps their approval on. */
+export const CLUSTER_APPROVAL = 'checklist_cluster_approval';
+/** The cluster manager's switch as SQL, read where it is used. */
+export const CLUSTER_ON = `(coalesce((select value from settings where key = '${CLUSTER_APPROVAL}'), '') <> 'off')`;
 
 /** "0,6" → [0, 6] */
 export function parseDays(value: string | null | undefined): number[] {
@@ -94,7 +100,7 @@ export class ChecklistsService {
   async deadlines(client: Pool | PoolClient = this.pool): Promise<Deadlines> {
     const result = await client.query<{ key: string; value: string }>(
       'select key, value from settings where key = any($1::text[])',
-      [[SUBMIT_BY, APPROVE_BY, ADMIN_APPROVAL]],
+      [[SUBMIT_BY, APPROVE_BY, ADMIN_APPROVAL, CLUSTER_APPROVAL]],
     );
     const value = (key: string) => result.rows.find((row) => row.key === key)?.value || null;
     return {
@@ -102,12 +108,15 @@ export class ChecklistsService {
       approveBy: value(APPROVE_BY),
       exemptDays: await latestDaysOff(client),
       adminApproval: value(ADMIN_APPROVAL) !== 'off',
+      clusterApproval: value(CLUSTER_APPROVAL) !== 'off',
     };
   }
 
   /** Admin: the whole config at once; approvals must close after the checklists do. */
-  async saveDeadlines(deadlines: Omit<Deadlines, 'adminApproval'> & { adminApproval?: boolean }): Promise<Deadlines> {
-    const { submitBy, approveBy, exemptDays, adminApproval } = deadlines;
+  async saveDeadlines(
+    deadlines: Omit<Deadlines, 'adminApproval' | 'clusterApproval'> & Partial<Pick<Deadlines, 'adminApproval' | 'clusterApproval'>>,
+  ): Promise<Deadlines> {
+    const { submitBy, approveBy, exemptDays, adminApproval, clusterApproval } = deadlines;
     if (submitBy && approveBy && approveBy <= submitBy) {
       const message = 'Approvals must close after the checklists close.';
       throw new HttpException({ code: ErrorCodes.VALIDATION, message, details: { message: [message] } }, HttpStatus.BAD_REQUEST);
@@ -115,6 +124,11 @@ export class ChecklistsService {
     const client = await this.pool.connect();
     try {
       await client.query('begin');
+      const saved = await this.deadlines(client);
+      if (!(adminApproval ?? saved.adminApproval) && !(clusterApproval ?? saved.clusterApproval)) {
+        const message = 'Keep at least one approval on: the cluster manager or admin.';
+        throw new HttpException({ code: ErrorCodes.VALIDATION, message, details: { message: [message] } }, HttpStatus.BAD_REQUEST);
+      }
       await writeDaysOff(client, exemptDays);
       // Switching admin approval off: days waiting for admin are final with the cluster manager's approval.
       // They stay approved if it is switched back on, and give their points now (points.md).
@@ -139,6 +153,7 @@ export class ChecklistsService {
         [SUBMIT_BY, submitBy],
         [APPROVE_BY, approveBy],
         ...(adminApproval === undefined ? [] : [[ADMIN_APPROVAL, adminApproval ? 'on' : 'off'] as const]),
+        ...(clusterApproval === undefined ? [] : [[CLUSTER_APPROVAL, clusterApproval ? 'on' : 'off'] as const]),
       ] as const;
       for (const [key, value] of pairs) {
         await client.query(

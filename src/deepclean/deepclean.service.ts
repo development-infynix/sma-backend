@@ -12,6 +12,7 @@ import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
 import {
   DC_ADMIN_APPROVAL,
+  DC_CLUSTER_APPROVAL,
   DC_PHOTOS,
   isOn,
   readDeepCleanSettings,
@@ -96,8 +97,8 @@ type Row = {
 };
 
 const APPROVED = 'exists (select 1 from deep_clean_approvals f where f.deep_clean_id = d.id and f.final)';
-/** A cluster manager without the Deep clean menu cannot approve, so admin then approves alone. */
-const NEEDS_CLUSTER = `(s.cluster_id is not null and exists (select 1 from role_menus m where m.role = 'cluster' and m.menu = 'deepclean'))`;
+/** A cluster manager without the Deep clean menu, or with their approval switched off, cannot approve: admin then approves alone. */
+const NEEDS_CLUSTER = `(s.cluster_id is not null and exists (select 1 from role_menus m where m.role = 'cluster' and m.menu = 'deepclean') and ${isOn(DC_CLUSTER_APPROVAL)})`;
 /** Off, the cluster manager's approval is final. */
 const ADMIN_ON = isOn(DC_ADMIN_APPROVAL);
 const SELECT = `select d.id, d.salon_id, s.name as salon_name, d.date::text as date, d.points, d.created_by, cb.name as created_by_name,
@@ -164,7 +165,7 @@ export class DeepCleanService {
     return readDeepCleanSettings(this.pool);
   }
 
-  saveSettings(input: DeepCleanSettings): Promise<DeepCleanSettings> {
+  saveSettings(input: Parameters<typeof saveDeepCleanSettings>[1]): Promise<DeepCleanSettings> {
     return this.inTransaction((client) => saveDeepCleanSettings(client, input));
   }
 
@@ -387,6 +388,7 @@ export class DeepCleanService {
     if (approved) throw locked('It is already approved.');
     if (actor.role === 'cluster') {
       if (levels.includes('cluster')) throw locked('You already approved it; admin decides now.');
+      if (!needsCluster) throw forbidden('Cluster manager approval is off: admin approves, and you can only view.');
       return { level: 'cluster', adminApproval };
     }
     if (needsCluster && !levels.includes('cluster')) throw forbidden('The cluster manager decides first.');

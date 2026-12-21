@@ -148,7 +148,11 @@ export class ContestSettingsDto {
   @IsBoolean()
   managersHost!: boolean;
 
-  /** These two left out: as saved. */
+  /** These three left out: as saved. */
+  @IsOptional()
+  @IsBoolean()
+  clusterCheck?: boolean;
+
   @IsOptional()
   @IsBoolean()
   staffJoin?: boolean;

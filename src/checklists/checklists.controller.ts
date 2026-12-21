@@ -32,6 +32,7 @@ export class ChecklistsController {
       exemptDays: input.exemptDays ?? [],
       // Left out: unchanged.
       adminApproval: input.adminApproval,
+      clusterApproval: input.clusterApproval,
     });
   }
 

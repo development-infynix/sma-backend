@@ -1,6 +1,6 @@
 import type { Role } from '../auth/actor.js';
 
-/** Every sidebar menu the admin can give a role (BR-42), in display order. Settings is not one: every admin, cluster and salon manager has it; nor is Dashboard, which every admin and cluster manager has. */
+/** Every sidebar menu the admin can give a role (BR-42), in display order. Settings and Dashboard are not among them: every admin, cluster and salon manager has both, and staff have Dashboard. */
 export const MENUS = [
   'sales',
   'clients',

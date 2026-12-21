@@ -65,7 +65,7 @@ const awards = async (id: string) =>
 beforeEach(async () => {
   await ctx.db.query("delete from point_awards where source = 'deepclean'");
   await ctx.db.query('delete from deep_cleans');
-  await ctx.db.query("delete from settings where key in ('checklist_admin_approval', 'deepclean_admin_approval', 'deepclean_photos_required')");
+  await ctx.db.query("delete from settings where key in ('checklist_admin_approval', 'deepclean_admin_approval', 'deepclean_cluster_approval', 'deepclean_photos_required')");
   await ctx.db.query(
     "insert into role_menus (role, menu) values ('cluster', 'deepclean'), ('manager', 'deepclean'), ('staff', 'deepclean') on conflict do nothing",
   );
@@ -134,13 +134,13 @@ describe('creating', () => {
 
 describe('settings', () => {
   it('are only admin\'s', async () => {
-    expect(await readSettings()).toEqual({ adminApproval: true, photosRequired: true });
+    expect(await readSettings()).toEqual({ adminApproval: true, clusterApproval: true, photosRequired: true });
     for (const who of [rahul, anjali, nisha]) {
       await send('get', '/deepclean/settings', who).expect(403);
       await saveSettings({}, who).expect(403);
     }
     await saveSettings({ photosRequired: 'no' }).expect(400);
-    expect((await saveSettings({ photosRequired: false }).expect(200)).body.data).toEqual({ adminApproval: true, photosRequired: false });
+    expect((await saveSettings({ photosRequired: false }).expect(200)).body.data).toEqual({ adminApproval: true, clusterApproval: true, photosRequired: false });
   });
 
   it('photos optional: ticking everything is enough', async () => {
@@ -289,6 +289,19 @@ describe('approval and points', () => {
     expect(await read(id)).toMatchObject({ waitingFor: 'admin', needsCluster: false });
     await approve(id, rahul).expect(403);
     await approve(id, admin).expect(200);
+    expect((await awards(id)).length).toBeGreaterThan(1);
+  });
+
+  it('cluster manager approval off: they only view, and admin approves alone', async () => {
+    await saveSettings({ adminApproval: false, clusterApproval: false }).expect(400);
+    const id = await make();
+    await finish(id);
+    await saveSettings({ clusterApproval: false }).expect(200);
+    await saveSettings({ adminApproval: false }).expect(400);
+    expect(await read(id)).toMatchObject({ waitingFor: 'admin', needsCluster: false });
+    await send('get', `/deepclean/${id}`, rahul).expect(200);
+    await approve(id, rahul).expect(403);
+    expect((await approve(id, admin).expect(200)).body.data).toMatchObject({ status: 'approved', needsCluster: false });
     expect((await awards(id)).length).toBeGreaterThan(1);
   });
 

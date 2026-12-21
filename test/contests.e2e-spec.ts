@@ -340,7 +340,7 @@ describe('hosting', () => {
 
   it('cluster and salon managers only once admin allows them, each on their own', async () => {
     expect((await send('get', '/contests/settings', admin).expect(200)).body.data).toEqual({
-      clusterHost: false, managersHost: false, staffJoin: true, managersJoin: true, proofRequired: true,
+      clusterHost: false, managersHost: false, clusterCheck: true, staffJoin: true, managersJoin: true, proofRequired: true,
     });
     for (const who of [rahul, anjali, nisha]) {
       await send('get', '/contests/settings', who).expect(403);
@@ -358,6 +358,20 @@ describe('hosting', () => {
     await settings({ managersHost: true }).expect(200);
     expect([await canCreate(rahul), await canCreate(anjali)]).toEqual([false, true]);
     await create(nisha, { salonIds: ['s1'] }).expect(403); // staff never
+  });
+
+  it('cluster managers only view once admin takes the checking from them', async () => {
+    const id = await make({ salonIds: ['s1'] });
+    await sent(id, nisha);
+    await finish(id, nisha).expect(200);
+    expect(await person(id, 'st1', rahul)).toMatchObject({ canCheck: true });
+    await settings({ clusterCheck: false }).expect(200);
+    expect(await read(id, rahul)).toMatchObject({ canCheck: false, waiting: 1 });
+    expect(await person(id, 'st1', rahul)).toMatchObject({ canCheck: false });
+    await decide(id, 'st1', rahul).expect(403);
+    await send('post', `/contests/${id}/verify-all`, rahul).expect(403);
+    expect(await person(id, 'st1')).toMatchObject({ canCheck: true });
+    await decide(id, 'st1', admin).expect(200);
   });
 
   it('a salon manager hosts for their salon alone, sees everyone in it, and does not check the work', async () => {

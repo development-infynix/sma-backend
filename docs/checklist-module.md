@@ -46,6 +46,9 @@ figures or deep cleaning for now; those can be added later.
   while it was off is saved as final (`record_approvals.final`), so switching it back on does not reopen those days. Switching it off also marks cluster approvals
   already given (still waiting for admin) as final.
   Every day carries `needsAdmin`.
+- **Cluster manager approval switch** (admin, beside it, on by default; `checklist_cluster_approval`, `clusterApproval`): **off, cluster
+  managers only view** and admin approves alone; a cluster manager approving or rejecting is `FORBIDDEN`. Days they already decided keep
+  that. The two cannot both be off (`400`).
 - **Days off** (admin, Edit checklists → **Config** tab): weekdays with no checklist. **Dated** (`checklist_days_off`, migration
   `0013_days_off_dated`): a change starts **tomorrow**, and each day is judged by the days off in force on it, so a
   change never rewrites today or past days. That day has the **Off day**

@@ -7,6 +7,11 @@ export class SaveDeepCleanSettingsDto {
   @IsBoolean()
   adminApproval!: boolean;
 
+  /** Left out: as saved. */
+  @IsOptional()
+  @IsBoolean()
+  clusterApproval?: boolean;
+
   @IsBoolean()
   photosRequired!: boolean;
 }

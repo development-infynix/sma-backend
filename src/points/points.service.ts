@@ -2,7 +2,7 @@ import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import type { Actor } from '../auth/actor.js';
 import { ErrorCodes } from '../common/codes.js';
-import { ADMIN_APPROVAL, APPROVE_BY } from '../checklists/checklists.service.js';
+import { ADMIN_APPROVAL, APPROVE_BY, CLUSTER_ON } from '../checklists/checklists.service.js';
 import { nowInKolkata, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 import { readApplications, saveApplications, type Applications, type ApplicationsInput } from './applications.js';
@@ -155,7 +155,7 @@ export class PointsService {
       // Days worth points without their final approval, read as records.service's approvalOf does.
       this.pool.query<Record<'waitingPoints' | 'cluster' | 'admin' | 'missedPoints' | 'rejected' | 'unfinished' | 'expired', number>>(
         `with rules as (
-           select coalesce((select value from settings where key = '${ADMIN_APPROVAL}'), '') <> 'off' as admin_approval,
+           select coalesce((select value from settings where key = '${ADMIN_APPROVAL}'), '') <> 'off' as admin_approval, ${CLUSTER_ON} as cluster_approval,
                   nullif((select value from settings where key = '${APPROVE_BY}'), '') as approve_by
          ), days as (
            select (select sum(i.points) from record_items i where i.record_id = r.id) * ${TEAM} as worth,
@@ -165,7 +165,7 @@ export class PointsService {
                     when aa.record_id is not null
                       or (ca.record_id is not null and (ca.final or (not rules.admin_approval and s.cluster_id is not null))) then 'approved'
                     when rules.approve_by is not null and (r.date < $3::date or (r.date = $3::date and $4 >= rules.approve_by)) then 'expired'
-                    when s.cluster_id is not null and ca.record_id is null then 'cluster'
+                    when s.cluster_id is not null and rules.cluster_approval and ca.record_id is null then 'cluster'
                     else 'admin'
                   end as state
            from records r join salons s on s.id = r.salon_id cross join rules

@@ -6,5 +6,6 @@ import { CalendarSweeper } from './calendar.sweeper.js';
 @Module({
   controllers: [CalendarController],
   providers: [CalendarService, CalendarSweeper],
+  exports: [CalendarService],
 })
 export class CalendarModule {}

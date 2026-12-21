@@ -12,7 +12,7 @@ import { invalid } from '../sales/sales.errors.js';
 import { SalesService } from '../sales/sales.service.js';
 
 /** The checklist days shown, and how far back one can still wait for approval. */
-const SHOWN_DAYS = 14;
+export const SHOWN_DAYS = 14;
 const WAITING_DAYS = 31;
 
 type Money = {
@@ -26,6 +26,7 @@ type Now = {
   roles: { cluster: number; manager: number; staff: number; hr: number };
   staffBySalon: Record<string, number>;
   reportsFiled: number;
+  reportsToApprove: number;
   away: Array<Away>;
   leavesWaiting: Array<Away & { waitingFor: 'hr' | 'admin' }>;
   leavesForAdmin: number;
@@ -41,7 +42,7 @@ type Away = { id: string; name: string; role: string; salonName: string | null; 
 /** What a salon's day comes to in the dashboard's grid. */
 export type DayState = 'approved' | 'waiting' | 'unapproved' | 'rejected' | 'missed' | 'open' | 'off';
 
-function stateOf({ status, approval }: DaySummary): DayState {
+export function stateOf({ status, approval }: DaySummary): DayState {
   if (status === 'exempt') return 'off';
   if (status === 'missed') return 'missed';
   if (status !== 'submitted') return 'open';
@@ -118,10 +119,10 @@ export class DashboardService {
         toApprove: !has('checklists') ? 0 : days.filter((day) => day.approval === `waiting_${actor.role}` && day.approvalOpen).length,
       },
       reports: has('reports')
-        ? { filed: now.reportsFiled, expected: working ? roles.cluster + roles.manager + roles.staff : 0 }
-        : { filed: 0, expected: 0 },
-      contests: contests.items.map(({ id, title, kind, status, startDate, endDate, joinBy, joined, waiting, tasks }) => ({
-        id, title, kind, status, startDate, endDate, joinBy, joined, waiting,
+        ? { filed: now.reportsFiled, expected: working ? roles.cluster + roles.manager + roles.staff : 0, toApprove: now.reportsToApprove }
+        : { filed: 0, expected: 0, toApprove: 0 },
+      contests: contests.items.map(({ id, title, kind, status, startDate, endDate, joinBy, joined, waiting, canCheck, tasks }) => ({
+        id, title, kind, status, startDate, endDate, joinBy, joined, waiting, canCheck,
         tasks: tasks.length,
         done: now.contestDone[id] ?? 0,
       })),
@@ -202,6 +203,12 @@ export class DashboardService {
               coalesce((select json_object_agg(s.salon_id, s.n) from (
                  select salon_id, count(*) as n from people where role = 'staff' and salon_id is not null group by salon_id) s), '{}') as "staffBySalon",
               (select count(*)::int from reports r join people u on u.id = r.created_by where r.report_date = $3::date) as "reportsFiled",
+              -- As reports.service approve: the next step not done yet is the reader's own, at their salons.
+              (select count(*)::int from (
+                 select distinct on (rs.report_id) rs.level, r.salon_id from report_steps rs join reports r on r.id = rs.report_id
+                 where not rs.skipped and rs.approved_at is null order by rs.report_id, rs.position) step
+               where case when $4::boolean then step.level = 'admin'
+                          else step.level = 'cluster' and step.salon_id = any($5::text[]) end) as "reportsToApprove",
               coalesce((select json_agg(item order by from_date, name, id) from off
                 where status = 'approved' and to_date >= $3::date and from_date <= $3::date + 7), '[]') as away,
               coalesce((select json_agg(item::jsonb || jsonb_build_object('waitingFor', case when admin then 'admin' else 'hr' end)

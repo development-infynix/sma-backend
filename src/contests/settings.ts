@@ -6,6 +6,8 @@ export type ContestSettings = {
   clusterHost: boolean;
   /** Salon managers may create contests for their salon. */
   managersHost: boolean;
+  /** Cluster managers check the work from their salons; off: admin alone, and they only view. */
+  clusterCheck: boolean;
   /** Staff may join. */
   staffJoin: boolean;
   /** Salon managers may join product contests; never service ones. */
@@ -17,6 +19,7 @@ export type ContestSettings = {
 const KEYS: Record<keyof ContestSettings, { key: string; usual: boolean }> = {
   clusterHost: { key: 'contests_cluster_host', usual: false },
   managersHost: { key: 'contests_managers_host', usual: false },
+  clusterCheck: { key: 'contests_cluster_check', usual: true },
   staffJoin: { key: 'contests_staff_join', usual: true },
   managersJoin: { key: 'contests_managers_join', usual: true },
   proofRequired: { key: 'contests_photo_required', usual: true },

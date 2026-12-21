@@ -29,6 +29,7 @@ approve. Admin then approves their salons' deep cleans alone, so none is stuck.
 | Setting | Stored as |
 | --- | --- |
 | Approval: cluster manager then admin, or cluster manager only | `settings` `deepclean_admin_approval` (`off`: cluster only) |
+| Cluster managers only view, admin approves alone | `settings` `deepclean_cluster_approval` (`off`); never both off |
 | Photos required | `settings` `deepclean_photos_required` (`off`: optional), read at submit |
 
 `GET` and `PUT /deepclean/settings`, both at once.

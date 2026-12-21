@@ -72,6 +72,7 @@ already verified.
 | --- | --- | --- |
 | Cluster managers can host | `contests_cluster_host` | off |
 | Salon managers can host | `contests_managers_host` | off |
+| Cluster managers check the work; off: they only view and admin checks | `contests_cluster_check` | on |
 | Staff can participate | `contests_staff_join` | on |
 | Salon managers can participate, in product contests only | `contests_managers_join` | on |
 | Proof required | `contests_photo_required` | on |

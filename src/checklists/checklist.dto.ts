@@ -141,6 +141,11 @@ export class ConfigDto {
   @IsOptional()
   @IsBoolean({ message: 'adminApproval must be true or false.' })
   adminApproval?: boolean;
+
+  /** Off: cluster managers only view, and admin approves alone. */
+  @IsOptional()
+  @IsBoolean({ message: 'clusterApproval must be true or false.' })
+  clusterApproval?: boolean;
 }
 
 export class TickItemDto {
