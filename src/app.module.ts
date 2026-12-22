@@ -7,6 +7,7 @@ import { EnvelopeInterceptor } from './common/envelope.interceptor.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { DatabaseModule } from './db/database.module.js';
 import { CalendarModule } from './calendar/calendar.module.js';
+import { CronModule } from './cron/cron.module.js';
 import { ContestsModule } from './contests/contests.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { DeepCleanModule } from './deepclean/deepclean.module.js';
@@ -46,6 +47,7 @@ import { storageOptions } from './storage/storage.options.js';
     DeepCleanModule,
     ContestsModule,
     DashboardModule,
+    CronModule,
   ],
   controllers: [HealthController],
   providers: [
