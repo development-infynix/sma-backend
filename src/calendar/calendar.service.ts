@@ -391,6 +391,24 @@ export class CalendarService {
 
   /** An event's trail (§2.4), newest first, 20 a page. Only for those who can see the event. */
   async history(actor: Actor, id: string, page = 1) {
+    // A task's ended hold or passed deadline is written down here, on read, so its History shows
+    // the system entries without a background job settling it first. Only when the caller can
+    // see the task; the query below still decides visibility (and 404s) for the log itself.
+    const client = await this.pool.connect();
+    try {
+      await client.query('begin');
+      const seen = await client.query<{ type: string }>(
+        `select e.type from calendar_events e ${JOINS} where e.id = $4 and ${visible(actor)} limit 1`,
+        [actor.id, actor.role, actor.salonIds, id],
+      );
+      if (seen.rows[0]?.type === 'task') await settleTasks(client, id);
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
     const result = await this.pool.query<{
       id: string;
       action: string;

@@ -455,6 +455,18 @@ describe('the background job (Phase 2)', () => {
     expect([started.status, reviewed.status]).toEqual(['failed', 'on_review']);
   });
 
+  it('reading History settles an overdue task without a sweep', async () => {
+    const t = await task(anjali, 'st1');
+    await overdue(t.id);
+    // No sweep ran: stored status is stale, the read already shows failed.
+    expect((await stored(t.id)).status).toBe('assigned');
+    expect((await get(`/calendar/${t.id}`, anjali).expect(200)).body.data.status).toBe('failed');
+    // Opening History writes the failure down, dated at the deadline.
+    expect((await history(anjali, t.id))[0]).toMatchObject({ action: 'failed', actor: null, fromStatus: 'assigned', toStatus: 'failed' });
+    expect((await stored(t.id)).status).toBe('failed');
+    expect((await history(anjali, t.id)).map((e) => e.action)).toEqual(['failed', 'created']);
+  });
+
   it('a hold that ends past the deadline goes straight on to failed', async () => {
     const t = await step(anjali, await task(anjali, 'st1'), 'hold', { holdUntil: inHours(5) });
     await overdue(t.id);

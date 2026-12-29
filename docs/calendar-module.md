@@ -101,12 +101,15 @@ Actors: **A** is the assignee, **C** the creator, **S** admin, and **sys** the b
   by the job, by read-time display (so a task shows Failed even between job runs), and by the
   status filter. `on_review` and `cancel_requested` never fail (they wait on the creator).
   `on_hold` doesn't fail until the hold ends.
-- **The job** (`calendar.sweeper.ts`) runs every minute behind a transaction-level advisory lock
+- **No timer** (the Infynix pattern): reads derive the status, and the stored status plus log
+  catch up when the task is next touched — an action or edit settles its one task first, and
+  opening its History settles it too. `calendar.sweeper.ts` keeps `sweep()` only as the daily
+  cron catch-all for tasks nobody opens, behind a transaction-level advisory lock
   (`pg_try_advisory_xact_lock`), so two backend instances never both run it and a crashed sweep
-  lets go of the lock. It is off when `NODE_ENV=test`; tests call `sweep()` directly.
-  Each sweep is one set-based statement (`settle.ts`): it ends passed holds, fails overdue tasks
+  lets go of the lock; tests call `sweep()` directly.
+  Each settle is one set-based statement (`settle.ts`): it ends passed holds, fails overdue tasks
   (a hold ending past the deadline goes straight on to failed), and writes the log rows in CTEs,
-  with no loop. Actions run the same statement for their one task first.
+  with no loop.
 - **C after deactivation (D17):** a deactivated creator can't sign in; admin acts as C on their
   tasks. Nobody else takes over.
 - **Edit** (`PATCH`: title, description, deadline, priority): by C or S while the task is
@@ -345,11 +348,11 @@ outside the transaction and are listed separately.
 | Endpoint | Statements |
 |---|---|
 | `GET /calendar` | events in range, with members and permission inputs as JSON (1), plus one storage call per announcement with an image, to sign its link (no SQL) |
-| `GET /calendar/:id/history` | one page + `hasMore` (1) |
+| `GET /calendar/:id/history` | settle this task if it is one (+ log), one page + `hasMore` (2) |
 | `POST /calendar` (task) | one statement: assignee check, insert and log in CTEs (1) |
 | `POST /calendar/:id/actions`, `PATCH /calendar/:id` | begin, settle this task (an ended hold or a passed deadline, + log), lock-select, update (+ log in a CTE), commit (5; reassign adds the assignee lookup) |
 | `DELETE /calendar/:id` | one guarded delete (1) |
-| sweeper, each minute | try lock, end holds (+ log), fail overdue (+ log), unlock (4) |
+| sweeper (daily cron only) | try lock, end holds (+ log), fail overdue (+ log), unlock (4) |
 
 ## 5. Test matrix
 Backend `test/calendar.e2e-spec.ts`:

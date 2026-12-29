@@ -1,44 +1,29 @@
-import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Pool } from 'pg';
 import { PG_POOL } from '../db/tokens.js';
 import { settleTasks } from './settle.js';
 
-/** How often the job runs (calendar-module.md §2.3). */
-export const SWEEP_INTERVAL_MS = 60_000;
 /** The advisory lock that keeps two backend instances from sweeping at once (any fixed number). */
 const SWEEP_LOCK = 7_310_001;
 
 /**
- * The background job (D6, D8): every minute, holds whose date has passed return to their previous
- * status and open tasks past their deadline become failed, each logged by the system. Reads already
- * show both before the job runs; the job writes them down so History and the stored status agree.
+ * Writes down what time has done to tasks (D6, D8): holds whose date has passed return to their
+ * previous status and open tasks past their deadline become failed, each logged by the system.
+ *
+ * There is no timer: reads already derive both outcomes (see EFFECTIVE_STATUS in settle.ts), a
+ * task's own action/edit settles it first, and reading its History settles it too — so the stored
+ * status and log catch up when the task is next touched, with zero database work while idle.
+ * This sweep is only the daily catch-all (the cron endpoint), for tasks nobody opens.
  *
  * A transaction-level advisory lock means only one instance sweeps at a time, and the lock is let go
- * even if the process dies mid-sweep. Off in tests, which call `sweep()` themselves.
+ * even if the process dies mid-sweep.
  */
 @Injectable()
-export class CalendarSweeper implements OnModuleInit, OnModuleDestroy {
+export class CalendarSweeper {
   private readonly logger = new Logger(CalendarSweeper.name);
-  private timer: NodeJS.Timeout | null = null;
   private running = false;
 
-  constructor(
-    @Inject(PG_POOL) private readonly pool: Pool,
-    private readonly config: ConfigService,
-  ) {}
-
-  onModuleInit(): void {
-    if (this.config.get<string>('NODE_ENV') === 'test') return;
-    this.timer = setInterval(() => void this.sweep(), SWEEP_INTERVAL_MS);
-    // Do not keep the process alive just for the job.
-    this.timer.unref();
-  }
-
-  onModuleDestroy(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-  }
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
   /** One sweep. Returns the tasks settled, or null when another sweep (here or elsewhere) holds the lock. */
   async sweep(): Promise<number | null> {

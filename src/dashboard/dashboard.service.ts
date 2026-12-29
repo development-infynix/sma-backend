@@ -10,6 +10,7 @@ import { RecordsService, type DaySummary } from '../records/records.service.js';
 import { monthStart } from '../sales/sales.dates.js';
 import { invalid } from '../sales/sales.errors.js';
 import { SalesService } from '../sales/sales.service.js';
+import { EFFECTIVE_STATUS } from '../calendar/settle.js';
 
 /** The checklist days shown, and how far back one can still wait for approval. */
 export const SHOWN_DAYS = 14;
@@ -183,8 +184,8 @@ export class DashboardService {
        ),
        waiting as (select * from off where status in ('pending', 'hr_approved')),
        tasks as (
-         select status, ends_at, created_by, extension_until from calendar_events
-         where type = 'task' and ($4::boolean or created_by = $1 or assignee_id = $1)
+         select ${EFFECTIVE_STATUS} as status, ends_at, created_by, extension_until from calendar_events e
+         where e.type = 'task' and ($4::boolean or e.created_by = $1 or e.assignee_id = $1)
        ),
        -- The directory for admin; for a cluster manager whoever paid at their salons, since their first payment there.
        known as (
