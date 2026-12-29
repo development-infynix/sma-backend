@@ -157,7 +157,7 @@ type EntryRow = { contest_id: string; task_id: string; user_id: string; status: 
 const PAGE = 60;
 const MAX_ENTRIES = 300;
 export const MAX_FILES = 3;
-export const FILE_MAX_BYTES = 10 * 1024 * 1024;
+export const FILE_MAX_BYTES = 4 * 1024 * 1024;
 const IMAGES = { types: new Set(['jpg', 'jpeg', 'png', 'webp']), message: 'Use a JPEG, PNG or WebP image.' };
 const PROOF = {
   types: new Set([...IMAGES.types, 'pdf', 'xls', 'xlsx', 'csv', 'doc', 'docx']),

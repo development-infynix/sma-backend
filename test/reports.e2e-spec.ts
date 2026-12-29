@@ -363,7 +363,7 @@ describe('file attachments', () => {
 
   it('rejects a renamed binary, another user key, and oversized files', async () => {
     await upload(nisha, 'notes.pdf', Buffer.from([0x00, 0x01, 0x02, 0x03])).expect(415);
-    await upload(nisha, 'too-big.pdf', Buffer.alloc(10 * 1024 * 1024 + 1)).expect(413);
+    await upload(nisha, 'too-big.pdf', Buffer.alloc(4 * 1024 * 1024 + 1)).expect(413);
     await file(nisha, {
       reports: ['x'],
       attachmentMode: 'file',

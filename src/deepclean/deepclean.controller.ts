@@ -56,7 +56,7 @@ export class DeepCleanController {
     return this.deepCleans.tick(actor, id, input.items);
   }
 
-  /** Multipart, one part named `file`, at most 10 MB. A pair: its before and after photo, numbered from 1. */
+  /** Multipart, one part named `file`, at most 4 MB. A pair: its before and after photo, numbered from 1. */
   @Post(':id/photos/:pair/:side')
   @Roles('manager')
   async photo(
@@ -76,7 +76,7 @@ export class DeepCleanController {
       return await this.deepCleans.photo(actor, id, pair, side, { buffer: await file.toBuffer(), filename: file.filename });
     } catch (error) {
       if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
-        throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+        throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
       }
       throw error;
     }

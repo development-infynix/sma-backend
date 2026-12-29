@@ -10,7 +10,7 @@ import { ContestsService, FILE_MAX_BYTES, MAX_FILES } from './contests.service.j
 
 const invalid = (message: string) => new HttpException({ code: ErrorCodes.VALIDATION, message }, HttpStatus.BAD_REQUEST);
 const tooLarge = () =>
-  new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A file can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+  new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A file can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
 
 /** Contests (docs/contests.md). The service decides who may host; admin and cluster managers check the work. */
 @Controller('contests')
@@ -59,7 +59,7 @@ export class ContestsController {
     return this.contests.edit(actor, id, input);
   }
 
-  /** A task's product image: multipart, one part named `file`, at most 10 MB. */
+  /** A task's product image: multipart, one part named `file`, at most 4 MB. */
   @Post(':id/tasks/:taskId/image')
   @Roles('admin', 'cluster', 'manager')
   async setImage(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('taskId') taskId: string, @Req() request: FastifyRequest) {
@@ -143,7 +143,7 @@ export class ContestsController {
     return this.contests.verifyAll(actor, id);
   }
 
-  /** The caller completed a task. Multipart: optional `note`, and up to 3 `file` parts of at most 10 MB. */
+  /** The caller completed a task. Multipart: optional `note`, and up to 3 `file` parts, at most 4 MB in all (the host refuses requests over 4.5 MB). */
   @Post(':id/tasks/:taskId/entries')
   @Roles('manager', 'staff')
   async submit(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('taskId') taskId: string, @Req() request: FastifyRequest) {
@@ -167,6 +167,9 @@ export class ContestsController {
       if (code === 'FST_FILES_LIMIT') throw invalid(`Add at most ${MAX_FILES} files.`);
       if (code === 'FST_FIELDS_LIMIT') throw invalid('That form has too many fields.');
       throw error;
+    }
+    if (files.reduce((sum, file) => sum + file.buffer.length, 0) > FILE_MAX_BYTES) {
+      throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'The files can be at most 4 MB in all.' }, HttpStatus.PAYLOAD_TOO_LARGE);
     }
     return this.contests.submit(actor, id, taskId, (fields.get('note') ?? '').trim(), files);
   }

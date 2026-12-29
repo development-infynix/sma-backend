@@ -69,7 +69,7 @@ export class RecordsController {
     return this.records.reject(actor, salonId, date, input.note, input.photos ?? []);
   }
 
-  /** A rejection photo: multipart, one part named `file`, at most 10 MB; returns its key. */
+  /** A rejection photo: multipart, one part named `file`, at most 4 MB; returns its key. */
   @Post('files')
   @Roles('admin', 'cluster')
   async upload(@CurrentActor() actor: Actor, @Req() request: FastifyRequest) {
@@ -82,7 +82,7 @@ export class RecordsController {
       return await this.records.upload(actor, { buffer: await file.toBuffer(), filename: file.filename });
     } catch (error) {
       if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
-        throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+        throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
       }
       throw error;
     }

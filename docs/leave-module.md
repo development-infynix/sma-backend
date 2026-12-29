@@ -181,7 +181,7 @@ leave_settings                                            -- one row: id boolean
 | GET | `/leaves/:id` | in view | one application with `canDecide`, `canCancel`, `cancellableUntil`; the attachment's name, size and type (no link); `404` if not in view |
 | GET | `/leaves/:id/file` | in view | `{url}`: a download link signed when Download is clicked, valid 5 minutes |
 | GET | `/leaves/:id/history` | in view | 20 a page, newest first, with `actorRole` |
-| POST | `/leaves/files` | HR, cluster, manager, staff | multipart, the reports file rules (≤10 MB, image or PDF, sniffed); `413`, `415` |
+| POST | `/leaves/files` | HR, cluster, manager, staff | multipart, the reports file rules (≤4 MB, image or PDF, sniffed); `413`, `415` |
 | POST | `/leaves` | HR, cluster, manager, staff | `{type, from, to, half, reason?}` only (reason required unless casual) (an `attachmentKey` is `400`); for oneself only. Refuses a type that is off and a start inside the notice |
 | POST | `/leaves/:id/attachment` | the applicant | `{attachmentKey, attachmentName?}` while `pending` or `hr_approved`; replaces any earlier file, which is then deleted from storage; logs `attached` |
 | POST | `/leaves/:id/approve` | hr, admin | `{note?}`; per L5 |

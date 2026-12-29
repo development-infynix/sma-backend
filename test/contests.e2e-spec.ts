@@ -454,7 +454,9 @@ describe('sending in work', () => {
     for (const [file, name] of [['not a photo', 'a.png'], ['<html></html>', 'a.html'], ['plain', 'a.txt']] as const) {
       expect(code(await work(id, nisha, {}, Buffer.from(file), name).expect(415))).toBe('INVALID_IMAGE');
     }
-    expect(code(await work(id, nisha, {}, Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)])).expect(413))).toBe('FILE_TOO_LARGE');
+    expect(code(await work(id, nisha, {}, Buffer.concat([PNG, Buffer.alloc(4 * 1024 * 1024)])).expect(413))).toBe('FILE_TOO_LARGE');
+    const half = Buffer.concat([PNG, Buffer.alloc(2.5 * 1024 * 1024)]);
+    expect(code(await work(id, nisha, {}, half).attach('file', half, 'c.png').expect(413))).toBe('FILE_TOO_LARGE'); // 4 MB in all
     await work(id, nisha).attach('file', PNG, 'b.png').attach('file', PNG, 'c.png').attach('file', PNG, 'd.png').expect(400); // at most 3
     const sheet = Buffer.concat([Buffer.from('PK'), Buffer.from('xl/workbook.xml')]);
     const done = await work(id, nisha, { note: '' }, Buffer.from('%PDF-1.7 bill'), 'bill.pdf').attach('file', sheet, 'sales.xlsx').expect(201);

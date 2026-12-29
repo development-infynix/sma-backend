@@ -77,7 +77,7 @@ weekday, a day outside the range, a salon outside `contest_salons`, a contest th
 contest's kind does not admit (`403 ROLE_NOT_ELIGIBLE`).
 
 A submission is a quantity, an optional bill number or note, and **a proof photo** (multipart, JPEG/PNG/WebP, at most
-10 MB, sniffed, stored through `FILES_DISK` like deep clean's before/after photos, served as a 15-minute signed URL).
+4 MB, sniffed, stored through `FILES_DISK` like deep clean's before/after photos, served as a 15-minute signed URL).
 Photo and bill are each required or optional per D19. `userId` may be sent only when D18 allows it: otherwise the entry
 is always the caller's own and a foreign `userId` is `403 ROLE_NOT_ELIGIBLE`. More than one submission a day is fine
 (two bills).
@@ -189,7 +189,7 @@ already made are left in the ledger.
 ### Photo upload
 
 The same shape as `POST /deepclean/:id/photos/:side` (`deepclean.controller.ts:60`): `request.file({ limits: {
-fileSize: 10 MB, files: 1 } })`, `FST_REQ_FILE_TOO_LARGE` mapped to `FILE_TOO_LARGE`, `sniffFile` for the real type,
+fileSize: 4 MB, files: 1 } })`, `FST_REQ_FILE_TOO_LARGE` mapped to `FILE_TOO_LARGE`, `sniffFile` for the real type,
 keys under `contests/<contestId>/<entryId>/<uuid>.<ext>`, and `files.signedUrl(key, { expiresIn: '15m', disposition:
 'inline' })` when the entry is read.
 

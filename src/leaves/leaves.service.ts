@@ -19,7 +19,7 @@ const MAX_BACK_DAYS = 7;
 /** An off day starts at most this many days after the day it is applied for (L8). */
 const MAX_AHEAD_DAYS = 30;
 const MAX_LENGTH_DAYS = 60;
-const FILE_LIMIT = 10 * 1024 * 1024;
+const FILE_LIMIT = 4 * 1024 * 1024;
 /** Minutes the applicant can cancel their request after sending it, as Reports' edit window. */
 export const CANCEL_WINDOW_MINUTES = 15;
 /** Types whose reason is optional. */
@@ -347,7 +347,7 @@ export class LeavesService {
 
   async upload(actor: Actor, input: { buffer: Buffer; filename: string }) {
     if (input.buffer.length > FILE_LIMIT) {
-      throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'An attachment can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+      throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'An attachment can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
     }
     const detected = sniffFile(input.buffer, input.filename);
     if (!detected || !(detected.contentType.startsWith('image/') || detected.contentType === 'application/pdf')) {

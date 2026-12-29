@@ -122,7 +122,7 @@ const SELECT = `select d.id, d.salon_id, s.name as salon_name, d.date::text as d
 
 const PAGE = 60;
 export const MAX_PAIRS = 20;
-export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+export const PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const fail = (status: HttpStatus, code: ErrorCode, message: string, details?: Record<string, unknown>) =>

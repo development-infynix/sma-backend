@@ -76,7 +76,7 @@ salon scope. `reports` joins `MENUS` (backend and frontend lists must match, BR-
 - **Attachment.** At most one: a link (`http`/`https`, ≤2048) or a file, never both (a check
   constraint pins the shape). Modes `none` / `url` / `file`, plus `keep` on edit. A link sent
   with mode `none` is a 400.
-- **Files.** One file ≤10 MB: PDF, JPEG/PNG/WebP/GIF/HEIC, Word, Excel, PowerPoint, CSV, text.
+- **Files.** One file ≤4 MB: PDF, JPEG/PNG/WebP/GIF/HEIC, Word, Excel, PowerPoint, CSV, text.
   The type comes from the bytes (signature) and the extension must name that same type (a PNG
   named `.jpg` is a 415); the extension only picks within a family (`.doc`/`.xls`/`.ppt`). Key
   `reports/<user>/<uuid>.<ext>`; the file's own name never becomes part of a key. Every report
@@ -162,7 +162,7 @@ default `false`). Days off: the shared `checklist_days_off`.
 | `GET /reports/settings` | all | Approvals toggle, chains, due time, late-submission toggle, days off, plus `today`, `todayIsOffDay`, `submittedToday`, `editWindowMinutes` |
 | `PATCH /reports/settings` | admin | Approvals toggle + chains (`chainStaff`/`chainManager`/`chainCluster`, also accepted as `reportChain*`) + due time + late-submission toggle + days off (into `checklist_days_off`, from tomorrow); 400 on a configured chain with a gap |
 | `GET /reports/people?q&limit&selected` | admin, cluster, manager | Person filter, server-side search; `selected` first and always included; at most `limit` rows (≤50, default 20) |
-| `POST /reports/files` | filers | Multipart, ≤10 MB; 413 too large, 415 wrong type |
+| `POST /reports/files` | filers | Multipart, ≤4 MB; 413 too large, 415 wrong type |
 | `GET /reports/:id` | in scope | 404 for a report the caller may not see |
 | `POST /reports` | cluster, manager, staff | `{ date, reports: string[] }`; date must be today; 409 already filed, 400 off day / bad link / after cutoff when late submissions are disabled; admin 403 |
 | `PATCH /reports/:id` | author, ≤15 min | `{ date, reports: string[] }`; `reports` is required even when only the attachment changes; date cannot change; stamps `edited_at`, clears approvals when content changed |
@@ -260,13 +260,13 @@ in `AppModule`, `FILES_DISK`. `S3_BUCKET`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`,
 start without the bucket and endpoint. Integration tests use `InMemoryDisk`.
 
 ### Phase 4 — attachments (needs Phase 3)
-- `POST /reports/files` → 10 MB cap, byte-sniffed types, key under
+- `POST /reports/files` → 4 MB cap, byte-sniffed types, key under
   `reports/<user>/<uuid>.<ext>`, client name never in the key.
 - Signed 15-minute download links in every report response. The key is returned only by
   `POST /reports/files`, to the person who uploaded it; filing accepts a key only under that
   person's own `reports/<user>/` prefix.
 - Delete the stored file after the row changes commit (best effort, logged).
-- **Done when:** someone else's key is 400, a 10 MB + 1 byte upload is 413, a renamed binary
+- **Done when:** someone else's key is 400, a 4 MB + 1 byte upload is 413, a renamed binary
   is 415, and the file is gone from storage after `DELETE /reports/:id`.
 
 ### Phase 5 — frontend

@@ -31,7 +31,7 @@ Who may join follows the settings, and the contest's `kind` and salons: the acti
 ## Tasks
 
 - 1 to 20 (`contest_tasks`), all products or all services, as the contest's `kind`: a title and a count for each person.
-- Each product may have an image (JPEG, PNG or WebP, 10 MB). Changing the contest to services removes them.
+- Each product may have an image (JPEG, PNG or WebP, 4 MB). Changing the contest to services removes them.
 - A contest has a start and an end, each a date and a time (India time), and the tasks can be completed while it is live:
   through the end minute, so 23:59 is the whole last day.
 - Progress is how many of the tasks a person has done (`src/contests/progress.ts`), worked out on read; a rejected one is
@@ -39,7 +39,7 @@ Who may join follows the settings, and the contest's `kind` and salons: the acti
 
 ## Updating a task
 
-- Up to 3 files as proof (image, PDF, Excel, CSV or Word, 10 MB each) and an optional note.
+- Up to 3 files as proof (image, PDF, Excel, CSV or Word, 4 MB in all) and an optional note.
 - It only moves the person's progress bar, which the host, the cluster manager and admin follow. Nobody checks it yet.
 - Once for each task; after a rejection it is done again. Everyone updates their own only.
 - It can be removed until the contest is submitted: by whoever did it, or admin. Admin can also remove a rejected one.

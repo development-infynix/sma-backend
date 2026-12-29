@@ -55,13 +55,13 @@ export class ReportsController {
     }
     let file;
     try {
-      file = await request.file({ limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+      file = await request.file({ limits: { fileSize: 4 * 1024 * 1024, files: 1 } });
       if (!file || file.fieldname !== 'file') {
         throw new HttpException({ code: 'VALIDATION', message: 'Send a multipart file part named file.' }, HttpStatus.BAD_REQUEST);
       }
     } catch (error) {
       if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
-        throw new HttpException({ code: 'FILE_TOO_LARGE', message: 'A report file can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+        throw new HttpException({ code: 'FILE_TOO_LARGE', message: 'A report file can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
       }
       throw error;
     }
@@ -74,7 +74,7 @@ export class ReportsController {
       });
     } catch (error) {
       if ((error as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
-        throw new HttpException({ code: 'FILE_TOO_LARGE', message: 'A report file can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+        throw new HttpException({ code: 'FILE_TOO_LARGE', message: 'A report file can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
       }
       throw error;
     }

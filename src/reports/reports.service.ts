@@ -577,9 +577,9 @@ export class ReportsService {
     actor: Actor,
     input: { buffer: Buffer; filename: string; mime: string },
   ): Promise<{ key: string; name: string; size: number; contentType: string }> {
-    if (input.buffer.length > 10 * 1024 * 1024) {
+    if (input.buffer.length > 4 * 1024 * 1024) {
       throw new HttpException(
-        { code: ErrorCodes.FILE_TOO_LARGE, message: 'A report file can be at most 10 MB.' },
+        { code: ErrorCodes.FILE_TOO_LARGE, message: 'A report file can be at most 4 MB.' },
         HttpStatus.PAYLOAD_TOO_LARGE,
       );
     }

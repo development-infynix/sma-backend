@@ -134,7 +134,7 @@ nothing else in the codebase uses it, and a rejection photo is already stored th
 | GET | `/deepclean/:salonId/:date` | scoped | One session: items, note, both photos (15-minute signed links), `status`, approvals, `redoComment`, `points` |
 | PATCH | `/deepclean/:salonId/:date/items/:itemId` | manager, admin | `{checked}` |
 | PATCH | `/deepclean/:salonId/:date/notes` | manager, admin | `{notes}` (≤ 1000) |
-| POST | `/deepclean/:salonId/:date/photo` | manager, admin | multipart `{side: before\|after, file}`; JPEG/PNG/WebP, ≤ 10 MB, sniffed |
+| POST | `/deepclean/:salonId/:date/photo` | manager, admin | multipart `{side: before\|after, file}`; JPEG/PNG/WebP, ≤ 4 MB, sniffed |
 | POST | `/deepclean/:salonId/:date/complete` | manager, admin | → submitted; `409 DC_INCOMPLETE` (with `missing` item ids and which photo) unless every item is ticked and both photos exist; returns `late` |
 | POST | `/deepclean/:salonId/:date/approve` | cluster, admin | The next level's approval |
 | POST | `/deepclean/:salonId/:date/redo` | cluster, admin | `{comment}` (required) → reopens |

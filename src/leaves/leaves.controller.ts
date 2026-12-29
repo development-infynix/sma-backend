@@ -9,7 +9,7 @@ import { ApplyLeaveDto, LeaveAttachDto, LeaveAttendanceDto, LeaveWorkedOnDto, Le
 import { LeavesService } from './leaves.service.js';
 
 const tooLarge = () =>
-  new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'An attachment can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+  new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'An attachment can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
 const noFile = () =>
   new HttpException({ code: ErrorCodes.VALIDATION, message: 'Send a multipart file part named file.' }, HttpStatus.BAD_REQUEST);
 
@@ -66,7 +66,7 @@ export class LeavesController {
   async upload(@CurrentActor() actor: Actor, @Req() request: FastifyRequest) {
     if (!request.isMultipart()) throw noFile();
     try {
-      const file = await request.file({ limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+      const file = await request.file({ limits: { fileSize: 4 * 1024 * 1024, files: 1 } });
       if (!file || file.fieldname !== 'file') throw noFile();
       const buffer = await file.toBuffer();
       return await this.leaves.upload(actor, { buffer, filename: file.filename });

@@ -116,7 +116,7 @@ figures or deep cleaning for now; those can be added later.
     `approval` (waiting_cluster / waiting_admin / approved), `needsCluster` and who approved each level and when.
   - `POST /records/:salonId/:date/reject` `{note, photos?}` (2026-12-17): whoever's turn it is to approve (the same
     checks as approving) rejects the day instead, with a note (1–1000 characters) and up to five photo keys from
-    `POST /records/files` (multipart `file`, JPEG/PNG/WebP, at most 10 MB, cluster manager or admin; keys under
+    `POST /records/files` (multipart `file`, JPEG/PNG/WebP, at most 4 MB, cluster manager or admin; keys under
     `records/<their id>/`, only their own accepted). Final: `approval` becomes `rejected`, approving or rejecting again is
     `RECORD_LOCKED` ("This day was rejected."), and no points are given. A day already finally approved cannot be
     rejected. Table `record_rejections(record_id, level, rejected_by, rejected_at, note, photos jsonb)` (migration

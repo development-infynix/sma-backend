@@ -169,8 +169,8 @@ type DayRow = ApprovalRow & {
   lists: DayList[] | null;
 };
 
-/** Rejection photos: phone pictures, so up to 10 MB each, at most five a day. */
-export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+/** Rejection photos: phone pictures, so up to 4 MB in all, at most five a day. */
+export const PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 export const MAX_PHOTOS = 5;
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -475,13 +475,13 @@ export class RecordsService {
     });
   }
 
-  /** A rejection photo (§ rejections): multipart image, at most 10 MB; returns its key for `reject`. */
+  /** A rejection photo (§ rejections): multipart image, at most 4 MB; returns its key for `reject`. */
   async upload(actor: Actor, input: { buffer: Buffer; filename: string }): Promise<{ key: string; name: string; contentType: string }> {
     if (actor.role !== 'cluster' && actor.role !== 'admin') {
       throw new HttpException({ code: ErrorCodes.FORBIDDEN, message: 'Only the cluster manager or admin rejects a checklist.' }, HttpStatus.FORBIDDEN);
     }
     if (input.buffer.length > PHOTO_MAX_BYTES) {
-      throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 10 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
+      throw new HttpException({ code: ErrorCodes.FILE_TOO_LARGE, message: 'A photo can be at most 4 MB.' }, HttpStatus.PAYLOAD_TOO_LARGE);
     }
     const detected = sniffFile(input.buffer, input.filename);
     if (!detected || !PHOTO_TYPES.has(detected.contentType)) {
