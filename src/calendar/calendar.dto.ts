@@ -26,6 +26,15 @@ export const EVENT_TYPES = ['task', 'meeting', 'announcement'] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 export const PRIORITIES = ['low', 'normal', 'high'] as const;
 export const ANNOUNCEMENT_KINDS = ['notice', 'event'] as const;
+/** A notice's badge: its colour-coded type. Notices only; left out (or null on edit) means no badge. */
+export const NOTICE_BADGES = ['warning', 'urgent', 'reminder', 'instruction', 'policy-update', 'congratulations', 'achievements'] as const;
+export type NoticeBadge = (typeof NOTICE_BADGES)[number];
+/** A dated event announcement's badge: its colour-coded type. Events only; no badge is fine too. */
+export const EVENT_BADGES = ['offer', 'celebration', 'contest', 'training', 'launch', 'holiday', 'closure'] as const;
+export type EventBadge = (typeof EVENT_BADGES)[number];
+/** Every announcement badge; which kind may carry which is the service's check. */
+export const BADGES = [...NOTICE_BADGES, ...EVENT_BADGES] as const;
+export type Badge = NoticeBadge | EventBadge;
 
 /** POST /calendar. Each type takes its own fields; the service refuses another type's fields (§2.8). */
 export class CreateEventDto {
@@ -89,6 +98,11 @@ export class CreateEventDto {
   @IsOptional()
   @IsIn(ANNOUNCEMENT_KINDS, { message: 'kind must be notice or event.' })
   kind?: (typeof ANNOUNCEMENT_KINDS)[number];
+
+  /** A notice or event badge, matching `kind` (the service refuses the other kind's badges). */
+  @IsOptional()
+  @IsIn(BADGES, { message: 'badge must be an announcement badge.' })
+  badge?: Badge;
 
   @ValidateIf((o: CreateEventDto) => o.type === 'announcement' && o.kind !== 'notice')
   @Matches(DATE, { message: 'startDate must be a date (YYYY-MM-DD).' })
@@ -180,6 +194,11 @@ export class UpdateEventDto {
   @IsString()
   @MaxLength(512)
   imageKey?: string;
+
+  /** An announcement's badge, matching its kind; null takes it away. */
+  @ValidateIf((o: UpdateEventDto) => o.badge !== undefined && o.badge !== null)
+  @IsIn(BADGES, { message: 'badge must be an announcement badge.' })
+  badge?: Badge | null;
 
   /** Take the image away. */
   @IsOptional()

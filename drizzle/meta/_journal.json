@@ -421,6 +421,20 @@
       "when": 1797675344886,
       "tag": "0059_contest_submission",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1798542465484,
+      "tag": "0060_classy_lady_ursula",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798543693931,
+      "tag": "0061_curved_joystick",
+      "breakpoints": true
     }
   ]
 }

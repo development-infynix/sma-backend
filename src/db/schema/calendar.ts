@@ -44,6 +44,8 @@ export const calendarEvents = pgTable(
     // Announcement
     /** An announcement's kind: `notice` (no dates; published or revoked) or `event` (dated). Null otherwise. */
     kind: text('kind'),
+    /** An announcement's badge: a notice's (warning, urgent, …) or an event's (offer, contest, …), each colour-coded. Null = no badge, and null on tasks/meetings. */
+    badge: text('badge'),
     audienceAll: boolean('audience_all'),
     audienceSalonIds: text('audience_salon_ids').array(),
     imageKey: text('image_key'),
@@ -100,6 +102,15 @@ export const calendarEvents = pgTable(
     check(
       'calendar_events_extension_check',
       sql`(${table.extensionUntil} is null) = (${table.extensionReason} is null)`,
+    ),
+    // A badge belongs to its announcement kind: notices carry notice badges, events carry event badges.
+    check(
+      'calendar_events_badge_check',
+      sql`${table.badge} is null or (${table.type} = 'announcement' and (
+            (${table.kind} = 'notice' and ${table.badge} in
+             ('warning', 'urgent', 'reminder', 'instruction', 'policy-update', 'congratulations', 'achievements'))
+            or (${table.kind} = 'event' and ${table.badge} in
+             ('offer', 'celebration', 'contest', 'training', 'launch', 'holiday', 'closure'))))`,
     ),
     check(
       'calendar_events_image_check',

@@ -8,7 +8,7 @@ import { daysBetween, isDate, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
-import { EVENT_TYPES, type EventType } from './calendar.dto.js';
+import { EVENT_BADGES, EVENT_TYPES, NOTICE_BADGES, type Badge, type EventBadge, type EventType, type NoticeBadge } from './calendar.dto.js';
 import { EFFECTIVE_STATUS, settleTasks } from './settle.js';
 import {
   CLOSES_EXTENSION,
@@ -60,6 +60,8 @@ export type CalendarEvent = {
   phase: 'upcoming' | 'live' | 'ended' | null;
   /** An announcement's kind: `notice` (no dates; published or revoked) or `event` (dated). Null for tasks and meetings. */
   kind: AnnouncementKind | null;
+  /** An announcement's badge — a notice's (warning, urgent, …) or an event's (offer, contest, …) — each with its own colour on screen. Null everywhere else. */
+  badge: Badge | null;
   location: string | null;
   members: Person[] | null;
   /** A task made for several people: every task of the group (for its creator and admin; null otherwise). */
@@ -89,6 +91,7 @@ export type CalendarEvent = {
 /** Meetings and event announcements are `scheduled` or `cancelled`; notices `published` or `revoked`. One column with tasks. */
 type Status = TaskStatus | 'scheduled' | 'published' | 'revoked';
 export type AnnouncementKind = 'notice' | 'event';
+export type { Badge, EventBadge, NoticeBadge };
 /** A task step, or `cancel` / `revoke` for the other types. */
 export type EventActionName = TaskAction | 'revoke';
 
@@ -122,6 +125,7 @@ type Row = {
   extensionReason: string | null;
   phase: CalendarEvent['phase'];
   kind: AnnouncementKind | null;
+  badge: Badge | null;
   location: string | null;
   audienceAll: boolean | null;
   audienceSalons: Array<{ id: string; name: string }>;
@@ -161,7 +165,7 @@ const COLUMNS = `e.id, e.type, e.title, e.description, ${EFFECTIVE_STATUS} as st
        case when e.type <> 'task' and e.status = 'scheduled' then
          case when now() < e.starts_at then 'upcoming' when now() < e.ends_at then 'live' else 'ended' end
        end as phase,
-       e.kind, e.location, e.audience_all as "audienceAll",
+       e.kind, e.badge, e.location, e.audience_all as "audienceAll",
        (select coalesce(json_agg(json_build_object('id', x.id, 'name', x.name) order by x.name), '[]'::json)
         from salons x where x.id = any(e.audience_salon_ids)) as "audienceSalons",
        case when e.type = 'meeting' then
@@ -242,7 +246,7 @@ const CASTS: Record<string, string> = {
   previous_status: 'text', hold_reason: 'text', hold_until: 'timestamptz', cancel_reason: 'text',
   extension_until: 'timestamptz', extension_reason: 'text', ends_at: 'timestamptz',
   assignee_id: 'text', salon_id: 'text', reject_count: 'int', starts_at: 'timestamptz', location: 'text',
-  audience_all: 'boolean', audience_salon_ids: 'text[]', image_key: 'text', image_name: 'text', image_content_type: 'text',
+  badge: 'text', audience_all: 'boolean', audience_salon_ids: 'text[]', image_key: 'text', image_name: 'text', image_content_type: 'text',
 };
 
 type Change = Record<string, string | number | boolean | string[] | null>;
@@ -252,12 +256,12 @@ type LogEntry = { action: string; from: string | null; to: string | null; note: 
 const CREATE_FIELDS: Record<EventType, readonly string[]> = {
   task: ['type', 'title', 'description', 'assigneeId', 'assigneeIds', 'deadline', 'priority'],
   meeting: ['type', 'title', 'description', 'startsAt', 'durationMinutes', 'location', 'memberIds'],
-  announcement: ['type', 'kind', 'title', 'description', 'startDate', 'endDate', 'audienceAll', 'audienceSalonIds', 'imageKey'],
+  announcement: ['type', 'kind', 'badge', 'title', 'description', 'startDate', 'endDate', 'audienceAll', 'audienceSalonIds', 'imageKey'],
 };
 const EDIT_FIELDS: Record<EventType, readonly string[]> = {
   task: ['title', 'description', 'deadline', 'priority'],
   meeting: ['title', 'description', 'startsAt', 'durationMinutes', 'location', 'memberIds'],
-  announcement: ['title', 'description', 'startDate', 'endDate', 'audienceAll', 'audienceSalonIds', 'imageKey', 'removeImage'],
+  announcement: ['title', 'description', 'badge', 'startDate', 'endDate', 'audienceAll', 'audienceSalonIds', 'imageKey', 'removeImage'],
 };
 
 export type CreateInput = {
@@ -278,8 +282,10 @@ export type CreateInput = {
   audienceSalonIds?: string[];
   imageKey?: string;
   kind?: AnnouncementKind;
+  badge?: Badge;
 };
-export type EditInput = Partial<Omit<CreateInput, 'type' | 'description' | 'kind' | 'assigneeIds'>> & { description?: string | null; removeImage?: boolean };
+/** `badge` may be null on edit (take the badge away); description likewise. */
+export type EditInput = Omit<Partial<Omit<CreateInput, 'type' | 'description' | 'kind' | 'assigneeIds' | 'badge'>>, 'badge'> & { description?: string | null; badge?: Badge | null; removeImage?: boolean };
 
 /** A step's work: the saved row, and stored files to delete once it commits. */
 type Work = (client: PoolClient, row: Row, who: Set<Who>, dbNow: Date, later: string[]) => Promise<Row>;
@@ -900,6 +906,7 @@ export class CalendarService {
     if (kind === 'notice' && (input.startDate !== undefined || input.endDate !== undefined)) {
       throw invalid('A notice has no start or end date.');
     }
+    checkBadge(kind, input.badge);
     const dates = kind === 'event' ? announcementDates(input.startDate!, input.endDate!, true) : null;
     const audience = await this.audience(actor, input.audienceAll, input.audienceSalonIds);
     const image = input.imageKey ? await this.ownImage(actor, input.imageKey) : null;
@@ -907,23 +914,23 @@ export class CalendarService {
     if (!dates) {
       await this.pool.query(
         `with ins as (
-           insert into calendar_events (id, type, kind, title, description, status, starts_at, ends_at, created_by,
+           insert into calendar_events (id, type, kind, badge, title, description, status, starts_at, ends_at, created_by,
                                         audience_all, audience_salon_ids, image_key, image_name, image_content_type)
-           values ($1, 'announcement', 'notice', $2, $3, 'published', now(), now(), $4, $5, $6, $7, $8, $9)
+           values ($1, 'announcement', 'notice', $10, $2, $3, 'published', now(), now(), $4, $5, $6, $7, $8, $9)
            returning id
          )
          insert into calendar_event_log (event_id, actor_id, action, to_status)
          select id, $4, 'created', 'published' from ins`,
         [id, title, description, actor.id, audience.all, audience.salonIds,
-          image?.key ?? null, image?.name ?? null, image?.contentType ?? null],
+          image?.key ?? null, image?.name ?? null, image?.contentType ?? null, input.badge ?? null],
       );
       return this.get(actor, id);
     }
     await this.pool.query(
       `with ins as (
-         insert into calendar_events (id, type, kind, title, description, status, starts_at, ends_at, created_by,
+         insert into calendar_events (id, type, kind, badge, title, description, status, starts_at, ends_at, created_by,
                                       audience_all, audience_salon_ids, image_key, image_name, image_content_type)
-         values ($1, 'announcement', 'event', $2, $3, 'scheduled',
+         values ($1, 'announcement', 'event', $12, $2, $3, 'scheduled',
                  ($4::date::timestamp at time zone 'Asia/Kolkata'),
                  (($5::date + 1)::timestamp at time zone 'Asia/Kolkata') - interval '1 millisecond',
                  $6, $7, $8, $9, $10, $11)
@@ -932,7 +939,7 @@ export class CalendarService {
        insert into calendar_event_log (event_id, actor_id, action, to_status, meta)
        select id, $6, 'created', 'scheduled', jsonb_build_object('startDate', $4::text, 'endDate', $5::text) from ins`,
       [id, title, description, dates.start, dates.end, actor.id, audience.all, audience.salonIds,
-        image?.key ?? null, image?.name ?? null, image?.contentType ?? null],
+        image?.key ?? null, image?.name ?? null, image?.contentType ?? null, input.badge ?? null],
     );
     return this.get(actor, id);
   }
@@ -1007,6 +1014,10 @@ export class CalendarService {
       const description = cleanText(input.description ?? undefined);
       if (!description) throw invalid('An announcement needs a description.');
       if (description !== row.description) { set.description = description; changes.description = true; }
+    }
+    if (input.badge !== undefined) {
+      checkBadge(row.kind!, input.badge);
+      if (input.badge !== row.badge) { set.badge = input.badge; changes.badge = [row.badge, input.badge]; }
     }
     const [startBefore, endBefore] = [indiaDate(row.startsAt), indiaDate(row.endsAt)];
     const start = input.startDate ?? startBefore;
@@ -1402,6 +1413,7 @@ function toEvent(row: Row, actor: Actor): CalendarEvent {
     extension: row.extensionUntil ? { until: row.extensionUntil.toISOString(), reason: row.extensionReason ?? '' } : null,
     phase: row.phase,
     kind: row.kind,
+    badge: row.type === 'announcement' ? row.badge : null,
     location: row.location,
     members: row.members,
     group: row.groupId && row.groupTasks && (who.has('C') || who.has('S'))
@@ -1448,6 +1460,13 @@ function cleanLocation(value: string): string {
   const location = value.trim();
   if (!location) throw invalid('Say where the meeting is: a place or a link.');
   return location;
+}
+
+/** A badge belongs to one announcement kind: notice badges on notices, event badges on events. */
+function checkBadge(kind: AnnouncementKind, badge: Badge | null | undefined): void {
+  if (!badge) return;
+  const list: readonly string[] = kind === 'notice' ? NOTICE_BADGES : EVENT_BADGES;
+  if (!list.includes(badge)) throw invalid(kind === 'notice' ? 'That badge is for an event, not a notice.' : 'That badge is for a notice, not an event.');
 }
 
 /** An announcement's India dates (§2.6, D18): real, in order, at most 31 days, starting today or later when `fresh`. */

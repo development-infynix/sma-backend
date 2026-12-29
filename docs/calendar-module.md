@@ -176,6 +176,12 @@ events). A **notice**:
   { action: 'revoke', from: 'published', reason? }`, by the poster or admin; the reason shows as
   "Revoked because". There is no re-publish: post a new notice.
 - Edit (title, message, salons, image) by the poster or admin while published; dates are a 400.
+- Optional **badge** (`badge` column, announcements only, matched to the kind): notices carry
+  `warning`, `urgent`, `reminder`, `instruction`, `policy-update`, `congratulations` or
+  `achievements`; dated events carry `offer`, `celebration`, `contest`, `training`, `launch`,
+  `holiday` or `closure`. Each shown in its own colour. Chosen when posting, changeable or
+  clearable (`badge: null`) while published/scheduled; the other kind's badge (or any badge on
+  a task or meeting) is a 400.
 - Delete only once revoked (a 400 `INVALID_TRANSITION` before that); its image is deleted with it.
 
 ### 2.7 Data
@@ -201,6 +207,7 @@ calendar_events(
   location text,
   -- announcement
   kind text,                                         -- 'notice' or 'event'; null for tasks and meetings
+  badge text,                                        -- an announcement's badge, matched to its kind; null otherwise
   audience_all boolean, audience_salon_ids text[],
   image_key text unique, image_name text, image_content_type text,
   created_at timestamptz not null default now(),

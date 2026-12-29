@@ -763,6 +763,28 @@ describe('notices (announcements without dates)', () => {
     expect((await history(anjali, n.id))[0]).toMatchObject({ action: 'created', toStatus: 'published' });
   });
 
+  it('a notice badge is chosen on create, changed and cleared on edit, and is notices only', async () => {
+    const badged = (await notice(anjali, { badge: 'urgent' }).expect(201)).body.data as Event;
+    expect(badged.badge).toBe('urgent');
+    expect(((await notice(anjali).expect(201)).body.data as Event).badge).toBeNull();
+    await notice(anjali, { badge: 'party' }).expect(400);
+    await announce(anjali, { audienceSalonIds: ['s1'], badge: 'urgent' }).expect(400); // a notice badge, not an event's
+    const ev = (await announce(anjali, { audienceSalonIds: ['s1'], badge: 'offer' }).expect(201)).body.data as Event;
+    expect(ev.badge).toBe('offer');
+    const retrained = (await send('patch', `/calendar/${ev.id}`, anjali, { badge: 'training' }).expect(200)).body.data as Event;
+    expect(retrained.badge).toBe('training');
+    await send('patch', `/calendar/${ev.id}`, anjali, { badge: 'urgent' }).expect(400);
+    const unbadged = (await send('patch', `/calendar/${ev.id}`, anjali, { badge: null }).expect(200)).body.data as Event;
+    expect(unbadged.badge).toBeNull();
+
+    const changed = (await send('patch', `/calendar/${badged.id}`, anjali, { badge: 'achievements' }).expect(200)).body.data as Event;
+    expect(changed.badge).toBe('achievements');
+    expect((await history(anjali, badged.id))[0]).toMatchObject({ action: 'edited', meta: { changes: { badge: ['urgent', 'achievements'] } } });
+    const cleared = (await send('patch', `/calendar/${badged.id}`, anjali, { badge: null }).expect(200)).body.data as Event;
+    expect(cleared.badge).toBeNull();
+    await send('patch', `/calendar/${badged.id}`, anjali, { badge: 'party' }).expect(400);
+  });
+
   it('the poster or admin edits it while published; revoke is final; only a revoked notice is deleted', async () => {
     const n = (await notice(rahul).expect(201)).body.data as Event;
     await send('patch', `/calendar/${n.id}`, anjali, { title: 'Mine' }).expect(403);
