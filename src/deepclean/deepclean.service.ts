@@ -8,6 +8,7 @@ import { addDays, isDate, todayInKolkata } from '../common/dates.js';
 import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
 import { awardDeepCleanPoints, readApplications } from '../points/applications.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
 import {
@@ -141,6 +142,7 @@ export class DeepCleanService {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     @InjectDisk(FILES_DISK) private readonly files: StorageDisk,
+    private readonly points: PointsSweeper,
   ) {}
 
   /** Open: everything not approved yet, soonest first. Done: approved ones, newest first, 60 a page. */
@@ -165,8 +167,10 @@ export class DeepCleanService {
     return readDeepCleanSettings(this.pool);
   }
 
-  saveSettings(input: Parameters<typeof saveDeepCleanSettings>[1]): Promise<DeepCleanSettings> {
-    return this.inTransaction((client) => saveDeepCleanSettings(client, input));
+  async saveSettings(input: Parameters<typeof saveDeepCleanSettings>[1]): Promise<DeepCleanSettings> {
+    const saved = await this.inTransaction((client) => saveDeepCleanSettings(client, input));
+    this.points.requestSweep();
+    return saved;
   }
 
   /** One for each salon, all or none, all with the same items to tick. */
@@ -316,7 +320,7 @@ export class DeepCleanService {
 
   /** The cluster manager, then admin; the last one needed gives the points (points.md). */
   async approve(actor: Actor, id: string): Promise<DeepClean> {
-    return this.inTransaction(async (client) => {
+    const saved = await this.inTransaction(async (client) => {
       const { level, adminApproval } = await this.turn(client, actor, id);
       const final = level === 'admin' || !adminApproval;
       await client.query('insert into deep_clean_approvals (deep_clean_id, level, approved_by, final) values ($1, $2, $3, $4)', [
@@ -328,6 +332,8 @@ export class DeepCleanService {
       if (final) await awardDeepCleanPoints(client, id);
       return this.read(client, actor, id);
     });
+    this.points.requestSweep();
+    return saved;
   }
 
   /**

@@ -10,6 +10,7 @@ import type { EntryPhoto } from '../db/schema/contests.js';
 import { PG_POOL } from '../db/tokens.js';
 import { readContestRule } from '../points/applications.js';
 import { awardContestPoints } from '../points/contests-award.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 import { SettingsLogService } from '../settings-log/settings-log.service.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
@@ -217,6 +218,7 @@ export class ContestsService {
     @Inject(PG_POOL) private readonly pool: Pool,
     @InjectDisk(FILES_DISK) private readonly files: StorageDisk,
     private readonly log: SettingsLogService,
+    private readonly points: PointsSweeper,
   ) {}
 
   /** Live: running now or still to come, soonest first. All, and ended (over, or ended early): newest first, 60 a page. */
@@ -357,6 +359,7 @@ export class ContestsService {
       return this.read(client, actor, id);
     });
     await this.deleteFiles(unused.map((image) => image.key));
+    this.points.requestSweep();
     return saved;
   }
 
@@ -458,8 +461,8 @@ export class ContestsService {
   }
 
   /** With the work they had sent in; also after participation closed. */
-  addBack(actor: Actor, id: string, userId: string): Promise<Contest> {
-    return this.inTransaction(async (client) => {
+  async addBack(actor: Actor, id: string, userId: string): Promise<Contest> {
+    const saved = await this.inTransaction(async (client) => {
       await this.lockToManage(client, actor, id);
       const person = await this.eligible(client, id, userId);
       if (!person) throw conflict('They can no longer take part in this contest.');
@@ -473,6 +476,8 @@ export class ContestsService {
       await awardContestPoints(client, id);
       return this.read(client, actor, id);
     });
+    this.points.requestSweep();
+    return saved;
   }
 
   /** The caller did a task. It moves their progress; nobody checks it until they send in the whole contest. */
@@ -540,8 +545,8 @@ export class ContestsService {
   }
 
   /** One person's whole contest. Verified, for good, it gives the points; rejected, the tasks named are to do again. */
-  decide(actor: Actor, id: string, userId: string, { decision, reason, taskIds = [] }: DecideContestDto): Promise<Contest> {
-    return this.inTransaction(async (client) => {
+  async decide(actor: Actor, id: string, userId: string, { decision, reason, taskIds = [] }: DecideContestDto): Promise<Contest> {
+    const saved = await this.inTransaction(async (client) => {
       const row = await this.lock(client, actor, id, 'update');
       await this.assertChecks(client, actor);
       const found = await client.query<{ salon_id: string; state: Submission }>(
@@ -568,11 +573,13 @@ export class ContestsService {
       }
       return this.read(client, actor, id);
     });
+    if (decision === 'verified') this.points.requestSweep();
+    return saved;
   }
 
   /** Everyone waiting at the caller's salons. */
-  verifyAll(actor: Actor, id: string): Promise<{ changed: number }> {
-    return this.inTransaction(async (client) => {
+  async verifyAll(actor: Actor, id: string): Promise<{ changed: number }> {
+    const result = await this.inTransaction(async (client) => {
       await this.lock(client, actor, id, 'update');
       await this.assertChecks(client, actor);
       const waiting = await client.query<{ user_id: string }>(
@@ -583,6 +590,8 @@ export class ContestsService {
       await this.verify(client, actor, id, waiting.rows.map((person) => person.user_id));
       return { changed: waiting.rows.length };
     });
+    if (result.changed) this.points.requestSweep();
+    return result;
   }
 
   /** Call with the contest row locked. */

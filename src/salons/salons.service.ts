@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { ErrorCodes } from '../common/codes.js';
 import type { Actor, Role } from '../auth/actor.js';
 import { PG_POOL } from '../db/tokens.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 import { changedFields, SettingsLogService, type LogSalon } from '../settings-log/settings-log.service.js';
 import type { CreateSalonDto } from './create-salon.dto.js';
 import type { UpdateSalonDto } from './update-salon.dto.js';
@@ -55,6 +56,7 @@ export class SalonsService {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly log: SettingsLogService,
+    private readonly points: PointsSweeper,
   ) {}
 
   /**
@@ -68,7 +70,7 @@ export class SalonsService {
     const openTime = input.openTime ?? null;
     const closeTime = input.closeTime ?? null;
     this.checkHours(openTime, closeTime);
-    return this.inTransaction(async (client) => {
+    const created = await this.inTransaction(async (client) => {
       const users = await this.lockUsers(client, [input.managerId, input.clusterId]);
       const { manager, cluster } = this.check(users, input.managerId, input.clusterId);
 
@@ -112,6 +114,8 @@ export class SalonsService {
         ...(displaced && { displaced }),
       };
     });
+    this.points.requestSweep();
+    return created;
   }
 
   /**
@@ -122,7 +126,7 @@ export class SalonsService {
    * concurrent disable, archive or move cannot be overwritten with stale values.
    */
   async update(actor: Actor, id: string, input: UpdateSalonDto): Promise<SavedSalon> {
-    return this.inTransaction(async (client) => {
+    const saved = await this.inTransaction(async (client) => {
       const users = await this.lockUsers(client, [input.managerId, input.clusterId]);
       const locked = await this.lockSalons(client, id, input.managerId ?? null);
       const before = locked.find((salon) => salon.id === id);
@@ -188,6 +192,8 @@ export class SalonsService {
       const updated = await client.query<SalonRow>(`${SALON_ROW_SELECT} where s.id = $1`, [id]);
       return { ...updated.rows[0]!, ...(displaced && { displaced }) };
     });
+    this.points.requestSweep();
+    return saved;
   }
 
   /**
@@ -233,6 +239,7 @@ export class SalonsService {
         });
       }
     });
+    this.points.requestSweep();
     return { id, archived: true };
   }
 

@@ -44,7 +44,8 @@ in `settings` (`points_checklist_approval`, `points_target_completion`, `points_
   a month. Staff and salon managers: the paid payments they recorded at the salon against their role's
   target, as the Team card in Sales shows it. Cluster managers: their salons that have a target, together;
   that award has no salon, so only admin and the cluster manager see it.
-  A job settles it every minute for this month and the one before. If a target no longer holds (a payment
+  It settles for this month and the one before within seconds of a payment or a target change, and every
+  half hour as a safety net. If a target no longer holds (a payment
   cancelled, a target raised) the points are taken back. Months before it was switched on never earn.
 - **Deep clean** (`deepClean`, `source` `deepclean`): the salon's active staff and its manager earn it for each deep
   clean, at its final approval (deep-clean.md). The points are the default, always needed while it is on. `custom`:
@@ -60,8 +61,8 @@ Admin sets how many points make a star (`settings`, `points_stars`; none set, no
 stars are a hike. Everyone who earns points collects stars; nobody spends them.
 
 - All points ever earned count. `point_stars` has a row for each star with the points it took; progress to the
-  next star is the points earned less those. A job gives stars within a minute of the points, and saving the rule
-  gives those already due.
+  next star is the points earned less those. Stars follow the points within seconds (a half-hourly sweep is
+  the safety net), and saving the rule gives those already due.
 - **Changing the points for a star never touches the stars already earned**: only the next ones. Lowering it may give
   stars at once (the screen asks first).
 - Points taken back later (a sales target no longer reached) do not take a star back; the next one takes longer.

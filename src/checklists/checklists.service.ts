@@ -6,6 +6,7 @@ import { addDays, todayInKolkata } from '../common/dates.js';
 import { PG_POOL } from '../db/tokens.js';
 import { awardApprovalPoints } from '../points/applications.js';
 import { awardChecklistPoints } from '../points/points.service.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 
 /** `points`: optional; null gives none. */
 export type ChecklistItem = { id: string; text: string; points: number | null };
@@ -81,7 +82,10 @@ export async function isDayOff(client: Pool | PoolClient, date: string): Promise
  */
 @Injectable()
 export class ChecklistsService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly points: PointsSweeper,
+  ) {}
 
   async list(client: Pool | PoolClient = this.pool): Promise<Checklist[]> {
     const result = await client.query<Checklist>(
@@ -169,6 +173,7 @@ export class ChecklistsService {
     } finally {
       client.release();
     }
+    this.points.requestSweep();
     return this.deadlines();
   }
 

@@ -8,6 +8,7 @@ import type { CreateUserDto } from './create-user.dto.js';
 import type { UpdateUserDto } from './update-user.dto.js';
 import type { Actor, Role } from '../auth/actor.js';
 import { PG_POOL } from '../db/tokens.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 import { changedFields, SettingsLogService, type LogSalon } from '../settings-log/settings-log.service.js';
 
 export type UserRow = {
@@ -56,6 +57,7 @@ export class UsersService {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     private readonly log: SettingsLogService,
+    private readonly points: PointsSweeper,
   ) {}
 
   /**
@@ -253,6 +255,7 @@ export class UsersService {
     } finally {
       client.release();
     }
+    this.points.requestSweep();
 
     const updated = await this.pool.query<UserRow>(
       `${USER_ROW_SELECT} where u.id = $1 group by u.id`,
@@ -292,6 +295,7 @@ export class UsersService {
     } finally {
       client.release();
     }
+    this.points.requestSweep();
 
     const updated = await this.pool.query<UserRow>(
       `${USER_ROW_SELECT} where u.id = $1 group by u.id`,

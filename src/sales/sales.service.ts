@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Pool } from 'pg';
 import type { Actor } from '../auth/actor.js';
 import { PG_POOL } from '../db/tokens.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 import { monthName, monthStart, targetState } from './sales.dates.js';
 import { assertSalonAccess } from '../common/scope.js';
 import { conflict, notFound } from './sales.errors.js';
@@ -47,7 +48,10 @@ type TargetRow = {
  */
 @Injectable()
 export class SalesService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly points: PointsSweeper,
+  ) {}
 
   async settings(): Promise<{ targetCloseDay: number }> {
     const result = await this.pool.query<{ targetCloseDay: number }>(
@@ -233,6 +237,7 @@ export class SalesService {
     if (!state.open) {
       throw conflict(`${monthName(month)} targets closed on ${state.closeDay} ${monthName(month)}.`);
     }
+    this.points.requestSweep();
     return { salonId, month, service: state.service, product: state.product };
   }
 

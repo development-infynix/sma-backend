@@ -10,6 +10,7 @@ import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
 import { awardApprovalPoints, awardRejectionPoints } from '../points/applications.js';
 import { awardChecklistPoints } from '../points/points.service.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 import { safeFilename, sniffFile } from '../storage/file-type.js';
 import { FILES_DISK } from '../storage/storage.options.js';
 
@@ -187,6 +188,7 @@ export class RecordsService {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
     @InjectDisk(FILES_DISK) private readonly files: StorageDisk,
+    private readonly points: PointsSweeper,
   ) {}
 
   async listDays(
@@ -437,7 +439,8 @@ export class RecordsService {
    */
   async approve(actor: Actor, salonId: string, date: string): Promise<Day> {
     const { adminApproval } = await this.checkApprover(actor, salonId, date, 'approve');
-    return this.inTransaction(async (client) => {
+    let awarded = false;
+    const day = await this.inTransaction(async (client) => {
       const { record, level } = await this.turn(client, actor, salonId, date, adminApproval, 'approves');
       // With admin approval off, the cluster manager's approval is final, and stays so.
       await client.query('insert into record_approvals (record_id, level, approved_by, final) values ($1, $2, $3, $4)', [
@@ -451,9 +454,12 @@ export class RecordsService {
       if (level === 'admin' || !adminApproval) {
         await awardChecklistPoints(client, record.id);
         await awardApprovalPoints(client, record.id);
+        awarded = true;
       }
       return this.readDay(client, salonId, date);
     });
+    if (awarded) this.points.requestSweep();
+    return day;
   }
 
   /**
@@ -463,16 +469,22 @@ export class RecordsService {
   async reject(actor: Actor, salonId: string, date: string, note: string, photoKeys: string[] = []): Promise<Day> {
     const { adminApproval } = await this.checkApprover(actor, salonId, date, 'reject');
     const photos = await Promise.all(photoKeys.map((key) => this.ownPhoto(actor, key)));
-    return this.inTransaction(async (client) => {
+    let awarded = false;
+    const day = await this.inTransaction(async (client) => {
       const { record, level } = await this.turn(client, actor, salonId, date, adminApproval, 'rejects');
       await client.query(
         'insert into record_rejections (record_id, level, rejected_by, note, photos) values ($1, $2, $3, $4, $5::jsonb)',
         [record.id, level, actor.id, note, JSON.stringify(photos)],
       );
       // The cluster manager may earn points for it (points.md, Applications).
-      if (level === 'cluster') await awardRejectionPoints(client, record.id);
+      if (level === 'cluster') {
+        await awardRejectionPoints(client, record.id);
+        awarded = true;
+      }
       return this.readDay(client, salonId, date);
     });
+    if (awarded) this.points.requestSweep();
+    return day;
   }
 
   /** A rejection photo (§ rejections): multipart image, at most 4 MB; returns its key for `reject`. */

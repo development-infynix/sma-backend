@@ -6,6 +6,7 @@ import { CleanError, cleanClient } from '../clients/clean.js';
 import { todayInKolkata } from '../common/dates.js';
 import { assertSalonAccess } from '../common/scope.js';
 import { PG_POOL } from '../db/tokens.js';
+import { PointsSweeper } from '../points/points.sweeper.js';
 import { checkPaymentDate, indiaDay, monthStart } from './sales.dates.js';
 import {
   conflict,
@@ -99,7 +100,10 @@ const INSERT_PAYMENT = `with ins as (
  */
 @Injectable()
 export class PaymentsService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    private readonly points: PointsSweeper,
+  ) {}
 
   /** 100 a page, newest first; totals sum only paid payments, whatever the status filter shows. */
   async list(actor: Actor, query: ListPaymentsDto) {
@@ -237,8 +241,9 @@ export class PaymentsService {
     checkPaymentDate(actor.role, input.paidOn);
     const note = input.note?.trim() || null;
 
-    if (hasClient) return this.insert(actor, input, input.clientId!, note);
-    return this.insertWithNewClient(actor, input, note);
+    const payment = hasClient ? await this.insert(actor, input, input.clientId!, note) : await this.insertWithNewClient(actor, input, note);
+    this.points.requestSweep();
+    return payment;
   }
 
   /** Changed fields only; the recorder on the day it was recorded, admin any time (S8). */
@@ -304,6 +309,7 @@ export class PaymentsService {
         ],
       );
       await db.query('commit');
+      this.points.requestSweep();
       return toPayment(result.rows[0]!);
     } catch (error) {
       await db.query('rollback');
@@ -345,6 +351,7 @@ export class PaymentsService {
         [id, actor.id, text],
       );
       await db.query('commit');
+      this.points.requestSweep();
       return toPayment(result.rows[0]!);
     } catch (error) {
       await db.query('rollback');
